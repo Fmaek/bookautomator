@@ -3,7 +3,19 @@ export interface SavedStyle {
   name: string;
   styleDescription: string; // résumé de l'ADN stylistique extrait
   sampleText: string;       // texte d'exemple d'origine (tronqué)
+  excerpts?: string[];      // courts passages modèles injectés en few-shot dans l'écriture
+  sources?: string[];       // œuvres d'origine (domaine public) ou styles fusionnés
+  stats?: StyleStats;       // mesures objectives du texte source
   createdAt: string;
+}
+
+export interface StyleStats {
+  avgSentenceWords: number;  // longueur moyenne des phrases (mots)
+  dialogueRatio: number;     // part des paragraphes de dialogue (0-1)
+  avgParagraphWords: number;
+  lexicalRichness: number;   // mots distincts / mots (sur un échantillon)
+  exclamationPer1000: number;
+  questionPer1000: number;
 }
 
 const KEY = "bookautomator_styles";

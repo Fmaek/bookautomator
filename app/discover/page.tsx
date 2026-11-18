@@ -1,7 +1,8 @@
 "use client";
 import { useState } from "react";
-import { Search, BookOpen, Download, ExternalLink, Loader2, Globe, User, Library, AlertCircle, FileText } from "lucide-react";
+import { Search, BookOpen, Download, ExternalLink, Loader2, Globe, User, Library, AlertCircle, FileText, Feather, Check } from "lucide-react";
 import type { BookResult } from "@/app/api/search-books/route";
+import { saveStyle } from "@/lib/styles";
 
 const SEARCH_TYPES = [
   { id: "author", label: "Par auteur", icon: User, placeholder: "Ex: Mahmoud Darwish, Victor Hugo, Amin Maalouf..." },
@@ -22,6 +23,38 @@ export default function DiscoverPage() {
   const [books, setBooks] = useState<BookResult[]>([]);
   const [searched, setSearched] = useState(false);
   const [error, setError] = useState("");
+  const [absorbing, setAbsorbing] = useState<string | null>(null);
+  const [absorbed, setAbsorbed] = useState<Record<string, string>>({});
+
+  // Extrait le style d'un livre du domaine public et l'enregistre dans « Mes styles ».
+  const absorbStyle = async (book: BookResult) => {
+    setAbsorbing(book.id);
+    setError("");
+    try {
+      const res = await fetch("/api/style-corpus", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ gutenbergId: book.id }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.styleDescription) throw new Error(data.error || `HTTP ${res.status}`);
+      saveStyle({
+        id: `style-${Date.now()}`,
+        name: data.name,
+        styleDescription: data.styleDescription,
+        sampleText: (data.excerpts || []).join("\n\n").slice(0, 2000),
+        excerpts: data.excerpts,
+        sources: [data.source],
+        stats: data.stats,
+        createdAt: new Date().toISOString(),
+      });
+      setAbsorbed(prev => ({ ...prev, [book.id]: data.name }));
+    } catch (e) {
+      setError(`Absorption du style impossible : ${e instanceof Error ? e.message : "erreur inconnue"}`);
+    } finally {
+      setAbsorbing(null);
+    }
+  };
 
   const search = async () => {
     if (!query.trim()) return;
@@ -194,6 +227,14 @@ export default function DiscoverPage() {
                     <p className="text-white/20 text-xs italic">
                       {book.isPublicDomain ? "Fichiers non indexés" : "Non téléchargeable librement"}
                     </p>
+                  )}
+
+                  {book.source === "gutenberg" && book.isPublicDomain && (
+                    <button onClick={() => absorbStyle(book)} disabled={absorbing !== null || !!absorbed[book.id]}
+                      className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 disabled:opacity-60 transition-colors">
+                      {absorbing === book.id ? <Loader2 size={11} className="animate-spin" /> : absorbed[book.id] ? <Check size={11} /> : <Feather size={11} />}
+                      {absorbing === book.id ? "Lecture du livre…" : absorbed[book.id] ? "Style ajouté à Mes styles" : "Absorber ce style"}
+                    </button>
                   )}
 
                   {/* Read / Open Library link */}

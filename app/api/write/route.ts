@@ -1,36 +1,34 @@
-﻿import { NextRequest, NextResponse } from "next/server";
-import Groq from "groq-sdk";
+import { NextRequest, NextResponse } from "next/server";
+import { createLlm, MODEL } from "@/lib/llm";
 
-const MODEL = "llama-3.3-70b-versatile";
-
-const SYSTEM_AUTHOR = `Tu es un auteur professionnel francophone publiÃ© chez de grands Ã©diteurs.
-RÃˆGLES ABSOLUES â€” ne jamais enfreindre:
+const SYSTEM_AUTHOR = `Tu es un auteur professionnel francophone publié chez de grands éditeurs.
+RÈGLES ABSOLUES — ne jamais enfreindre:
 - Texte fluide et naturel, JAMAIS de markdown
-- INTERDIT: astÃ©risques (**gras**), diÃ¨ses (## titre), tirets de liste (- item)
+- INTERDIT: astérisques (**gras**), dièses (## titre), tirets de liste (- item)
 - Pas de titres ni sous-titres dans le corps du texte
-- Pas de listes Ã  puces ni numÃ©rotÃ©es
-- Prose continue, paragraphes naturels, comme un vrai livre publiÃ©
+- Pas de listes à puces ni numérotées
+- Prose continue, paragraphes naturels, comme un vrai livre publié
 - Vocabulaire riche, chaque phrase est intentionnelle
-Toujours en franÃ§ais impeccable.`;
+Toujours en français impeccable.`;
 
-const NO_MARKDOWN = `RÃˆGLE ABSOLUE DE FORMATAGE: N'utilise JAMAIS de markdown dans ta rÃ©ponse.
-INTERDIT: **gras**, *italique*, ## titres, ### sous-titres, # h1, - listes Ã  puces, * listes.
-Utilise uniquement du texte brut. Pour les titres: Ã©cris-les en MAJUSCULES suivis de deux-points.
-Pour les listes: numÃ©rotation simple (1. 2. 3.) ou tirets simples sans espacement excessif.`;
+const NO_MARKDOWN = `RÈGLE ABSOLUE DE FORMATAGE: N'utilise JAMAIS de markdown dans ta réponse.
+INTERDIT: **gras**, *italique*, ## titres, ### sous-titres, # h1, - listes à puces, * listes.
+Utilise uniquement du texte brut. Pour les titres: écris-les en MAJUSCULES suivis de deux-points.
+Pour les listes: numérotation simple (1. 2. 3.) ou tirets simples sans espacement excessif.`;
 
-/** Supprime tous les marqueurs markdown d'une chaÃ®ne de texte */
+/** Supprime tous les marqueurs markdown d'une chaîne de texte */
 function cleanText(text: string): string {
   return text
-    .replace(/\*\*([^*]+)\*\*/g, "$1")   // **gras** â†’ texte
-    .replace(/\*([^*]+)\*/g, "$1")        // *italique* â†’ texte
-    .replace(/^#{1,6}\s+/gm, "")          // ## titres â†’ supprimÃ©
-    .replace(/^>\s+/gm, "")               // > citations â†’ supprimÃ©
-    .replace(/`{1,3}[^`]*`{1,3}/g, "")   // `code` â†’ supprimÃ©
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1") // [lien](url) â†’ texte
+    .replace(/\*\*([^*]+)\*\*/g, "$1")   // **gras** → texte
+    .replace(/\*([^*]+)\*/g, "$1")        // *italique* → texte
+    .replace(/^#{1,6}\s+/gm, "")          // ## titres → supprimé
+    .replace(/^>\s+/gm, "")               // > citations → supprimé
+    .replace(/`{1,3}[^`]*`{1,3}/g, "")   // `code` → supprimé
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1") // [lien](url) → texte
     .trim();
 }
 
-/** Extrait le premier objet JSON valide d'une chaÃ®ne */
+/** Extrait le premier objet JSON valide d'une chaîne */
 function extractJson(raw: string): string {
   const clean = raw.replace(/```json\n?/g, "").replace(/```\n?/g, "").trim();
   // Try object first (most API responses return an object), then array
@@ -43,13 +41,13 @@ function extractJson(raw: string): string {
 export async function POST(req: NextRequest) {
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) return NextResponse.json({ error: "GROQ_API_KEY manquant" }, { status: 503 });
-  const groq = new Groq({ apiKey });
+  const groq = createLlm(apiKey);
 
   const body = await req.json();
   const { action } = body;
 
   try {
-    // â”€â”€ PLAN â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── PLAN ──────────────────────────────────────────────────────────────────
     if (action === "plan") {
       const { title, category, description, style, novelCharacters, novelTwists, novelUniverse, novelGenre } = body;
       const isPoem = category?.includes("Poési");
@@ -125,7 +123,7 @@ Réponds UNIQUEMENT avec ce JSON: {"chapters": ["Titre 1", "Titre 2", ...]}` },
     }
 
 
-    // â”€â”€ CHAPTER â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── CHAPTER ───────────────────────────────────────────────────────────────
     if (action === "chapter") {
       const { title, chapterTitle, chapterIndex, totalChapters, category, style } = body;
       const { description: chDesc, themes: chThemes, savedStyleDescription: chSavedStyle, categoryFocus, categorySubStyles: rawSubStyles, styleBrief } = body;
@@ -133,12 +131,28 @@ Réponds UNIQUEMENT avec ce JSON: {"chapters": ["Titre 1", "Titre 2", ...]}` },
       const categorySubStyle = categorySubStyleArr.join(" + ");
       const isNovel = category?.includes("Roman");
 
+      // Mémoire du livre : ce qui s'est passé avant, pour la cohérence entre chapitres.
+      const { storySoFar, previousEnding, styleExcerpts } = body;
+      const continuityBlock = [
+        typeof storySoFar === "string" && storySoFar.trim()
+          ? `CE QUI S'EST PASSÉ DANS LES CHAPITRES PRÉCÉDENTS (rester strictement cohérent — noms, faits, chronologie ; ne pas répéter ce qui a déjà été dit):\n${storySoFar.slice(-3000)}` : "",
+        typeof previousEnding === "string" && previousEnding.trim()
+          ? `FIN EXACTE DU CHAPITRE PRÉCÉDENT (enchaîner naturellement à partir d'ici):\n« ${previousEnding.slice(-1200)} »` : "",
+      ].filter(Boolean).join("\n\n");
+      const excerpts = Array.isArray(styleExcerpts)
+        ? (styleExcerpts as unknown[]).filter((e): e is string => typeof e === "string" && e.trim().length > 0).slice(0, 4).map(e => e.slice(0, 900))
+        : [];
+      const styleBlock = excerpts.length
+        ? `EXTRAITS DE RÉFÉRENCE DU STYLE À IMITER (reproduis le rythme des phrases, la syntaxe, le registre, la ponctuation et la façon de traiter dialogues et descriptions — ne recopie JAMAIS ces phrases, ces noms ni ces scènes):\n${excerpts.map((e, i) => `[Extrait ${i + 1}]\n${e}`).join("\n\n")}`
+        : "";
+
 
       if (isNovel) {
         const { novelBible, novelGenre, novelTwists: chNovelTwists, description } = body;
-        const act = chapterIndex <= 3 ? "Acte I — Mise en place" : chapterIndex <= 9 ? "Acte II — Confrontation et montée en tension" : "Acte III — Climax et résolution";
-        // Let the bible (generated by plan) specify twist placement
-        const twistNote = "";
+        // Actes proportionnels à la longueur du roman (25 % / 50 % / 25 %).
+        const progress = chapterIndex / Math.max(Number(totalChapters) || 1, 1);
+        const act = progress <= 0.25 ? "Acte I — Mise en place" : progress <= 0.75 ? "Acte II — Confrontation et montée en tension" : "Acte III — Climax et résolution";
+        const novelContext = [continuityBlock, chSavedStyle ? `STYLE PERSONNEL DE L'AUTEUR (reproduire fidèlement):\n${chSavedStyle}` : "", styleBlock].filter(Boolean).join("\n\n");
 
         const novelStylePrompts: Record<string, string> = {
           "Immersif & sensoriel": "Écris avec une richesse sensorielle totale — ce que les personnages voient, sentent, entendent, touchent, goûtent. Chaque scène doit ancrer le lecteur physiquement dans l'espace. Les émotions passent par le corps et les sens, jamais par de l'explication directe.",
@@ -160,7 +174,7 @@ POSITION DANS L'HISTOIRE: ${act} (chapitre ${chapterIndex}/${totalChapters})
 THÈME DU ROMAN: ${description || ""}
 
 BIBLE DES PERSONNAGES ET STRUCTURE NARRATIVE:
-${novelBible || "Personnages à définir selon le contexte du roman"}${twistNote}
+${novelBible || "Personnages à définir selon le contexte du roman"}${novelContext ? `\n\n${novelContext}` : ""}
 
 STYLE NARRATIF À APPLIQUER:
 ${narrativeStyle}
@@ -181,7 +195,7 @@ RÈGLES ABSOLUES:
       }
 
 
-      const isPoem = category?.includes("PoÃ©si");
+      const isPoem = category?.includes("Poési");
       const isKids = category?.includes("enfant");
       const isColoring = category?.includes("coloriage");
       const isRiddle = category?.includes("nigme");
@@ -190,13 +204,13 @@ RÈGLES ABSOLUES:
         const completion = await groq.chat.completions.create({
           model: MODEL,
           messages: [
-            { role: "system", content: "Tu crÃ©es des livres de coloriage pour enfants. DÃ©cris des scÃ¨nes simples et amusantes Ã  colorier." },
-            { role: "user", content: `ScÃ¨ne de coloriage ${chapterIndex}/${totalChapters} du livre "${title}": "${chapterTitle}".
-DÃ©cris une scÃ¨ne simple et colorÃ©e pour enfant 3-8 ans.
+            { role: "system", content: "Tu crées des livres de coloriage pour enfants. Décris des scènes simples et amusantes à colorier." },
+            { role: "user", content: `Scène de coloriage ${chapterIndex}/${totalChapters} du livre "${title}": "${chapterTitle}".
+Décris une scène simple et colorée pour enfant 3-8 ans.
 Format:
-- SCÃˆNE: (description visuelle de ce qu'il faut dessiner/colorier)
+- SCÈNE: (description visuelle de ce qu'il faut dessiner/colorier)
 - CONSIGNE: (instruction simple pour l'enfant)
-- COULEURS SUGGÃ‰RÃ‰ES: (liste de 4-5 couleurs)
+- COULEURS SUGGÉRÉES: (liste de 4-5 couleurs)
 - NIVEAU: (Facile / Moyen)
 Utilise un langage ultra simple et joyeux.` },
           ],
@@ -209,12 +223,12 @@ Utilise un langage ultra simple et joyeux.` },
         const completion = await groq.chat.completions.create({
           model: MODEL,
           messages: [
-            { role: "system", content: "Tu crÃ©es des livres d'Ã©nigmes, devinettes et charades en franÃ§ais pour enfants et adultes." },
-            { role: "user", content: `CrÃ©e 8-10 Ã©nigmes/devinettes sur le thÃ¨me "${chapterTitle}" pour le livre "${title}".
+            { role: "system", content: "Tu crées des livres d'énigmes, devinettes et charades en français pour enfants et adultes." },
+            { role: "user", content: `Crée 8-10 énigmes/devinettes sur le thème "${chapterTitle}" pour le livre "${title}".
 Section ${chapterIndex}/${totalChapters}.
-Mix: devinettes classiques, charades, rÃ©bus dÃ©crits, Ã©nigmes logiques.
-Format: **Ã‰NIGME:** [Ã©noncÃ©] | **RÃ‰PONSE:** [rÃ©ponse] (en dessous, en petits caractÃ¨res ou inversÃ©)
-Niveau de difficultÃ© variÃ©: facile Ã  difficile.` },
+Mix: devinettes classiques, charades, rébus décrits, énigmes logiques.
+Format: **ÉNIGME:** [énoncé] | **RÉPONSE:** [réponse] (en dessous, en petits caractères ou inversé)
+Niveau de difficulté varié: facile à difficile.` },
           ],
           temperature: 0.8, max_tokens: 1500,
         });
@@ -225,8 +239,8 @@ Niveau de difficultÃ© variÃ©: facile Ã  difficile.` },
         const completion = await groq.chat.completions.create({
           model: MODEL,
           messages: [
-            { role: "system", content: "Tu Ã©cris des histoires pour enfants de 3-8 ans. Phrases trÃ¨s courtes, vocabulaire simple, beaucoup d'action et d'Ã©motions. Toujours positif et Ã©ducatif." },
-            { role: "user", content: `Ã‰cris le chapitre ${chapterIndex}/${totalChapters} du livre enfant "${title}".
+            { role: "system", content: "Tu écris des histoires pour enfants de 3-8 ans. Phrases très courtes, vocabulaire simple, beaucoup d'action et d'émotions. Toujours positif et éducatif." },
+            { role: "user", content: `Écris le chapitre ${chapterIndex}/${totalChapters} du livre enfant "${title}".
 Titre: "${chapterTitle}"
 - Phrases très courtes et simples
 - Maximum 2 idées principales par chapitre, un seul fil narratif
@@ -409,7 +423,9 @@ Intelligence émotionnelle chez l'enfant : reconnaître, nommer, gérer ses émo
         chThemes ? `THÈMES PRINCIPAUX À RESPECTER: ${chThemes}` : "",
         chSavedStyle ? `STYLE PERSONNEL DE L'AUTEUR (reproduire fidèlement):\n${chSavedStyle}` : "",
         styleBrief ? `BRIEF D'ÉCRITURE DE L'AUTEUR (respecter absolument):\n${styleBrief}` : "",
-      ].filter(Boolean).join("\n");
+        styleBlock,
+        continuityBlock,
+      ].filter(Boolean).join("\n\n");
 
       const noMarkdownReminder = `
 
@@ -434,45 +450,45 @@ Aucun astérisque (*gras* ou **titre**). Aucun dièse (# ou ##). Aucun tiret de 
       }
 
       const stylePrompts: Record<string, string> = {
-        "Motivant": `Ã‰cris le chapitre "${chapterTitle}" (${chapterIndex}/${totalChapters}) du livre "${title}".
+        "Motivant": `Écris le chapitre "${chapterTitle}" (${chapterIndex}/${totalChapters}) du livre "${title}".
 
-Tu es un coach qui parle directement au lecteur avec Ã©nergie et conviction totale.
-Tutoie le lecteur tout au long. Commence par une histoire vraie ou une situation que le lecteur a dÃ©jÃ  vÃ©cue â€” il doit se reconnaÃ®tre dÃ¨s la premiÃ¨re ligne.
-DÃ©veloppe une ou deux idÃ©es fortes en profondeur : montre le problÃ¨me, puis offre une clÃ© de transformation concrÃ¨te avec un exemple de vie rÃ©elle.
+Tu es un coach qui parle directement au lecteur avec énergie et conviction totale.
+Tutoie le lecteur tout au long. Commence par une histoire vraie ou une situation que le lecteur a déjà vécue — il doit se reconnaître dès la première ligne.
+Développe une ou deux idées fortes en profondeur : montre le problème, puis offre une clé de transformation concrète avec un exemple de vie réelle.
 Utilise des images puissantes, des comparaisons frappantes. Interpelle, challenge, secoue le lecteur avec bienveillance.
-Conclus par un appel Ã  l'action court et percutant qui donne envie d'agir maintenant.
+Conclus par un appel à l'action court et percutant qui donne envie d'agir maintenant.
 Paragraphes courts de 2 à 4 lignes, rythme vif et enlevé. Écris exactement autant que le sujet le demande — ni trop court ni gonflé.`,
 
-        "Storytelling": `Ã‰cris le chapitre "${chapterTitle}" (${chapterIndex}/${totalChapters}) du livre "${title}".
+        "Storytelling": `Écris le chapitre "${chapterTitle}" (${chapterIndex}/${totalChapters}) du livre "${title}".
 
-Tu es un narrateur expert qui captive comme un romancier. Plonge le lecteur dans une scÃ¨ne concrÃ¨te et visuelle dÃ¨s la premiÃ¨re phrase â€” on voit, on entend, on ressent.
-DÃ©veloppe l'histoire avec personnages, situation, tension progressive et rÃ©vÃ©lation.
+Tu es un narrateur expert qui captive comme un romancier. Plonge le lecteur dans une scène concrète et visuelle dès la première phrase — on voit, on entend, on ressent.
+Développe l'histoire avec personnages, situation, tension progressive et révélation.
 Alterne moments d'immersion narrative et insights subtils sans jamais rompre le flux.
-Le lecteur vit la situation plutÃ´t que de la lire. La leÃ§on Ã©merge naturellement de l'histoire, sans Ãªtre expliquÃ©e comme dans un manuel.
+Le lecteur vit la situation plutôt que de la lire. La leçon émerge naturellement de l'histoire, sans être expliquée comme dans un manuel.
 Style romanesque mais instructif, rythme cinématographique. Développe autant que le récit l'exige.`,
 
-        "AcadÃ©mique": `Ã‰cris le chapitre "${chapterTitle}" (${chapterIndex}/${totalChapters}) du livre "${title}".
+        "Académique": `Écris le chapitre "${chapterTitle}" (${chapterIndex}/${totalChapters}) du livre "${title}".
 
-Tu es un essayiste rigoureux et accessible. Pose la thÃ¨se centrale du chapitre en ouverture avec une formulation nette et mÃ©morable.
-DÃ©veloppe avec une argumentation solide : faits vÃ©rifiables, donnÃ©es chiffrÃ©es, perspectives d'experts ou Ã©tudes pertinentes.
-Construis un raisonnement progressif â€” chaque paragraphe ajoute une brique logique au prÃ©cÃ©dent.
-Conclure sur une synthÃ¨se qui Ã©largit la rÃ©flexion.
+Tu es un essayiste rigoureux et accessible. Pose la thèse centrale du chapitre en ouverture avec une formulation nette et mémorable.
+Développe avec une argumentation solide : faits vérifiables, données chiffrées, perspectives d'experts ou études pertinentes.
+Construis un raisonnement progressif — chaque paragraphe ajoute une brique logique au précédent.
+Conclure sur une synthèse qui élargit la réflexion.
 Prose continue et dense mais aérée, comme un essai philosophique ou scientifique grand public.`,
 
-        "Humoristique": `Ã‰cris le chapitre "${chapterTitle}" (${chapterIndex}/${totalChapters}) du livre "${title}".
+        "Humoristique": `Écris le chapitre "${chapterTitle}" (${chapterIndex}/${totalChapters}) du livre "${title}".
 
-Tu es un auteur brillant qui mÃ©lange humour fin et vraie substance. Commence par une anecdote absurde du quotidien ou une observation dÃ©calÃ©e que tout le monde reconnaÃ®t.
-MÃ©lange ironie subtile, auto-dÃ©rision et conseils pratiques rÃ©els. Le lecteur rit et apprend sans s'en rendre compte.
-Ton conversationnel et dÃ©contractÃ©, comme un ami intelligent et drÃ´le qui partage ses dÃ©couvertes autour d'un verre.
-Ã‰vite le burlesque gratuit : chaque blague porte un vrai message.
+Tu es un auteur brillant qui mélange humour fin et vraie substance. Commence par une anecdote absurde du quotidien ou une observation décalée que tout le monde reconnaît.
+Mélange ironie subtile, auto-dérision et conseils pratiques réels. Le lecteur rit et apprend sans s'en rendre compte.
+Ton conversationnel et décontracté, comme un ami intelligent et drôle qui partage ses découvertes autour d'un verre.
+Évite le burlesque gratuit : chaque blague porte un vrai message.
 Style fluide et vivant avec une vraie chute à la fin.`,
 
-        "Dramatique": `Ã‰cris le chapitre "${chapterTitle}" (${chapterIndex}/${totalChapters}) du livre "${title}".
+        "Dramatique": `Écris le chapitre "${chapterTitle}" (${chapterIndex}/${totalChapters}) du livre "${title}".
 
-Tu Ã©cris avec une intensitÃ© cinÃ©matographique. Commence par une rÃ©vÃ©lation-choc ou une situation de crise viscÃ©rale â€” le lecteur doit sentir l'urgence dÃ¨s les premiers mots.
-Maintiens une tension narrative permanente : chaque paragraphe dÃ©voile quelque chose qui amplifie l'enjeu.
-Utilise des images fortes, un vocabulaire puissant et Ã©motionnel. Fais ressentir les enjeux dans le corps du lecteur.
-Construis vers un moment de vÃ©ritÃ©, une prise de conscience intense.
+Tu écris avec une intensité cinématographique. Commence par une révélation-choc ou une situation de crise viscérale — le lecteur doit sentir l'urgence dès les premiers mots.
+Maintiens une tension narrative permanente : chaque paragraphe dévoile quelque chose qui amplifie l'enjeu.
+Utilise des images fortes, un vocabulaire puissant et émotionnel. Fais ressentir les enjeux dans le corps du lecteur.
+Construis vers un moment de vérité, une prise de conscience intense.
 Langue tendue, rythme haletant, prose dramatique continue.`,
       };
 
@@ -485,25 +501,18 @@ Termine par une synthèse mémorable et un pont vers la suite qui donne envie de
 Prose fluide, paragraphes de 3-5 lignes, rythme naturel. Longueur adaptée au contenu — sans quota, ni trop court ni artificiellement gonflé.`;
 
       // Category guide injected per chapter
-      let categoryGuide = "";
-      if (category) {
-        if (category.includes("Business") || category.includes("Entrepren"))
-          categoryGuide = "\n\nGUIDE BUSINESS: Strategie actionnable par chapitre, exemples reels d'entrepreneurs, recapitulatif de l'action cle a mettre en place.";
-        else if (category.includes("veloppement"))
-          categoryGuide = "\n\nGUIDE DEVELOPPEMENT PERSONNEL: Transformation emotionnelle (avant/apres). Histoire vraie d'identification. Prise de conscience + etape concrete a realiser aujourd'hui.";
-        else if (category.includes("ant") || category.includes("Bien"))
-          categoryGuide = "\n\nGUIDE SANTE: Conseils pratiques fondes sur des faits. Vulgarise la science. Protocole ou habitude applicable immediatement.";
-        else if (category.includes("piritual"))
-          categoryGuide = "\n\nGUIDE SPIRITUALITE: Profondeur existentielle, symboles et metaphores puissants. Question ou pratique meditative en cloture.";
-        else if (category.includes("inance") || category.includes("nvestiss"))
-          categoryGuide = "\n\nGUIDE FINANCE: Concret et chiffre. Calculs reels, exemples pratiques, erreurs courantes a eviter. Strategie reproductible etape par etape.";
-        else if (category.includes("uisine"))
-          categoryGuide = "\n\nGUIDE CUISINE: Recette ou technique avec etapes precises et temps. Ingredients accessibles localement. Astuces de chef, variantes possibles. Niveau de difficulte clairement indique.";
-        else if (category.includes("echnolog"))
-          categoryGuide = "\n\nGUIDE TECHNOLOGIE: Concept explique avec analogie simple. Exemple concret ou cas d'usage reel. Code snippet si pertinent. Vulgarise sans simplifier a l'exces.";
-        else if (category.includes("veloppement") && category.includes("nfant"))
-          categoryGuide = "\n\nGUIDE DEVELOPPEMENT ENFANTS: Stade de developpement concerne clairement identifie. Conseils pratiques et bienveillants pour les parents. Activite ou exercice parent-enfant applicable immediatement.";
-      }
+      // Correspondance exacte (l'ancien includes("ant") donnait le guide Santé à « Développement enfants »).
+      const CATEGORY_GUIDES: Record<string, string> = {
+        "Business & Entrepreneuriat": "GUIDE BUSINESS: Stratégie actionnable par chapitre, exemples réels d'entrepreneurs, récapitulatif de l'action clé à mettre en place.",
+        "Développement personnel": "GUIDE DÉVELOPPEMENT PERSONNEL: Transformation émotionnelle (avant/après). Histoire vraie d'identification. Prise de conscience + étape concrète à réaliser aujourd'hui.",
+        "Santé & Bien-être": "GUIDE SANTÉ: Conseils pratiques fondés sur des faits. Vulgarise la science. Protocole ou habitude applicable immédiatement.",
+        "Spiritualité": "GUIDE SPIRITUALITÉ: Profondeur existentielle, symboles et métaphores puissants. Question ou pratique méditative en clôture.",
+        "Finance & Investissement": "GUIDE FINANCE: Concret et chiffré. Calculs réels, exemples pratiques, erreurs courantes à éviter. Stratégie reproductible étape par étape.",
+        "Cuisine": "GUIDE CUISINE: Recette ou technique avec étapes précises et temps. Ingrédients accessibles localement. Astuces de chef, variantes possibles. Niveau de difficulté clairement indiqué.",
+        "Technologie": "GUIDE TECHNOLOGIE: Concept expliqué avec analogie simple. Exemple concret ou cas d'usage réel. Code snippet si pertinent. Vulgarise sans simplifier à l'excès.",
+        "Développement enfants": "GUIDE DÉVELOPPEMENT ENFANTS: Stade de développement concerné clairement identifié. Conseils pratiques et bienveillants pour les parents. Activité ou exercice parent-enfant applicable immédiatement.",
+      };
+      let categoryGuide = category && CATEGORY_GUIDES[category] ? `\n\n${CATEGORY_GUIDES[category]}` : "";
       if (categoryFocus) categoryGuide += `\n\nFOCUS SPECIFIQUE: ${categoryFocus}`;
       const chapterPrompt = basePrompt + (themeContext ? `\n\n${themeContext}` : "") + categoryGuide + noMarkdownReminder;
 
@@ -518,7 +527,7 @@ Prose fluide, paragraphes de 3-5 lignes, rythme naturel. Longueur adaptée au co
       return NextResponse.json({ content: completion.choices[0].message.content || "" });
     }
 
-    // â”€â”€ REGENERATE SINGLE CHAPTER â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── REGENERATE SINGLE CHAPTER ─────────────────────────────────────────────
     if (action === "regenerate") {
       const { title, chapterTitle, chapterIndex, totalChapters, category, style, instruction,
               description, themes, savedStyleDescription, allChapterTitles,
@@ -642,13 +651,13 @@ Aucun astérisque, aucun sous-titre, aucune liste.${regenCategoryGuide ? `\n\n${
     }
 
 
-    // â”€â”€ IMPROVE â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── IMPROVE ───────────────────────────────────────────────────────────────
     if (action === "improve") {
       const { text } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es un Ã©diteur littÃ©raire professionnel. AmÃ©liore le texte: fluiditÃ©, impact, vocabulaire, rythme. Garde le sens et la longueur approximative. Supprime tous les astÃ©risques, tirets de liste et marqueurs markdown. Retourne UNIQUEMENT le texte amÃ©liorÃ© en prose continue." },
+          { role: "system", content: "Tu es un éditeur littéraire professionnel. Améliore le texte: fluidité, impact, vocabulaire, rythme. Garde le sens et la longueur approximative. Supprime tous les astérisques, tirets de liste et marqueurs markdown. Retourne UNIQUEMENT le texte amélioré en prose continue." },
           { role: "user", content: text },
         ],
         temperature: 0.6, max_tokens: 4096,
@@ -656,40 +665,40 @@ Aucun astérisque, aucun sous-titre, aucune liste.${regenCategoryGuide ? `\n\n${
       return NextResponse.json({ improved: completion.choices[0].message.content || text });
     }
 
-    // â”€â”€ DESCRIPTION â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── DESCRIPTION ───────────────────────────────────────────────────────────
     if (action === "description") {
       const { title, category, chaptersPreview } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es un expert en marketing Ã©ditorial. Tu Ã©cris des descriptions qui font exploser les ventes." },
+          { role: "system", content: "Tu es un expert en marketing éditorial. Tu écris des descriptions qui font exploser les ventes." },
           { role: "user", content: `3 descriptions pour: "${title}" (${category || "Non-fiction"})
 Chapitres: ${chaptersPreview || ""}
 
 --- COURTE ---
-[50 mots max â€” rÃ©sultats de recherche]
+[50 mots max — résultats de recherche]
 
 --- MEDIUM ---
-[120 mots â€” page produit principale]
+[120 mots — page produit principale]
 
 --- LONGUE ---
-[250 mots â€” accroche Ã©motionnelle + promesse + contenu + appel Ã  l'action]` },
+[250 mots — accroche émotionnelle + promesse + contenu + appel à l'action]` },
         ],
         temperature: 0.8, max_tokens: 2048,
       });
       return NextResponse.json({ description: completion.choices[0].message.content || "" });
     }
 
-    // â”€â”€ QUOTES EXTRACTOR â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── QUOTES EXTRACTOR ──────────────────────────────────────────────────────
     if (action === "quotes") {
       const { title, content } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en extraction de citations percutantes pour les rÃ©seaux sociaux." },
+          { role: "system", content: "Tu es expert en extraction de citations percutantes pour les réseaux sociaux." },
           { role: "user", content: `Extrait les 10 meilleures citations/phrases du livre "${title}".
-CritÃ¨res: courtes (max 2 lignes), percutantes, partageables sur Instagram/Facebook.
-Format: une citation par ligne, prÃ©cÃ©dÃ©e d'un numÃ©ro. Pas de guillemets superflus.
+Critères: courtes (max 2 lignes), percutantes, partageables sur Instagram/Facebook.
+Format: une citation par ligne, précédée d'un numéro. Pas de guillemets superflus.
 
 Contenu du livre:
 ${content.substring(0, 6000)}` },
@@ -699,35 +708,35 @@ ${content.substring(0, 6000)}` },
       return NextResponse.json({ quotes: completion.choices[0].message.content || "" });
     }
 
-    // â”€â”€ SOCIAL MEDIA POSTS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── SOCIAL MEDIA POSTS ────────────────────────────────────────────────────
     if (action === "social") {
       const { title, description, category, platform, tone } = body;
       const prompts: Record<string, string> = {
-        instagram: `CrÃ©e 3 posts Instagram pour le livre "${title}" (${category}).
+        instagram: `Crée 3 posts Instagram pour le livre "${title}" (${category}).
 Description: ${description}
-Chaque post: accroche forte + contenu engageant + appel Ã  l'action + 15-20 hashtags pertinents.
-Ton: ${tone || "inspirant"}. Emojis inclus. SÃ©pare chaque post par ---`,
-        facebook: `CrÃ©e 3 posts Facebook longs (300-500 mots) pour promouvoir le livre "${title}".
+Chaque post: accroche forte + contenu engageant + appel à l'action + 15-20 hashtags pertinents.
+Ton: ${tone || "inspirant"}. Emojis inclus. Sépare chaque post par ---`,
+        facebook: `Crée 3 posts Facebook longs (300-500 mots) pour promouvoir le livre "${title}".
 Description: ${description}
-Style: storytelling + valeur ajoutÃ©e + curiositÃ© + appel Ã  acheter. Ton: ${tone || "authentique"}.
-SÃ©pare chaque post par ---`,
-        twitter: `CrÃ©e un thread Twitter de 10 tweets sur le thÃ¨me du livre "${title}".
+Style: storytelling + valeur ajoutée + curiosité + appel à acheter. Ton: ${tone || "authentique"}.
+Sépare chaque post par ---`,
+        twitter: `Crée un thread Twitter de 10 tweets sur le thème du livre "${title}".
 Description: ${description}
-Tweet 1: accroche virale. Tweets 2-9: conseils/idÃ©es de valeur. Tweet 10: CTA.
-NumÃ©roter 1/ 2/ etc. Ton: ${tone || "direct et percutant"}.`,
-        tiktok: `CrÃ©e 5 scripts courts TikTok/Reels (30-45 secondes) pour le livre "${title}".
-Chaque script: accroche choc (3 sec) + dÃ©veloppement rapide + CTA final.
+Tweet 1: accroche virale. Tweets 2-9: conseils/idées de valeur. Tweet 10: CTA.
+Numéroter 1/ 2/ etc. Ton: ${tone || "direct et percutant"}.`,
+        tiktok: `Crée 5 scripts courts TikTok/Reels (30-45 secondes) pour le livre "${title}".
+Chaque script: accroche choc (3 sec) + développement rapide + CTA final.
 Format: ACCROCHE: ... | CONTENU: ... | CTA: ...
 Ton: ${tone || "dynamique et authentique"}.`,
-        linkedin: `CrÃ©e 2 posts LinkedIn professionnels pour le livre "${title}" (${category}).
+        linkedin: `Crée 2 posts LinkedIn professionnels pour le livre "${title}" (${category}).
 Description: ${description}
 Style: expertise + insights + valeur business + networking. 400-600 mots. Ton: ${tone || "professionnel"}.
-SÃ©pare par ---`,
+Sépare par ---`,
       };
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es un expert en marketing digital et copywriting pour les rÃ©seaux sociaux. Tu crÃ©es du contenu viral en franÃ§ais." },
+          { role: "system", content: "Tu es un expert en marketing digital et copywriting pour les réseaux sociaux. Tu crées du contenu viral en français." },
           { role: "user", content: prompts[platform] || prompts.instagram },
         ],
         temperature: 0.85, max_tokens: 3000,
@@ -735,25 +744,25 @@ SÃ©pare par ---`,
       return NextResponse.json({ posts: completion.choices[0].message.content || "" });
     }
 
-    // â”€â”€ EMAIL MARKETING â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── EMAIL MARKETING ────────────────────────────────────────────────────────
     if (action === "email") {
       const { title, description, type, authorName } = body;
       const types: Record<string, string> = {
-        launch: `Ã‰cris un email de lancement pour le livre "${title}" signÃ© par ${authorName || "l'auteur"}.
+        launch: `Écris un email de lancement pour le livre "${title}" signé par ${authorName || "l'auteur"}.
 Description: ${description}
-Structure: objet accrocheur + histoire personnelle + valeur du livre + offre spÃ©ciale lancement + CTA urgent.
+Structure: objet accrocheur + histoire personnelle + valeur du livre + offre spéciale lancement + CTA urgent.
 Longueur: 400-600 mots. Format: OBJET: [objet] | [corps de l'email]`,
-        followup: `Ã‰cris une sÃ©quence de 5 emails de suivi pour vendre "${title}".
+        followup: `Écris une séquence de 5 emails de suivi pour vendre "${title}".
 Email 1 (J+0): bienvenue + cadeau (chapitre gratuit)
 Email 2 (J+2): valeur + conseil du livre
-Email 3 (J+4): tÃ©moignage/rÃ©sultat + offre
+Email 3 (J+4): témoignage/résultat + offre
 Email 4 (J+6): lever une objection + garantie
-Email 5 (J+8): derniÃ¨re chance + urgence
-Chaque email: OBJET: + CORPS: (200-300 mots). SÃ©pare par ---`,
-        review: `Ã‰cris un email pour demander un avis/tÃ©moignage sur le livre "${title}" Ã  un lecteur.
+Email 5 (J+8): dernière chance + urgence
+Chaque email: OBJET: + CORPS: (200-300 mots). Sépare par ---`,
+        review: `Écris un email pour demander un avis/témoignage sur le livre "${title}" à un lecteur.
 Ton: chaleureux, non intrusif, reconnaissant. 150-200 mots.
 Format: OBJET: [objet] | [corps]`,
-        podcast: `Ã‰cris un email de pitch pour devenir invitÃ© dans un podcast en parlant du livre "${title}".
+        podcast: `Écris un email de pitch pour devenir invité dans un podcast en parlant du livre "${title}".
 Description: ${description}
 Ton: professionnel, confiant, valeur pour l'audience. 200-250 mots.
 Format: OBJET: [objet] | [corps]`,
@@ -761,7 +770,7 @@ Format: OBJET: [objet] | [corps]`,
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es un expert en email marketing et copywriting. Tu crÃ©es des emails qui convertissent en franÃ§ais." },
+          { role: "system", content: "Tu es un expert en email marketing et copywriting. Tu crées des emails qui convertissent en français." },
           { role: "user", content: types[type] || types.launch },
         ],
         temperature: 0.8, max_tokens: 3000,
@@ -769,7 +778,7 @@ Format: OBJET: [objet] | [corps]`,
       return NextResponse.json({ email: completion.choices[0].message.content || "" });
     }
 
-    // â”€â”€ SEO KEYWORDS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── SEO KEYWORDS ──────────────────────────────────────────────────────────
     if (action === "seo") {
       const { title, category, description } = body;
       const completion = await groq.chat.completions.create({
@@ -780,26 +789,26 @@ Format: OBJET: [objet] | [corps]`,
 Description: ${description || ""}
 
 Fournis:
-1. 7 MOTS-CLÃ‰S AMAZON (un par ligne, du plus au moins important â€” max 50 caractÃ¨res chacun)
-2. 2 CATÃ‰GORIES AMAZON recommandÃ©es (chemin complet)
-3. TITRE OPTIMISÃ‰ (avec sous-titre SEO si pertinent)
-4. 5 MOTS-CLÃ‰S KOBO
-5. SCORE DE COMPÃ‰TITION estimÃ© (1-10) avec explication` },
+1. 7 MOTS-CLÉS AMAZON (un par ligne, du plus au moins important — max 50 caractères chacun)
+2. 2 CATÉGORIES AMAZON recommandées (chemin complet)
+3. TITRE OPTIMISÉ (avec sous-titre SEO si pertinent)
+4. 5 MOTS-CLÉS KOBO
+5. SCORE DE COMPÉTITION estimé (1-10) avec explication` },
         ],
         temperature: 0.5, max_tokens: 1024,
       });
       return NextResponse.json({ seo: completion.choices[0].message.content || "" });
     }
 
-    // â”€â”€ AUTHOR BIO â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── AUTHOR BIO ────────────────────────────────────────────────────────────
     if (action === "bio") {
       const { authorName, expertise, books } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu Ã©cris des biographies d'auteurs professionnelles et engageantes en franÃ§ais." },
-          { role: "user", content: `Ã‰cris 3 biographies pour l'auteur: ${authorName}
-Expertise/domaine: ${expertise || "auteur indÃ©pendant"}
+          { role: "system", content: "Tu écris des biographies d'auteurs professionnelles et engageantes en français." },
+          { role: "user", content: `Écris 3 biographies pour l'auteur: ${authorName}
+Expertise/domaine: ${expertise || "auteur indépendant"}
 Livres: ${books || "auteur"}
 
 --- COURTE (50 mots) --- pour Amazon KDP
@@ -811,24 +820,24 @@ Livres: ${books || "auteur"}
       return NextResponse.json({ bio: completion.choices[0].message.content || "" });
     }
 
-    // â”€â”€ FAQ GENERATOR â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── FAQ GENERATOR ─────────────────────────────────────────────────────────
     if (action === "faq") {
       const { title, category, description } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en crÃ©ation de contenu FAQ pour les livres et la vente en ligne." },
-          { role: "user", content: `GÃ©nÃ¨re une FAQ de 10 questions-rÃ©ponses pour le livre "${title}" (${category}).
+          { role: "system", content: "Tu es expert en création de contenu FAQ pour les livres et la vente en ligne." },
+          { role: "user", content: `Génère une FAQ de 10 questions-réponses pour le livre "${title}" (${category}).
 Description: ${description || ""}
-Questions que se posent les acheteurs potentiels. RÃ©ponses: 2-4 phrases, rassurantes et vendeuses.
-Format: **Q: [question]** | R: [rÃ©ponse]` },
+Questions que se posent les acheteurs potentiels. Réponses: 2-4 phrases, rassurantes et vendeuses.
+Format: **Q: [question]** | R: [réponse]` },
         ],
         temperature: 0.7, max_tokens: 2000,
       });
       return NextResponse.json({ faq: completion.choices[0].message.content || "" });
     }
 
-    // â”€â”€ READING ANALYSIS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── READING ANALYSIS ──────────────────────────────────────────────────────
     if (action === "analyze") {
       const { content, title } = body;
       const wordCount = content.split(/\s+/).length;
@@ -836,14 +845,14 @@ Format: **Q: [question]** | R: [rÃ©ponse]` },
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en analyse littÃ©raire et Ã©ditoriale." },
-          { role: "user", content: `Analyse ce livre "${title}" sur les critÃ¨res suivants:
-1. NIVEAU DE LECTURE (DÃ©butant/IntermÃ©diaire/Expert)
+          { role: "system", content: "Tu es expert en analyse littéraire et éditoriale." },
+          { role: "user", content: `Analyse ce livre "${title}" sur les critères suivants:
+1. NIVEAU DE LECTURE (Débutant/Intermédiaire/Expert)
 2. TON DOMINANT (liste 3 adjectifs)
 3. POINTS FORTS (3 points)
-4. AXES D'AMÃ‰LIORATION (3 suggestions)
+4. AXES D'AMÉLIORATION (3 suggestions)
 5. SCORE COMMERCIAL /10 avec justification
-6. PUBLIC CIBLE idÃ©al (2-3 phrases)
+6. PUBLIC CIBLE idéal (2-3 phrases)
 
 Extrait du livre (premiers 2000 mots):
 ${content.substring(0, 2000)}` },
@@ -858,85 +867,85 @@ ${content.substring(0, 2000)}` },
       });
     }
 
-    // â”€â”€ CONTENT CALENDAR â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── CONTENT CALENDAR ──────────────────────────────────────────────────────
     if (action === "calendar") {
       const { title, launchDate, platforms } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en stratÃ©gie de lancement de livres et marketing de contenu." },
-          { role: "user", content: `CrÃ©e un calendrier de contenu 30 jours pour le lancement du livre "${title}".
+          { role: "system", content: "Tu es expert en stratégie de lancement de livres et marketing de contenu." },
+          { role: "user", content: `Crée un calendrier de contenu 30 jours pour le lancement du livre "${title}".
 Date de lancement: ${launchDate || "dans 2 semaines"}
 Plateformes: ${platforms || "Instagram, Facebook, TikTok"}
 
-J-14 au J0: prÃ©-lancement (teasing, extraits, coulisses)
+J-14 au J0: pré-lancement (teasing, extraits, coulisses)
 J0: lancement (annonces, posts de lancement)
-J+1 Ã  J+14: post-lancement (tÃ©moignages, FAQ, contenus de valeur)
+J+1 à J+14: post-lancement (témoignages, FAQ, contenus de valeur)
 
-Format tableau: JOUR | PLATEFORME | TYPE DE CONTENU | IDÃ‰E PRINCIPALE` },
+Format tableau: JOUR | PLATEFORME | TYPE DE CONTENU | IDÉE PRINCIPALE` },
         ],
         temperature: 0.7, max_tokens: 2000,
       });
       return NextResponse.json({ calendar: cleanText(completion.choices[0].message.content || "") });
     }
 
-    // â”€â”€ NICHE RESEARCH â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── NICHE RESEARCH ────────────────────────────────────────────────────────
     if (action === "niche") {
       const { niche, category } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en analyse de marchÃ© Ã©ditorial numÃ©rique et en publishing indÃ©pendant." },
-          { role: "user", content: `Analyse le potentiel commercial de cette niche pour l'Ã©dition numÃ©rique:
-Niche: "${niche}" | CatÃ©gorie: ${category || "Non-fiction"}
+          { role: "system", content: "Tu es expert en analyse de marché éditorial numérique et en publishing indépendant." },
+          { role: "user", content: `Analyse le potentiel commercial de cette niche pour l'édition numérique:
+Niche: "${niche}" | Catégorie: ${category || "Non-fiction"}
 
 Analyse:
-1. TAILLE DU MARCHÃ‰ (estimation)
-2. NIVEAU DE COMPÃ‰TITION (Faible/Moyen/Fort + explication)
-3. ACHETEURS TYPES (2-3 profils dÃ©taillÃ©s)
-4. PRIX OPTIMAL recommandÃ©
-5. 5 ANGLES D'ATTAQUE originaux pour se dÃ©marquer
-6. 3 TITRES ACCROCHEURS suggÃ©rÃ©s
-7. POTENTIEL REVENU estimÃ© (1Ã¨re annÃ©e)
-8. SCORE OPPORTUNITÃ‰ /10` },
+1. TAILLE DU MARCHÉ (estimation)
+2. NIVEAU DE COMPÉTITION (Faible/Moyen/Fort + explication)
+3. ACHETEURS TYPES (2-3 profils détaillés)
+4. PRIX OPTIMAL recommandé
+5. 5 ANGLES D'ATTAQUE originaux pour se démarquer
+6. 3 TITRES ACCROCHEURS suggérés
+7. POTENTIEL REVENU estimé (1ère année)
+8. SCORE OPPORTUNITÉ /10` },
         ],
         temperature: 0.7, max_tokens: 1500,
       });
       return NextResponse.json({ niche: completion.choices[0].message.content || "" });
     }
 
-    // â”€â”€ SERIES PLANNER â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── SERIES PLANNER ────────────────────────────────────────────────────────
     if (action === "series") {
       const { title, category, nbBooks } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en crÃ©ation de sÃ©ries de livres et en stratÃ©gie Ã©ditoriale." },
-          { role: "user", content: `CrÃ©e un plan de sÃ©rie de ${nbBooks || 3} livres autour du thÃ¨me: "${title}" (${category || "Non-fiction"}).
+          { role: "system", content: "Tu es expert en création de séries de livres et en stratégie éditoriale." },
+          { role: "user", content: `Crée un plan de série de ${nbBooks || 3} livres autour du thème: "${title}" (${category || "Non-fiction"}).
 
 Pour chaque tome:
 - TITRE accrocheur
 - SOUS-TITRE
-- THÃˆME CENTRAL
-- 5 CHAPITRES CLÃ‰S
+- THÈME CENTRAL
+- 5 CHAPITRES CLÉS
 - LIEN avec les autres tomes
-- ORDRE DE LECTURE recommandÃ©
+- ORDRE DE LECTURE recommandé
 
-La sÃ©rie doit crÃ©er une progression logique et donner envie de lire le suivant.` },
+La série doit créer une progression logique et donner envie de lire le suivant.` },
         ],
         temperature: 0.8, max_tokens: 2000,
       });
       return NextResponse.json({ series: completion.choices[0].message.content || "" });
     }
 
-    // â”€â”€ CHAPTER SUMMARY â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── CHAPTER SUMMARY ───────────────────────────────────────────────────────
     if (action === "summary") {
       const { chapterTitle, content } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu rÃ©sumes des chapitres de livres en 3-4 phrases claires et percutantes." },
-          { role: "user", content: `RÃ©sume ce chapitre "${chapterTitle}" en 3-4 phrases clÃ©s. Points essentiels Ã  retenir:\n\n${content.substring(0, 3000)}` },
+          { role: "system", content: "Tu résumes des chapitres de livres en 3-4 phrases claires et percutantes." },
+          { role: "user", content: `Résume ce chapitre "${chapterTitle}" en 3-4 phrases clés. Points essentiels à retenir:\n\n${content.substring(0, 3000)}` },
         ],
         temperature: 0.4, max_tokens: 300,
       });
@@ -1002,68 +1011,68 @@ Règle: écris EXACTEMENT ce que l'animateur dit, naturellement. Commence par un
     }
 
 
-    // â”€â”€ CONTINUE WRITING â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── CONTINUE WRITING ─────────────────────────────────────────────────────
     if (action === "continue") {
       const { bookTitle, chapterTitle, existingContent, instruction, style, language } = body;
-      const langNote = language && language !== "FranÃ§ais" ? `Ã‰cris en ${language}.` : "";
+      const langNote = language && language !== "Français" ? `Écris en ${language}.` : "";
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
           { role: "system", content: SYSTEM_AUTHOR },
           { role: "user", content: `Continue ce chapitre "${chapterTitle}" du livre "${bookTitle}".
 ${langNote}
-Instruction: ${instruction || "Continue naturellement dans le mÃªme style et ton."}
+Instruction: ${instruction || "Continue naturellement dans le même style et ton."}
 Style: ${style || "Motivant"}
 
-Texte existant (continue directement aprÃ¨s):
+Texte existant (continue directement après):
 ${existingContent}
 
-Ã‰cris 200 Ã  400 mots supplÃ©mentaires qui s'enchaÃ®nent parfaitement. Aucun astÃ©risque, aucun tiret, prose continue.` },
+Écris 200 à 400 mots supplémentaires qui s'enchaînent parfaitement. Aucun astérisque, aucun tiret, prose continue.` },
         ],
         temperature: 0.85, max_tokens: 1024,
       });
       return NextResponse.json({ continuation: completion.choices[0].message.content || "" });
     }
 
-    // â”€â”€ AI DIALOGUE / PARAGRAPH REFINEMENT â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── AI DIALOGUE / PARAGRAPH REFINEMENT ───────────────────────────────────
     if (action === "dialogue") {
       const { bookTitle, paragraph, instruction } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es un Ã©diteur littÃ©raire expert. Tu reformules, amÃ©liores ou rÃ©Ã©cris des paragraphes prÃ©cis selon les instructions de l'auteur. Tu retournes UNIQUEMENT le nouveau texte, sans explication." },
+          { role: "system", content: "Tu es un éditeur littéraire expert. Tu reformules, améliores ou réécris des paragraphes précis selon les instructions de l'auteur. Tu retournes UNIQUEMENT le nouveau texte, sans explication." },
           { role: "user", content: `Livre: "${bookTitle}"
 Instruction: ${instruction}
 
-Paragraphe Ã  modifier:
+Paragraphe à modifier:
 ${paragraph}
 
-Retourne uniquement le paragraphe rÃ©Ã©crit, sans commentaire ni explication.` },
+Retourne uniquement le paragraphe réécrit, sans commentaire ni explication.` },
         ],
         temperature: 0.8, max_tokens: 1024,
       });
       return NextResponse.json({ result: cleanText(completion.choices[0].message.content || "") });
     }
 
-    // â”€â”€ BOOKTOK SCRIPT â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── BOOKTOK SCRIPT ────────────────────────────────────────────────────────
     if (action === "booktok") {
       const { bookTitle, category, description, angle } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en crÃ©ation de contenu viral TikTok/Reels pour les livres (BookTok). Tu crÃ©es des scripts courts, dynamiques et qui donnent envie de lire." },
-          { role: "user", content: `CrÃ©e 3 scripts BookTok de 30-45 secondes pour le livre "${bookTitle}" (${category || ""}).
+          { role: "system", content: "Tu es expert en création de contenu viral TikTok/Reels pour les livres (BookTok). Tu crées des scripts courts, dynamiques et qui donnent envie de lire." },
+          { role: "user", content: `Crée 3 scripts BookTok de 30-45 secondes pour le livre "${bookTitle}" (${category || ""}).
 Description: ${description || ""}
-Angle privilÃ©giÃ©: ${angle || "curiositÃ© + valeur + shock value"}
+Angle privilégié: ${angle || "curiosité + valeur + shock value"}
 
 Pour chaque script:
 TITRE DU SCRIPT: [titre]
-DURÃ‰E: [X secondes]
-ACCROCHE (0-3s): [phrase choc, question, stat ou rÃ©vÃ©lation]
-DÃ‰VELOPPEMENT (3-25s): [contenu parlÃ©, dynamique, avec sous-titres suggÃ©rÃ©s]
-RÃ‰VÃ‰LATION/CLIMAX (25-35s): [la punchline ou la valeur clÃ©]
-CTA (35-45s): [appel Ã  l'action naturel]
-TEXTE Ã€ L'Ã‰CRAN: [bullets Ã  afficher]
+DURÉE: [X secondes]
+ACCROCHE (0-3s): [phrase choc, question, stat ou révélation]
+DÉVELOPPEMENT (3-25s): [contenu parlé, dynamique, avec sous-titres suggérés]
+RÉVÉLATION/CLIMAX (25-35s): [la punchline ou la valeur clé]
+CTA (35-45s): [appel à l'action naturel]
+TEXTE À L'ÉCRAN: [bullets à afficher]
 HASHTAGS: [10 hashtags]
 ---` },
         ],
@@ -1072,28 +1081,28 @@ HASHTAGS: [10 hashtags]
       return NextResponse.json({ booktok: cleanText(completion.choices[0].message.content || "") });
     }
 
-    // â”€â”€ NEWSLETTER CHAPTER DRAFT â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── NEWSLETTER CHAPTER DRAFT ──────────────────────────────────────────────
     if (action === "newsletter") {
       const { bookTitle, chapterTitle, chapterContent, authorName, subscriberCount } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu Ã©cris des newsletters d'auteurs qui crÃ©ent de l'anticipation et fidÃ©lisent les lecteurs." },
-          { role: "user", content: `Ã‰cris une newsletter d'auteur pour annoncer le chapitre "${chapterTitle}" du livre "${bookTitle}".
+          { role: "system", content: "Tu écris des newsletters d'auteurs qui créent de l'anticipation et fidélisent les lecteurs." },
+          { role: "user", content: `Écris une newsletter d'auteur pour annoncer le chapitre "${chapterTitle}" du livre "${bookTitle}".
 Auteur: ${authorName || "l'auteur"}
-AbonnÃ©s: ${subscriberCount || "tes lecteurs"}
+Abonnés: ${subscriberCount || "tes lecteurs"}
 
 Extrait du chapitre:
 ${(chapterContent || "").substring(0, 1000)}
 
 Structure:
 OBJET DE L'EMAIL: [objet qui donne envie d'ouvrir]
-PRÃ‰-HEADER: [texte de prÃ©visualisation]
+PRÉ-HEADER: [texte de prévisualisation]
 
-[Corps â€” 300-400 mots]
-- Accroche personnelle et sincÃ¨re (coulisses de l'Ã©criture)
+[Corps — 300-400 mots]
+- Accroche personnelle et sincère (coulisses de l'écriture)
 - Extrait exclusif du chapitre (150 mots max)
-- Ce que le lecteur va dÃ©couvrir dans ce chapitre
+- Ce que le lecteur va découvrir dans ce chapitre
 - Tease du prochain chapitre
 - Signature personnelle de l'auteur` },
         ],
@@ -1102,7 +1111,7 @@ PRÃ‰-HEADER: [texte de prÃ©visualisation]
       return NextResponse.json({ newsletter: cleanText(completion.choices[0].message.content || "") });
     }
 
-    // â”€â”€ CONSISTENCY CHECK â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── CONSISTENCY CHECK ─────────────────────────────────────────────────────
     if (action === "consistency") {
       const { bookTitle, chapters } = body;
       const chapterSummaries = (chapters as { title: string; content: string }[])
@@ -1111,38 +1120,38 @@ PRÃ‰-HEADER: [texte de prÃ©visualisation]
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es un Ã©diteur professionnel spÃ©cialisÃ© dans la cohÃ©rence et la continuitÃ© des manuscrits." },
-          { role: "user", content: `VÃ©rifie la cohÃ©rence globale du livre "${bookTitle}".
+          { role: "system", content: "Tu es un éditeur professionnel spécialisé dans la cohérence et la continuité des manuscrits." },
+          { role: "user", content: `Vérifie la cohérence globale du livre "${bookTitle}".
 
-RÃ©sumÃ©s de chapitres:
+Résumés de chapitres:
 ${chapterSummaries}
 
 Analyse et identifie:
-1. INCOHÃ‰RENCES DÃ‰TECTÃ‰ES (contradictions, rÃ©pÃ©titions de concepts, changements de ton)
-2. PROGRESSION NARRATIVE (est-ce que les chapitres s'enchaÃ®nent logiquement ?)
-3. TON ET STYLE (est-il cohÃ©rent tout au long du livre ?)
-4. CONCEPTS RÃ‰PÃ‰TÃ‰S (idÃ©es qui reviennent trop souvent)
-5. CHAPITRES FAIBLES (ceux qui semblent hors-sujet ou sous-dÃ©veloppÃ©s)
-6. SUGGESTIONS D'AMÃ‰LIORATION (3-5 recommandations concrÃ¨tes)
-7. SCORE DE COHÃ‰RENCE /10` },
+1. INCOHÉRENCES DÉTECTÉES (contradictions, répétitions de concepts, changements de ton)
+2. PROGRESSION NARRATIVE (est-ce que les chapitres s'enchaînent logiquement ?)
+3. TON ET STYLE (est-il cohérent tout au long du livre ?)
+4. CONCEPTS RÉPÉTÉS (idées qui reviennent trop souvent)
+5. CHAPITRES FAIBLES (ceux qui semblent hors-sujet ou sous-développés)
+6. SUGGESTIONS D'AMÉLIORATION (3-5 recommandations concrètes)
+7. SCORE DE COHÉRENCE /10` },
         ],
         temperature: 0.5, max_tokens: 1500,
       });
       return NextResponse.json({ consistency: cleanText(completion.choices[0].message.content || "") });
     }
 
-    // â”€â”€ DUPLICATE DETECTOR â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── DUPLICATE DETECTOR ────────────────────────────────────────────────────
     if (action === "duplicates") {
       const { bookTitle, content } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es un Ã©diteur qui dÃ©tecte les rÃ©pÃ©titions et redondances dans les manuscrits." },
+          { role: "system", content: "Tu es un éditeur qui détecte les répétitions et redondances dans les manuscrits." },
           { role: "user", content: `Analyse ce texte du livre "${bookTitle}" pour identifier:
-1. MOTS/EXPRESSIONS SURUTILISÃ‰S (avec frÃ©quence estimÃ©e et alternatives suggÃ©rÃ©es)
-2. IDÃ‰ES RÃ‰PÃ‰TÃ‰ES (concepts exprimÃ©s plusieurs fois identiquement)
+1. MOTS/EXPRESSIONS SURUTILISÉS (avec fréquence estimée et alternatives suggérées)
+2. IDÉES RÉPÉTÉES (concepts exprimés plusieurs fois identiquement)
 3. STRUCTURES DE PHRASES REDONDANTES (patterns qui reviennent)
-4. SCORE DE VARIÃ‰TÃ‰ LEXICALE /10
+4. SCORE DE VARIÉTÉ LEXICALE /10
 5. TOP 5 SUGGESTIONS pour enrichir le vocabulaire
 
 Texte (premiers 4000 mots):
@@ -1153,52 +1162,52 @@ ${(content || "").substring(0, 4000)}` },
       return NextResponse.json({ duplicates: cleanText(completion.choices[0].message.content || "") });
     }
 
-    // â”€â”€ REVIEW REQUEST DM â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── REVIEW REQUEST DM ─────────────────────────────────────────────────────
     if (action === "review_request") {
       const { bookTitle, authorName, platform } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu Ã©cris des messages de demande d'avis chaleureux et non intrusifs pour les auteurs indÃ©pendants." },
-          { role: "user", content: `CrÃ©e 3 variantes de messages de demande d'avis pour le livre "${bookTitle}" de ${authorName || "l'auteur"}.
+          { role: "system", content: "Tu écris des messages de demande d'avis chaleureux et non intrusifs pour les auteurs indépendants." },
+          { role: "user", content: `Crée 3 variantes de messages de demande d'avis pour le livre "${bookTitle}" de ${authorName || "l'auteur"}.
 Plateforme cible: ${platform || "Amazon / Kobo / tous"}
 
-Variante 1: Message court (DM Instagram/Facebook â€” 50 mots)
+Variante 1: Message court (DM Instagram/Facebook — 50 mots)
 Variante 2: Email personnel (150 mots)
 Variante 3: Message post-achat automatique (100 mots)
 
-Chaque message doit Ãªtre:
-- Chaleureux et sincÃ¨re, pas spam
+Chaque message doit être:
+- Chaleureux et sincère, pas spam
 - Reconnaissant envers le lecteur
-- PrÃ©cis sur COMMENT et OÃ™ laisser un avis
+- Précis sur COMMENT et OÙ laisser un avis
 - Avec une touche personnelle
-SÃ©pare par ---` },
+Sépare par ---` },
         ],
         temperature: 0.75, max_tokens: 1200,
       });
       return NextResponse.json({ messages: completion.choices[0].message.content || "" });
     }
 
-    // â”€â”€ PROMO CALENDAR (30 days) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── PROMO CALENDAR (30 days) ──────────────────────────────────────────────
     if (action === "promo_calendar") {
       const { bookTitle, launchDate, authorName, platforms } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en stratÃ©gie de lancement de livres numÃ©riques et en marketing de contenu." },
-          { role: "user", content: `CrÃ©e un calendrier de promotion 30 jours dÃ©taillÃ© pour "${bookTitle}" de ${authorName || "l'auteur"}.
+          { role: "system", content: "Tu es expert en stratégie de lancement de livres numériques et en marketing de contenu." },
+          { role: "user", content: `Crée un calendrier de promotion 30 jours détaillé pour "${bookTitle}" de ${authorName || "l'auteur"}.
 Date de lancement: ${launchDate || "J+14"}
 Plateformes: ${platforms || "Instagram, Facebook, TikTok"}
 
 Phases:
-- J-14 Ã  J-1: PrÃ©-lancement (teasing, extraits, behind-the-scenes)
+- J-14 à J-1: Pré-lancement (teasing, extraits, behind-the-scenes)
 - J0: Lancement officiel
-- J+1 Ã  J+7: Momentum post-lancement
-- J+8 Ã  J+14: Maintien + tÃ©moignages
-- J+15 Ã  J+30: StratÃ©gie long terme
+- J+1 à J+7: Momentum post-lancement
+- J+8 à J+14: Maintien + témoignages
+- J+15 à J+30: Stratégie long terme
 
 Pour chaque jour fournis:
-JOUR | DATE | PLATEFORME | TYPE | IDÃ‰E DE CONTENU | HOOK/ACCROCHE
+JOUR | DATE | PLATEFORME | TYPE | IDÉE DE CONTENU | HOOK/ACCROCHE
 Format tableau, 30 lignes.` },
         ],
         temperature: 0.75, max_tokens: 3000,
@@ -1206,33 +1215,33 @@ Format tableau, 30 lignes.` },
       return NextResponse.json({ calendar: cleanText(completion.choices[0].message.content || "") });
     }
 
-    // â”€â”€ AUTO CHECKLIST VERIFICATION â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── AUTO CHECKLIST VERIFICATION ──────────────────────────────────────────
     if (action === "checklist_auto") {
       const { bookTitle, category, chaptersContent, items } = body;
       const text = (chaptersContent as string).substring(0, 8000);
       const itemList = (items as { id: string; label: string; desc: string }[])
-        .map(i => `${i.id}: ${i.label} â€” ${i.desc}`).join("\n");
+        .map(i => `${i.id}: ${i.label} — ${i.desc}`).join("\n");
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es un Ã©diteur professionnel qui vÃ©rifie la qualitÃ© des livres numÃ©riques. Tu analyses le contenu et renvoies UNIQUEMENT un JSON valide, sans markdown." },
-          { role: "user", content: `Analyse ce livre et vÃ©rifie chaque point de la checklist.
+          { role: "system", content: "Tu es un éditeur professionnel qui vérifie la qualité des livres numériques. Tu analyses le contenu et renvoies UNIQUEMENT un JSON valide, sans markdown." },
+          { role: "user", content: `Analyse ce livre et vérifie chaque point de la checklist.
 
 LIVRE: "${bookTitle}" (${category})
 CONTENU (extrait):
 ${text}
 
-POINTS Ã€ VÃ‰RIFIER:
+POINTS À VÉRIFIER:
 ${itemList}
 
 Pour chaque point, dis si c'est PASS ou FAIL avec une note courte (max 80 chars) expliquant POURQUOI.
 Si FAIL, dis comment corriger en 1 phrase courte.
 
-RÃ©ponds UNIQUEMENT avec ce JSON:
+Réponds UNIQUEMENT avec ce JSON:
 {
   "results": [
     { "id": "c1", "pass": true, "note": "raison courte" },
-    { "id": "c2", "pass": false, "note": "problÃ¨me dÃ©tectÃ©", "fix": "comment corriger" }
+    { "id": "c2", "pass": false, "note": "problème détecté", "fix": "comment corriger" }
   ]
 }` },
         ],
@@ -1243,44 +1252,44 @@ RÃ©ponds UNIQUEMENT avec ce JSON:
       return NextResponse.json(JSON.parse(clean));
     }
 
-    // â”€â”€ GENRE COMPLIANCE CHECK â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── GENRE COMPLIANCE CHECK ────────────────────────────────────────────────
     if (action === "genre_check") {
       const { bookTitle, category, chaptersContent } = body;
       const text = (chaptersContent as string).substring(0, 8000);
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es un Ã©diteur expert en conformitÃ© de livres par genre. Tu analyses si un livre contient tous les Ã©lÃ©ments attendus de son genre. Tu rÃ©ponds UNIQUEMENT en JSON valide sans markdown." },
-          { role: "user", content: `Analyse si ce livre correspond bien Ã  son genre et contient tous les Ã©lÃ©ments attendus.
+          { role: "system", content: "Tu es un éditeur expert en conformité de livres par genre. Tu analyses si un livre contient tous les éléments attendus de son genre. Tu réponds UNIQUEMENT en JSON valide sans markdown." },
+          { role: "user", content: `Analyse si ce livre correspond bien à son genre et contient tous les éléments attendus.
 
 LIVRE: "${bookTitle}"
-GENRE/CATÃ‰GORIE: ${category}
+GENRE/CATÉGORIE: ${category}
 CONTENU (extrait):
 ${text}
 
-Identifie les Ã©lÃ©ments OBLIGATOIRES et RECOMMANDÃ‰S pour ce genre.
-Pour chaque Ã©lÃ©ment, dis s'il est PRÃ‰SENT ou ABSENT dans le livre.
-Si absent, dis COMMENT l'ajouter concrÃ¨tement.
+Identifie les éléments OBLIGATOIRES et RECOMMANDÉS pour ce genre.
+Pour chaque élément, dis s'il est PRÉSENT ou ABSENT dans le livre.
+Si absent, dis COMMENT l'ajouter concrètement.
 
-RÃ©ponds UNIQUEMENT avec ce JSON:
+Réponds UNIQUEMENT avec ce JSON:
 {
   "genre": "${category}",
   "score": 75,
   "verdict": "Bon livre mais manque d'exercices pratiques",
   "elements": [
     {
-      "name": "Nom de l'Ã©lÃ©ment",
+      "name": "Nom de l'élément",
       "importance": "obligatoire",
       "present": true,
-      "note": "Bien prÃ©sent dans les chapitres 2 et 4",
+      "note": "Bien présent dans les chapitres 2 et 4",
       "fix": null
     },
     {
       "name": "Exercices pratiques",
       "importance": "obligatoire",
       "present": false,
-      "note": "Aucun exercice ou activitÃ© pour le lecteur",
-      "fix": "Ajoute 1-2 exercices Ã  la fin de chaque chapitre: questions de rÃ©flexion, mise en action concrÃ¨te, journal de bord"
+      "note": "Aucun exercice ou activité pour le lecteur",
+      "fix": "Ajoute 1-2 exercices à la fin de chaque chapitre: questions de réflexion, mise en action concrète, journal de bord"
     }
   ]
 }` },
@@ -1292,30 +1301,30 @@ RÃ©ponds UNIQUEMENT avec ce JSON:
       return NextResponse.json(JSON.parse(clean));
     }
 
-    // â”€â”€ LANDING PAGE COPY â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── LANDING PAGE COPY ─────────────────────────────────────────────────────
     if (action === "landing") {
       const { bookTitle, authorName, description, category, price } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en copywriting de pages de vente pour livres numÃ©riques." },
-          { role: "user", content: `Ã‰cris le contenu complet d'une page de vente pour le livre "${bookTitle}" par ${authorName || "l'auteur"}.
-CatÃ©gorie: ${category || "Non-fiction"}
+          { role: "system", content: "Tu es expert en copywriting de pages de vente pour livres numériques." },
+          { role: "user", content: `Écris le contenu complet d'une page de vente pour le livre "${bookTitle}" par ${authorName || "l'auteur"}.
+Catégorie: ${category || "Non-fiction"}
 Description: ${description || ""}
-Prix: ${price || "9,99â‚¬"}
+Prix: ${price || "9,99€"}
 
 Structure:
 TITRE PRINCIPAL (H1): [accroche puissante]
-SOUS-TITRE: [promesse de rÃ©sultat]
+SOUS-TITRE: [promesse de résultat]
 HERO TEXT: [2-3 phrases d'impact]
-PROBLÃˆME: [douleur du lecteur, 100 mots]
+PROBLÈME: [douleur du lecteur, 100 mots]
 PROMESSE: [ce que le livre va changer, 100 mots]
 CE QUE TU VAS APPRENDRE: [6-8 bullet points]
-POUR QUI: [profil idÃ©al du lecteur, 80 mots]
-Ã€ PROPOS DE L'AUTEUR: [bio courte, 80 mots]
-TÃ‰MOIGNAGES: [3 avis fictifs rÃ©alistes Ã  remplacer]
+POUR QUI: [profil idéal du lecteur, 80 mots]
+À PROPOS DE L'AUTEUR: [bio courte, 80 mots]
+TÉMOIGNAGES: [3 avis fictifs réalistes à remplacer]
 PRIX + CTA: [argument de valeur + bouton d'achat]
-FAQ: [5 questions/rÃ©ponses courtes]
+FAQ: [5 questions/réponses courtes]
 GARANTIE: [texte de garantie 30 jours]` },
         ],
         temperature: 0.82, max_tokens: 3000,
@@ -1323,67 +1332,67 @@ GARANTIE: [texte de garantie 30 jours]` },
       return NextResponse.json({ landing: completion.choices[0].message.content || "" });
     }
 
-    // â”€â”€ BUNDLE DESCRIPTION â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── BUNDLE DESCRIPTION ────────────────────────────────────────────────────
     if (action === "bundle_desc") {
       const { books, bundleTitle } = body;
       const bookList = (books as string[]).join(", ");
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu crÃ©es des descriptions percutantes pour des bundles de livres numÃ©riques." },
-          { role: "user", content: `CrÃ©e une description de vente pour ce bundle: "${bundleTitle}"
+          { role: "system", content: "Tu crées des descriptions percutantes pour des bundles de livres numériques." },
+          { role: "user", content: `Crée une description de vente pour ce bundle: "${bundleTitle}"
 Livres inclus: ${bookList}
 
 Fournis:
 TITRE DU BUNDLE: [titre vendeur]
 SOUS-TITRE: [promesse + valeur]
-DESCRIPTION COURTE (100 mots): pour les places de marchÃ©
-DESCRIPTION LONGUE (300 mots): page de vente complÃ¨te
+DESCRIPTION COURTE (100 mots): pour les places de marché
+DESCRIPTION LONGUE (300 mots): page de vente complète
 CE QUI EST INCLUS: [liste des livres avec 1 phrase chacun]
 VALEUR TOTALE: [argument de prix]
-POUR QUI: [profil lecteur idÃ©al]` },
+POUR QUI: [profil lecteur idéal]` },
         ],
         temperature: 0.8, max_tokens: 1500,
       });
       return NextResponse.json({ description: completion.choices[0].message.content || "" });
     }
 
-    // â”€â”€ GHOST BOOK (single chapter, called per chapter) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── GHOST BOOK (single chapter, called per chapter) ───────────────────────
     if (action === "ghost_book") {
       const { title, category, description, style, chapterTitle, chapterIndex, totalChapters } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
           { role: "system", content: SYSTEM_AUTHOR },
-          { role: "user", content: `Ã‰cris le chapitre ${chapterIndex + 1}/${totalChapters} intitulÃ© "${chapterTitle}" du livre "${title}" (${category || "Non-fiction"}).
+          { role: "user", content: `Écris le chapitre ${chapterIndex + 1}/${totalChapters} intitulé "${chapterTitle}" du livre "${title}" (${category || "Non-fiction"}).
 Description du livre: ${description || ""}
 Style: ${style || "Motivant et direct"}
-Objectif: 400-600 mots. Prose continue, pas d'astÃ©risques ni de tirets.` },
+Objectif: 400-600 mots. Prose continue, pas d'astérisques ni de tirets.` },
         ],
         temperature: 0.85, max_tokens: 1200,
       });
       return NextResponse.json({ content: completion.choices[0].message.content || "" });
     }
 
-    // â”€â”€ TONE CLONE â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── TONE CLONE ────────────────────────────────────────────────────────────
     if (action === "tone_clone") {
       const { sampleText, bookTitle, chapterTitle, instruction } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en analyse stylistique et mimÃ©tisme littÃ©raire. Tu extrais l'ADN d'un style et l'appliques Ã  de nouveaux textes." },
+          { role: "system", content: "Tu es expert en analyse stylistique et mimétisme littéraire. Tu extrais l'ADN d'un style et l'appliques à de nouveaux textes." },
           { role: "user", content: `Analyse ce texte et extrais son style unique:
 
 TEXTE D'EXEMPLE:
 ${(sampleText as string).substring(0, 2000)}
 
-Puis Ã©cris un nouveau contenu sur "${chapterTitle || instruction || "ce sujet"}" pour le livre "${bookTitle || "ce livre"}" en imitant EXACTEMENT ce style.
+Puis écris un nouveau contenu sur "${chapterTitle || instruction || "ce sujet"}" pour le livre "${bookTitle || "ce livre"}" en imitant EXACTEMENT ce style.
 
-FORMAT DE RÃ‰PONSE:
-STYLE DÃ‰TECTÃ‰:
-[5 caractÃ©ristiques du style]
+FORMAT DE RÉPONSE:
+STYLE DÉTECTÉ:
+[5 caractéristiques du style]
 
-TEXTE GÃ‰NÃ‰RÃ‰:
+TEXTE GÉNÉRÉ:
 [300-400 mots dans ce style]` },
         ],
         temperature: 0.8, max_tokens: 1500,
@@ -1391,7 +1400,7 @@ TEXTE GÃ‰NÃ‰RÃ‰:
       return NextResponse.json({ result: cleanText(completion.choices[0].message.content || "") });
     }
 
-    // â”€â”€ EMOTIONAL ARC ANALYZER â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── EMOTIONAL ARC ANALYZER ────────────────────────────────────────────────
     if (action === "emotional_arc") {
       const { bookTitle, chapters } = body;
       const chapterList = (chapters as { title: string; content: string }[])
@@ -1475,20 +1484,20 @@ Regles:
     }
 
 
-    // â”€â”€ PRICE OPTIMIZER â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── PRICE OPTIMIZER ───────────────────────────────────────────────────────
     if (action === "price_optimizer") {
       const { bookTitle, category, pages, targetMarket } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en stratÃ©gie de pricing pour l'Ã©dition numÃ©rique indÃ©pendante." },
-          { role: "user", content: `Prix optimal pour: "${bookTitle}" | CatÃ©gorie: ${category} | Pages: ${pages || "?"} | MarchÃ©: ${targetMarket || "francophone"}
+          { role: "system", content: "Tu es expert en stratégie de pricing pour l'édition numérique indépendante." },
+          { role: "user", content: `Prix optimal pour: "${bookTitle}" | Catégorie: ${category} | Pages: ${pages || "?"} | Marché: ${targetMarket || "francophone"}
 
-1. PRIX RECOMMANDÃ‰ + PRIX PSYCHOLOGIQUE optimal
-2. ANALYSE CONCURRENCE dans cette catÃ©gorie
-3. STRATÃ‰GIE DE LANCEMENT (prix intro vs dÃ©finitif)
+1. PRIX RECOMMANDÉ + PRIX PSYCHOLOGIQUE optimal
+2. ANALYSE CONCURRENCE dans cette catégorie
+3. STRATÉGIE DE LANCEMENT (prix intro vs définitif)
 4. PRIX PAR PLATEFORME (KDP, Kobo, D2D)
-5. IMPACT ROYALTIES Ã  chaque palier de prix
+5. IMPACT ROYALTIES à chaque palier de prix
 6. SCORE CONFIANCE /10` },
         ],
         temperature: 0.5, max_tokens: 1200,
@@ -1496,22 +1505,22 @@ Regles:
       return NextResponse.json({ result: cleanText(completion.choices[0].message.content || "") });
     }
 
-    // â”€â”€ AMS ADS COPY â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── AMS ADS COPY ──────────────────────────────────────────────────────────
     if (action === "ams_ads") {
       const { bookTitle, category, targetKeywords, authorName } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en publicitÃ© Amazon Marketing Services (AMS) pour livres numÃ©riques." },
+          { role: "system", content: "Tu es expert en publicité Amazon Marketing Services (AMS) pour livres numériques." },
           { role: "user", content: `Copies AMS pour "${bookTitle}" (${category}) de ${authorName || "l'auteur"}.
-Mots-clÃ©s cibles: ${targetKeywords || ""}
+Mots-clés cibles: ${targetKeywords || ""}
 
 1. TITRE PUB (max 50 chars): 3 variantes
 2. DESCRIPTION (max 150 chars): 3 variantes
-3. HEADLINE SPONSORISÃ‰ (max 50 chars): 3 variantes
-4. 20 MOTS-CLÃ‰S EXACTS Ã  cibler
-5. 10 MOTS-CLÃ‰S NÃ‰GATIFS Ã  exclure
-6. BUDGET & CPC recommandÃ©
+3. HEADLINE SPONSORISÉ (max 50 chars): 3 variantes
+4. 20 MOTS-CLÉS EXACTS à cibler
+5. 10 MOTS-CLÉS NÉGATIFS à exclure
+6. BUDGET & CPC recommandé
 7. A/B TEST: quelle variante tester en premier` },
         ],
         temperature: 0.7, max_tokens: 1500,
@@ -1519,37 +1528,37 @@ Mots-clÃ©s cibles: ${targetKeywords || ""}
       return NextResponse.json({ result: cleanText(completion.choices[0].message.content || "") });
     }
 
-    // â”€â”€ COMPETITOR X-RAY â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── COMPETITOR X-RAY ──────────────────────────────────────────────────────
     if (action === "competitor_xray") {
       const { niche, category, titles } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en analyse concurrentielle pour l'Ã©dition numÃ©rique indÃ©pendante." },
+          { role: "system", content: "Tu es expert en analyse concurrentielle pour l'édition numérique indépendante." },
           { role: "user", content: `Analyse concurrentielle: niche "${niche}" (${category || "Non-fiction"}).
-Concurrents mentionnÃ©s: ${titles || "non spÃ©cifiÃ©s"}
+Concurrents mentionnés: ${titles || "non spécifiés"}
 
 1. NIVEAU DE SATURATION (Faible/Moyen/Fort)
-2. GAPS DU MARCHÃ‰: ce que les concurrents ne couvrent pas
-3. 5 ANGLES DIFFÃ‰RENCIANTS
+2. GAPS DU MARCHÉ: ce que les concurrents ne couvrent pas
+3. 5 ANGLES DIFFÉRENCIANTS
 4. PATTERNS DE TITRES qui fonctionnent
-5. FAIBLESSES COMMUNES (d'aprÃ¨s les avis types)
-6. STRATÃ‰GIE DE POSITIONNEMENT recommandÃ©e
-7. 3 SOUS-NICHES moins compÃ©titives
-8. SCORE D'OPPORTUNITÃ‰ /10` },
+5. FAIBLESSES COMMUNES (d'après les avis types)
+6. STRATÉGIE DE POSITIONNEMENT recommandée
+7. 3 SOUS-NICHES moins compétitives
+8. SCORE D'OPPORTUNITÉ /10` },
         ],
         temperature: 0.65, max_tokens: 1500,
       });
       return NextResponse.json({ result: cleanText(completion.choices[0].message.content || "") });
     }
 
-    // â”€â”€ READER SENTIMENT MAP â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── READER SENTIMENT MAP ──────────────────────────────────────────────────
     if (action === "sentiment_map") {
       const { reviews, bookTitle } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en analyse de sentiment lecteur. RÃ©ponds en JSON valide." },
+          { role: "system", content: "Tu es expert en analyse de sentiment lecteur. Réponds en JSON valide." },
           { role: "user", content: `Analyse ces avis pour "${bookTitle || "ce livre"}":
 ${(reviews as string).substring(0, 5000)}
 
@@ -1562,84 +1571,84 @@ JSON:
       return NextResponse.json(JSON.parse(raw.replace(/```json\n?|\n?```/g, "").trim()));
     }
 
-    // â”€â”€ NICHE TREND RADAR â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── NICHE TREND RADAR ─────────────────────────────────────────────────────
     if (action === "trend_radar") {
       const { category, language } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en tendances Ã©ditoriales numÃ©riques 2024-2025." },
-          { role: "user", content: `Tendances niches Ã©ditoriales pour ${category || "tous genres"} en ${language || "franÃ§ais"}.
+          { role: "system", content: "Tu es expert en tendances éditoriales numériques 2024-2025." },
+          { role: "user", content: `Tendances niches éditoriales pour ${category || "tous genres"} en ${language || "français"}.
 
-1. TOP 5 NICHES EN EXPLOSION (score croissance, pourquoi, durÃ©e)
-2. NICHES Ã‰MERGENTES (surveiller dans 6-12 mois)
-3. NICHES SATURÃ‰ES (Ã  Ã©viter)
+1. TOP 5 NICHES EN EXPLOSION (score croissance, pourquoi, durée)
+2. NICHES ÉMERGENTES (surveiller dans 6-12 mois)
+3. NICHES SATURÉES (à éviter)
 4. ANGLE VIRAL DU MOMENT
-5. 10 MOTS-CLÃ‰S TENDANCE
-6. PLATEFORMES OÃ™ CES NICHES PERCENT
-7. FENÃŠTRE D'OPPORTUNITÃ‰ estimÃ©e` },
+5. 10 MOTS-CLÉS TENDANCE
+6. PLATEFORMES OÙ CES NICHES PERCENT
+7. FENÊTRE D'OPPORTUNITÉ estimée` },
         ],
         temperature: 0.7, max_tokens: 1500,
       });
       return NextResponse.json({ result: cleanText(completion.choices[0].message.content || "") });
     }
 
-    // â”€â”€ PLAGIARISM CHECK â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── PLAGIARISM CHECK ──────────────────────────────────────────────────────
     if (action === "plagiarism_check") {
       const { bookTitle, content } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en originalitÃ© du contenu et dÃ©tection de similaritÃ©s." },
-          { role: "user", content: `OriginalitÃ© du livre "${bookTitle}":
+          { role: "system", content: "Tu es expert en originalité du contenu et détection de similarités." },
+          { role: "user", content: `Originalité du livre "${bookTitle}":
 ${(content as string).substring(0, 5000)}
 
-1. SCORE D'ORIGINALITÃ‰ /100
-2. PHRASES GÃ‰NÃ‰RIQUES (trop communes)
-3. CONCEPTS TROP SIMILAIRES Ã  des Å“uvres connues
-4. ZONES Ã€ RISQUE
-5. RECOMMANDATIONS pour renforcer l'originalitÃ©
+1. SCORE D'ORIGINALITÉ /100
+2. PHRASES GÉNÉRIQUES (trop communes)
+3. CONCEPTS TROP SIMILAIRES à des œuvres connues
+4. ZONES À RISQUE
+5. RECOMMANDATIONS pour renforcer l'originalité
 6. POINTS FORTS UNIQUES
-7. VERDICT: Safe / Attention / Risque Ã©levÃ©` },
+7. VERDICT: Safe / Attention / Risque élevé` },
         ],
         temperature: 0.3, max_tokens: 1200,
       });
       return NextResponse.json({ result: cleanText(completion.choices[0].message.content || "") });
     }
 
-    // â”€â”€ READING AGE CALIBRATOR â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── READING AGE CALIBRATOR ────────────────────────────────────────────────
     if (action === "reading_age") {
       const { content, targetLevel, bookTitle } = body;
       const levelMap: Record<string, string> = {
         "enfant": "niveau CE2-CM2 (8-11 ans), phrases courtes, vocabulaire simple",
-        "ado": "niveau collÃ¨ge-lycÃ©e (12-17 ans), accessible et engageant",
+        "ado": "niveau collège-lycée (12-17 ans), accessible et engageant",
         "adulte_general": "grand public adulte, fluide et accessible",
-        "expert": "professionnel/expert, vocabulaire technique assumÃ©",
+        "expert": "professionnel/expert, vocabulaire technique assumé",
       };
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
           { role: "system", content: SYSTEM_AUTHOR },
-          { role: "user", content: `RÃ©Ã©cris ce contenu de "${bookTitle}" pour un ${levelMap[targetLevel as string] || "adulte gÃ©nÃ©ral"}.
-Garde les idÃ©es, adapte le style et le vocabulaire.
+          { role: "user", content: `Réécris ce contenu de "${bookTitle}" pour un ${levelMap[targetLevel as string] || "adulte général"}.
+Garde les idées, adapte le style et le vocabulaire.
 CONTENU:
 ${(content as string).substring(0, 3000)}
-Retourne UNIQUEMENT le texte adaptÃ©.` },
+Retourne UNIQUEMENT le texte adapté.` },
         ],
         temperature: 0.7, max_tokens: 2000,
       });
       return NextResponse.json({ result: cleanText(completion.choices[0].message.content || "") });
     }
 
-    // â”€â”€ AUTO-TRANSLATOR â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── AUTO-TRANSLATOR ───────────────────────────────────────────────────────
     if (action === "translate_book") {
       const { content, targetLanguage, bookTitle, chapterTitle } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: `Tu es traducteur littÃ©raire professionnel. Tu traduis en ${targetLanguage} de faÃ§on naturelle et idiomatique.` },
+          { role: "system", content: `Tu es traducteur littéraire professionnel. Tu traduis en ${targetLanguage} de façon naturelle et idiomatique.` },
           { role: "user", content: `Traduis "${chapterTitle || ""}" du livre "${bookTitle || ""}" en ${targetLanguage}.
-Traduction naturelle, adapte les rÃ©fÃ©rences culturelles.
+Traduction naturelle, adapte les références culturelles.
 ORIGINAL:
 ${(content as string).substring(0, 4000)}
 Retourne UNIQUEMENT la traduction.` },
@@ -1649,24 +1658,24 @@ Retourne UNIQUEMENT la traduction.` },
       return NextResponse.json({ translation: cleanText(completion.choices[0].message.content || "") });
     }
 
-    // â”€â”€ BOOK-TO-COURSE â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── BOOK-TO-COURSE ────────────────────────────────────────────────────────
     if (action === "book_to_course") {
       const { bookTitle, category, chapters } = body;
       const chapterList = (chapters as { title: string; content: string }[])
-        .map((c, i) => `Module ${i + 1}: "${c.title}" â€” ${c.content.substring(0, 200)}`).join("\n");
+        .map((c, i) => `Module ${i + 1}: "${c.title}" — ${c.content.substring(0, 200)}`).join("\n");
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en ingÃ©nierie pÃ©dagogique et crÃ©ation de formations en ligne." },
-          { role: "user", content: `Transforme "${bookTitle}" (${category}) en formation en ligne structurÃ©e.
+          { role: "system", content: "Tu es expert en ingénierie pédagogique et création de formations en ligne." },
+          { role: "user", content: `Transforme "${bookTitle}" (${category}) en formation en ligne structurée.
 Chapitres: ${chapterList}
 
 1. TITRE DE LA FORMATION + PROMESSE DE TRANSFORMATION
-2. PRÃ‰REQUIS
-3. MODULES (basÃ©s sur les chapitres): titre, objectif, 3-4 leÃ§ons, exercice pratique, quiz 3 questions
-4. BONUS suggÃ©rÃ©s (workbook, templates, communautÃ©)
-5. PRIX RECOMMANDÃ‰
-6. PLATEFORME RECOMMANDÃ‰E (Teachable, Kajabi, Gumroad...)` },
+2. PRÉREQUIS
+3. MODULES (basés sur les chapitres): titre, objectif, 3-4 leçons, exercice pratique, quiz 3 questions
+4. BONUS suggérés (workbook, templates, communauté)
+5. PRIX RECOMMANDÉ
+6. PLATEFORME RECOMMANDÉE (Teachable, Kajabi, Gumroad...)` },
         ],
         temperature: 0.75, max_tokens: 3000,
       });
@@ -1789,63 +1798,63 @@ Reponds UNIQUEMENT avec ce JSON (3 objets complets):
 Promesse: ${promise || ""}
 
 5 accroches de chaque type:
-TYPE 1 â€” CURIOSITÃ‰ (gap d'information)
-TYPE 2 â€” CHOC / CONTRE-INTUITIF
-TYPE 3 â€” BÃ‰NÃ‰FICE DIRECT
-TYPE 4 â€” SOCIAL PROOF
-TYPE 5 â€” PEUR / URGENCE
+TYPE 1 — CURIOSITÉ (gap d'information)
+TYPE 2 — CHOC / CONTRE-INTUITIF
+TYPE 3 — BÉNÉFICE DIRECT
+TYPE 4 — SOCIAL PROOF
+TYPE 5 — PEUR / URGENCE
 
-Format: [accroche] | [format idÃ©al: Titre/Post/Reel/Thread/Email]` },
+Format: [accroche] | [format idéal: Titre/Post/Reel/Thread/Email]` },
         ],
         temperature: 0.9, max_tokens: 2000,
       });
       return NextResponse.json({ hooks: cleanText(completion.choices[0].message.content || "") });
     }
 
-    // â”€â”€ EVERGREEN FUNNEL BUILDER â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── EVERGREEN FUNNEL BUILDER ──────────────────────────────────────────────
     if (action === "funnel_builder") {
       const { bookTitle, authorName, price, leadMagnetIdea } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en funnels de vente evergreen pour auteurs indÃ©pendants." },
-          { role: "user", content: `Funnel evergreen pour "${bookTitle}" de ${authorName || "l'auteur"} (${price || "9,99â‚¬"}).
-Lead magnet idÃ©e: ${leadMagnetIdea || "Ã  dÃ©finir"}
+          { role: "system", content: "Tu es expert en funnels de vente evergreen pour auteurs indépendants." },
+          { role: "user", content: `Funnel evergreen pour "${bookTitle}" de ${authorName || "l'auteur"} (${price || "9,99€"}).
+Lead magnet idée: ${leadMagnetIdea || "à définir"}
 
 1. LEAD MAGNET: titre + description + format
 2. PAGE DE CAPTURE: H1 + sous-titre + 3 bullets + CTA
-3. SÃ‰QUENCE 7 EMAILS (J0 Ã  J6): OBJET + PRÃ‰HEADER + RÃ‰SUMÃ‰ 80 mots chacun
-   J0: livraison lead magnet | J1: histoire | J2: valeur | J3: preuve | J4: valeur 2 | J5: prÃ©sentation livre | J6: offre + CTA
+3. SÉQUENCE 7 EMAILS (J0 à J6): OBJET + PRÉHEADER + RÉSUMÉ 80 mots chacun
+   J0: livraison lead magnet | J1: histoire | J2: valeur | J3: preuve | J4: valeur 2 | J5: présentation livre | J6: offre + CTA
 4. 3 EMAILS POST-ACHAT (nurturing)
-5. EMAIL RÃ‰ACTIVATION 6 semaines aprÃ¨s` },
+5. EMAIL RÉACTIVATION 6 semaines après` },
         ],
         temperature: 0.8, max_tokens: 4000,
       });
       return NextResponse.json({ funnel: cleanText(completion.choices[0].message.content || "") });
     }
 
-    // â”€â”€ IP EXPANSION PLANNER â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── IP EXPANSION PLANNER ──────────────────────────────────────────────────
     if (action === "ip_expansion") {
       const { bookTitle, category, authorName } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en dÃ©veloppement de propriÃ©tÃ© intellectuelle et stratÃ©gie multi-format pour auteurs." },
+          { role: "system", content: "Tu es expert en développement de propriété intellectuelle et stratégie multi-format pour auteurs." },
           { role: "user", content: `Plan d'expansion IP pour "${bookTitle}" (${category}) de ${authorName || "l'auteur"}.
 
 PHASE 1 (0-3 mois): Workbook, threads, lead magnet, quiz
-PHASE 2 (3-6 mois): Formation en ligne, challenge 30 jours, communautÃ© payante, webinaire
+PHASE 2 (3-6 mois): Formation en ligne, challenge 30 jours, communauté payante, webinaire
 PHASE 3 (6-12 mois): Livre papier, planner physique, deck de cartes, coaching premium
-PHASE 4 (12+ mois): Podcast, licences, confÃ©rences, partenariats auteurs
+PHASE 4 (12+ mois): Podcast, licences, conférences, partenariats auteurs
 
-Pour chaque produit: revenus estimÃ©s, effort (1-5), prioritÃ© (Haute/Moyenne/Basse)` },
+Pour chaque produit: revenus estimés, effort (1-5), priorité (Haute/Moyenne/Basse)` },
         ],
         temperature: 0.75, max_tokens: 3000,
       });
       return NextResponse.json({ expansion: cleanText(completion.choices[0].message.content || "") });
     }
 
-    // â”€â”€ PLOT TWIST ENGINE â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── PLOT TWIST ENGINE ─────────────────────────────────────────────────────
     if (action === "plot_twist") {
       const { bookTitle, category, chapterTitle, content, twistType } = body;
       const completion = await groq.chat.completions.create({
@@ -1853,11 +1862,11 @@ Pour chaque produit: revenus estimÃ©s, effort (1-5), prioritÃ© (Haute/Moyenn
         messages: [
           { role: "system", content: SYSTEM_AUTHOR },
           { role: "user", content: `Dans "${bookTitle}" (${category}), chapitre "${chapterTitle}":
-Type de tournant: ${twistType || "rÃ©vÃ©lation contre-intuitive"}
+Type de tournant: ${twistType || "révélation contre-intuitive"}
 Contexte: ${(content || "").substring(0, 800)}
 
 Propose 3 tournants:
-1. [MODÃ‰RÃ‰]: description + 3 phrases de transition + impact
+1. [MODÉRÉ]: description + 3 phrases de transition + impact
 2. [FORT]: description + 3 phrases de transition + impact
 3. [RADICAL]: description + 3 phrases de transition + impact` },
         ],
@@ -1866,40 +1875,40 @@ Propose 3 tournants:
       return NextResponse.json({ twists: cleanText(completion.choices[0].message.content || "") });
     }
 
-    // â”€â”€ AUTHOR PERSONA CREATOR â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── AUTHOR PERSONA CREATOR ────────────────────────────────────────────────
     if (action === "persona_create") {
       const { realName, niche, style, values } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu crÃ©es des personas d'auteur fictifs authentiques pour l'Ã©dition indÃ©pendante." },
-          { role: "user", content: `Persona d'auteur pour niche: "${niche}" | Style: ${style || "expert accessible"} | Valeurs: ${values || "authenticitÃ©, impact"} | Inspiration: ${realName || "non fourni"}
+          { role: "system", content: "Tu crées des personas d'auteur fictifs authentiques pour l'édition indépendante." },
+          { role: "user", content: `Persona d'auteur pour niche: "${niche}" | Style: ${style || "expert accessible"} | Valeurs: ${values || "authenticité, impact"} | Inspiration: ${realName || "non fourni"}
 
-1. NOM DE PLUME mÃ©morable
+1. NOM DE PLUME mémorable
 2. BIO COURTE (50 mots, Amazon/Kobo)
 3. BIO LONGUE (150 mots, page de vente)
 4. HISTOIRE D'ORIGINE (100 mots)
-5. 3 Ã‰LÃ‰MENTS SIGNATURE DU STYLE
-6. DESCRIPTION PHOTO (pour gÃ©nÃ©ration IA)
+5. 3 ÉLÉMENTS SIGNATURE DU STYLE
+6. DESCRIPTION PHOTO (pour génération IA)
 7. PROFILS SOCIAUX: Instagram (150 chars) + LinkedIn + TikTok
-8. 5 ACTIONS pour rendre ce persona crÃ©dible
-9. LIGNE Ã‰DITORIALE: 3 thÃ¨mes principaux` },
+8. 5 ACTIONS pour rendre ce persona crédible
+9. LIGNE ÉDITORIALE: 3 thèmes principaux` },
         ],
         temperature: 0.85, max_tokens: 2000,
       });
       return NextResponse.json({ persona: cleanText(completion.choices[0].message.content || "") });
     }
 
-    // â”€â”€ ROYALTY FORECAST â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── ROYALTY FORECAST ──────────────────────────────────────────────────────
     if (action === "royalty_forecast") {
       const { bookTitle, price, currentSales, category, platforms } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en prÃ©visions financiÃ¨res pour auteurs indÃ©pendants. RÃ©ponds en JSON valide." },
-          { role: "user", content: `PrÃ©visions royalties pour "${bookTitle}" | Prix: ${price}â‚¬ | Ventes actuelles/mois: ${currentSales || 0} | CatÃ©gorie: ${category} | Plateformes: ${platforms || "KDP"}
+          { role: "system", content: "Tu es expert en prévisions financières pour auteurs indépendants. Réponds en JSON valide." },
+          { role: "user", content: `Prévisions royalties pour "${bookTitle}" | Prix: ${price}€ | Ventes actuelles/mois: ${currentSales || 0} | Catégorie: ${category} | Plateformes: ${platforms || "KDP"}
 
-GÃ©nÃ¨re des scÃ©narios sur 12 mois:
+Génère des scénarios sur 12 mois:
 JSON:
 {
   "scenarios": {
@@ -1907,7 +1916,7 @@ JSON:
     "realiste": {"mensuel": [20,25,...], "annuel_total": 3000, "description": "..."},
     "optimiste": {"mensuel": [50,70,...], "annuel_total": 8000, "description": "..."}
   },
-  "breakEven": "combien de ventes pour couvrir les coÃ»ts",
+  "breakEven": "combien de ventes pour couvrir les coûts",
   "conseils": ["conseil 1", "conseil 2", "conseil 3"]
 }` },
         ],
@@ -1917,7 +1926,47 @@ JSON:
       return NextResponse.json(JSON.parse(raw.replace(/```json\n?|\n?```/g, "").trim()));
     }
 
-    // â”€â”€ BOOK INSPIRATION â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // ── BOOK INSPIRATION ──────────────────────────────────────────────────────
+    // ── RÉSUMÉ DE CHAPITRE (mémoire pour la continuité) ─────────────────────────
+    if (action === "chapter_summary") {
+      const { content, chapterTitle } = body;
+      if (typeof content !== "string" || !content.trim())
+        return NextResponse.json({ error: "content manquant" }, { status: 400 });
+      const completion = await groq.chat.completions.create({
+        model: MODEL,
+        messages: [
+          { role: "system", content: "Tu résumes des chapitres pour la mémoire d'un auteur. Factuel, dense, sans style." },
+          { role: "user", content: `Résume le chapitre "${chapterTitle || ""}" en 3 à 5 phrases : personnages présents (noms exacts), événements, révélations, idées ou conseils clés déjà donnés, état final de la situation. Rien d'autre.\n\n${content.slice(0, 12000)}` },
+        ],
+        temperature: 0.2, max_tokens: 260,
+      });
+      return NextResponse.json({ summary: cleanText(completion.choices[0].message.content || "") });
+    }
+
+    // ── FUSION DE STYLES (style maison à partir de plusieurs auteurs) ──────────
+    if (action === "style_blend") {
+      const { styles } = body;
+      const list = Array.isArray(styles)
+        ? (styles as { name?: unknown; styleDescription?: unknown }[])
+            .filter(st => typeof st?.styleDescription === "string")
+            .slice(0, 5)
+        : [];
+      if (list.length < 2) return NextResponse.json({ error: "Choisis au moins 2 styles" }, { status: 400 });
+      const completion = await groq.chat.completions.create({
+        model: MODEL,
+        messages: [
+          { role: "system", content: "Tu es éditeur et styliste littéraire. Tu crées une voix d'auteur originale et cohérente à partir de plusieurs influences." },
+          { role: "user", content: `Fusionne ces profils de style en UNE voix d'auteur unique et cohérente (pas une alternance : une synthèse).
+
+${list.map((st, i) => `INFLUENCE ${i + 1} — ${String(st.name || "").slice(0, 80)}:\n${String(st.styleDescription).slice(0, 2500)}`).join("\n\n")}
+
+Rédige le profil du style fusionné sous forme d'instructions directement applicables par un écrivain : longueur et rythme des phrases, registre et vocabulaire, narration (personne, temps), traitement des dialogues, des descriptions et du rythme, figures de style, ce qui vient de chaque influence, et 5 règles à ne jamais enfreindre. 250 mots maximum, texte simple sans markdown.` },
+        ],
+        temperature: 0.6, max_tokens: 700,
+      });
+      return NextResponse.json({ styleDescription: cleanText(completion.choices[0].message.content || "") });
+    }
+
     if (action === "book_inspiration") {
       const { books, newCategory, newAudience } = body;
       // books = array of { title, category, summary (first 300 chars of content) }
@@ -1927,25 +1976,25 @@ JSON:
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es un Ã©diteur visionnaire spÃ©cialisÃ© dans les livres Ã  succÃ¨s. Tu analyses des Å“uvres existantes pour en distiller l'essence et crÃ©er de nouvelles idÃ©es uniques." },
-          { role: "user", content: `Analyse ces livres existants et gÃ©nÃ¨re 3 idÃ©es de nouveaux livres originaux qui s'en inspirent:
+          { role: "system", content: "Tu es un éditeur visionnaire spécialisé dans les livres à succès. Tu analyses des œuvres existantes pour en distiller l'essence et créer de nouvelles idées uniques." },
+          { role: "user", content: `Analyse ces livres existants et génère 3 idées de nouveaux livres originaux qui s'en inspirent:
 
 LIVRES D'INSPIRATION:
 ${bookList}
 
-${newCategory ? `CatÃ©gorie souhaitÃ©e: ${newCategory}` : ""}
+${newCategory ? `Catégorie souhaitée: ${newCategory}` : ""}
 ${newAudience ? `Audience cible: ${newAudience}` : ""}
 
-Pour chaque idÃ©e, fournis:
-- TITRE: (accrocheur et mÃ©morable)
-- CONCEPT: (2-3 phrases â€” l'idÃ©e centrale unique)
-- CE QUI L'INSPIRE: (quels Ã©lÃ©ments sont pris des livres d'origine)
-- TWIST UNIQUE: (ce qui rend ce livre diffÃ©rent)
+Pour chaque idée, fournis:
+- TITRE: (accrocheur et mémorable)
+- CONCEPT: (2-3 phrases — l'idée centrale unique)
+- CE QUI L'INSPIRE: (quels éléments sont pris des livres d'origine)
+- TWIST UNIQUE: (ce qui rend ce livre différent)
 - PLAN: (5-7 titres de chapitres)
-- CIBLE: (profil du lecteur idÃ©al)
-- POTENTIEL: (estimation du marchÃ©)
+- CIBLE: (profil du lecteur idéal)
+- POTENTIEL: (estimation du marché)
 
-NumÃ©rote chaque idÃ©e clairement. Sois crÃ©atif, ambitieux et commercial.` },
+Numérote chaque idée clairement. Sois créatif, ambitieux et commercial.` },
         ],
         temperature: 0.85, max_tokens: 2500,
       });

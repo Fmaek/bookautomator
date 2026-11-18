@@ -66,7 +66,8 @@ async function searchOpenLibrary(query: string, type: "author" | "title" | "subj
 
 async function searchGutenberg(query: string): Promise<BookResult[]> {
   const url = `https://gutendex.com/books/?search=${encodeURIComponent(query)}&languages=fr`;
-  const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+  // gutendex répond souvent en 15-30 s.
+  const res = await fetch(url, { signal: AbortSignal.timeout(35_000) });
   if (!res.ok) return [];
   const data = await res.json();
 

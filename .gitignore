@@ -46,3 +46,5 @@ covers/
 queue.json
 __pycache__/
 *.pyc
+
+.vercel

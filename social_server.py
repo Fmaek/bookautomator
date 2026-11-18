@@ -1,14 +1,14 @@
-﻿"""
+"""
 BookAutomator — Serveur de publication automatique
 Lance: python social_server.py
 Puis ouvre l'app et configure les identifiants dans Studio Social > Comptes
 """
-import asyncio, base64, io, json, os, subprocess, time, uuid, threading
+import asyncio, base64, re, io, json, os, subprocess, time, uuid, threading
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, List
 
-from fastapi import FastAPI, BackgroundTasks
+from fastapi import FastAPI, BackgroundTasks, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, JSONResponse
 from pydantic import BaseModel
@@ -442,7 +442,25 @@ if HAS_VIDGEN:
 
 # ── FastAPI ───────────────────────────────────────────────────────────────────
 app = FastAPI(title="BookAutomator Social Server")
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+# Serveur local uniquement : seule l'app Next (localhost) peut l'appeler depuis un navigateur.
+ALLOWED_ORIGINS = {"http://localhost:3000", "http://localhost:3001", "http://127.0.0.1:3000",
+                   "http://127.0.0.1:3001", "http://localhost:8001", "http://127.0.0.1:8001"}
+ALLOWED_HOSTS = {"localhost", "127.0.0.1"}
+
+@app.middleware("http")
+async def local_only(request: Request, call_next):
+    # Bloque CSRF (Origin étrangère) et DNS rebinding (Host étranger).
+    origin = request.headers.get("origin")
+    host = (request.headers.get("host") or "").rsplit(":", 1)[0]
+    if (origin and origin not in ALLOWED_ORIGINS) or host not in ALLOWED_HOSTS:
+        return JSONResponse({"ok": False, "error": "origine refusée"}, status_code=403)
+    return await call_next(request)
+
+app.add_middleware(CORSMiddleware, allow_origins=sorted(ALLOWED_ORIGINS), allow_methods=["*"], allow_headers=["*"])
+
+def _public(item: dict) -> dict:
+    """Ne renvoie jamais les identifiants stockés."""
+    return {k: v for k, v in item.items() if k != "credentials"}
 
 class PostRequest(BaseModel):
     text: str
@@ -479,6 +497,8 @@ _insta_client: Optional["InstaClient"] = None  # type: ignore
 
 def get_insta_client(username: str, password: str):
     global _insta_client
+    if not re.fullmatch(r"[A-Za-z0-9._]{1,30}", username or ""):
+        raise ValueError("nom d'utilisateur Instagram invalide")
     session_file = SESSIONS_DIR / f"ig_{username}.json"
     cl = InstaClient() if HAS_INSTA else None
     if cl is None:
@@ -973,7 +993,7 @@ def get_queue(status: str = "all"):
     q = load_queue()
     if status != "all":
         q = [i for i in q if i.get("status") == status]
-    return q
+    return [_public(i) for i in q]
 
 @app.post("/api/book/queue")
 def add_to_queue(item: QueueItem):
@@ -1003,7 +1023,7 @@ def delete_from_queue(item_id: str):
 
 @app.get("/api/book/history")
 def get_history():
-    return [i for i in load_queue() if i.get("status") == "done"]
+    return [_public(i) for i in load_queue() if i.get("status") == "done"]
 
 @app.post("/api/book/post-next")
 async def post_next_in_queue():
@@ -1053,8 +1073,10 @@ async def login_platform(platform: str):
 
     urls = {"tiktok": "https://www.tiktok.com/login", "twitter": "https://twitter.com/i/flow/login",
             "facebook": "https://www.facebook.com/login", "instagram": "https://www.instagram.com/accounts/login/"}
+    if platform not in urls:
+        return JSONResponse({"ok": False, "error": "plateforme inconnue"}, status_code=400)
     session_file = str(SESSIONS_DIR / f"{platform}_session.json")
-    url = urls.get(platform, "https://" + platform + ".com")
+    url = urls[platform]
 
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(headless=False, args=["--start-maximized"])
@@ -1220,4 +1242,4 @@ if __name__ == "__main__":
     print("═"*55 + "\n")
 
     threading.Thread(target=run_scheduler, daemon=True).start()
-    uvicorn.run(app, host="0.0.0.0", port=8001)
+    uvicorn.run(app, host="127.0.0.1", port=8001)

@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
-import Groq from "groq-sdk";
+import { createLlm, MODEL } from "@/lib/llm";
 
 export async function GET() {
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) return NextResponse.json({ trends: [] }, { status: 503 });
-  const groq = new Groq({ apiKey });
+  const groq = createLlm(apiKey);
   try {
     const completion = await groq.chat.completions.create({
-      model: "llama-3.3-70b-versatile",
+      model: MODEL,
       messages: [
         {
           role: "system",

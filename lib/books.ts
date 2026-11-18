@@ -38,12 +38,31 @@ export function getBooks(): Book[] {
   } catch { return []; }
 }
 
+// Lecture stricte : ne jamais écraser une bibliothèque illisible avec une liste vide.
+function readBooksForWrite(): Book[] {
+  const raw = localStorage.getItem(KEY);
+  if (!raw) return [];
+  try {
+    return JSON.parse(raw);
+  } catch {
+    localStorage.setItem(`${KEY}_backup_${Date.now()}`, raw);
+    throw new Error("Bibliothèque illisible : une copie de secours a été créée, sauvegarde annulée.");
+  }
+}
+
+/** Lève une Error lisible si le stockage est plein ou corrompu. */
 export function saveBook(book: Book): void {
-  const books = getBooks();
+  const books = readBooksForWrite();
   const idx = books.findIndex(b => b.id === book.id);
   if (idx >= 0) books[idx] = book;
   else books.unshift(book);
-  localStorage.setItem(KEY, JSON.stringify(books));
+  try {
+    localStorage.setItem(KEY, JSON.stringify(books));
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "QuotaExceededError")
+      throw new Error("Stockage du navigateur plein : supprime des livres ou des couvertures, puis réessaie.");
+    throw e;
+  }
 }
 
 export function deleteBook(id: string): void {

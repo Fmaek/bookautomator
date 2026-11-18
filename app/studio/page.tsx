@@ -57,12 +57,16 @@ function readabilityLabel(score: number): { label: string; color: string } {
   return { label: "Expert", color: "text-red-400" };
 }
 
-interface Chapter { title: string; content: string; status: "pending" | "writing" | "done" }
+interface Chapter { title: string; content: string; status: "pending" | "writing" | "done"; imageUrl?: string; generatingImage?: boolean }
+
+const countPages = (chs: { content?: string }[]) =>
+  Math.round(chs.reduce((acc, c) => acc + (c.content?.split(/\s+/).filter(Boolean).length || 0), 0) / 250);
 
 function exportToPDF(title: string, chapters: Chapter[]) {
   const content = chapters.map(c => `
     <div class="chapter">
       <h2>${c.title}</h2>
+      ${c.imageUrl ? `<div class="chapter-illustration"><img src="${c.imageUrl}" alt="${c.title}" /></div>` : ""}
       <div class="chapter-body">${c.content
         .replace(/^[-*]\s+/gm, "")
         .replace(/^\d+\.\s+/gm, "")
@@ -91,6 +95,8 @@ function exportToPDF(title: string, chapters: Chapter[]) {
     .toc ol li { padding: 6px 0; border-bottom: 1px dotted #ccc; display: flex; justify-content: space-between; font-size: 11pt; }
     .chapter { padding: 60px 70px 40px; }
     .chapter h2 { font-size: 1.6em; font-weight: bold; color: #1a1a1a; margin-bottom: 24px; padding-bottom: 12px; border-bottom: 2px solid #6d28d9; }
+    .chapter-illustration { margin: 0 auto 28px; text-align: center; max-width: 480px; }
+    .chapter-illustration img { width: 100%; border-radius: 8px; border: 1px solid #e5e7eb; }
     .chapter-body { font-size: 11pt; line-height: 1.9; color: #2a2a2a; }
     .chapter-body p { margin-bottom: 14px; }
     .chapter-body strong { color: #1a1a1a; }
@@ -180,16 +186,21 @@ function StudioContent() {
 
   useEffect(() => { setSavedStyles(getSavedStyles()); }, []);
 
-  const selectedStyleDescription = savedStyles.find(s => s.id === selectedStyleId)?.styleDescription || "";
+  const selectedStyle = savedStyles.find(s => s.id === selectedStyleId);
+  const selectedStyleDescription = selectedStyle?.styleDescription || "";
+  const selectedStyleExcerpts = selectedStyle?.excerpts || [];
   const [categoryFocus, setCategoryFocus] = useState("");
   const [categorySubStyles, setCategorySubStyles] = useState<string[]>([]);
   const [styleBrief, setStyleBrief] = useState("");
+  const [withImages, setWithImages] = useState(false);
+  const [imageStyle, setImageStyle] = useState("");
 
   const isPoem = category.includes("Poési");
-  const isKids = category.includes("enfant") || category.includes("coloriage");
+  const isKids = category.includes("enfant") && !category.includes("coloriage");
   const isRiddle = category.includes("nigme");
   const isColoring = category.includes("coloriage");
   const isNovel = category === "Roman / Fiction";
+  const isIllustrated = isColoring || isKids || isRiddle;
 
   // ── Novel-specific state ──────────────────────────────────────────────────────
   const [novelCharacters, setNovelCharacters] = useState([
@@ -207,6 +218,22 @@ function StudioContent() {
   const addNovelTwist = () => setNovelTwists(prev => [...prev, ""]);
   const removeNovelTwist = (i: number) => setNovelTwists(prev => prev.filter((_, j) => j !== i));
   const updateNovelTwist = (i: number, val: string) => setNovelTwists(prev => prev.map((t, j) => j === i ? val : t));
+
+  // ── Illustration generator ────────────────────────────────────────────────
+  const fetchIllustration = async (subject: string, seed?: number): Promise<string | null> => {
+    const type = isColoring ? "coloriage" : isKids ? "enfant" : "enigme";
+    const s = seed ?? Math.floor(Math.random() * 99999);
+    const styleKey = imageStyle || (isColoring ? "traits-epais" : isKids ? "aquarelle" : "enigme-simple");
+    try {
+      const url = `/api/illustration?type=${type}&subject=${encodeURIComponent(subject)}&style=${styleKey}&seed=${s}`;
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      return URL.createObjectURL(blob);
+    } catch {
+      return null;
+    }
+  };
 
   const generatePlan = async () => {
     if (!title) return;
@@ -244,11 +271,30 @@ function StudioContent() {
     const book = newBook(title, category);
     setCurrentBookId(book.id);
     const updated = [...chapters];
+    // Sauvegarde après chaque chapitre : un onglet fermé ne perd plus tout le livre.
+    const persist = (): boolean => {
+      try {
+        saveBook({
+          ...book,
+          chapters: updated.map(c => ({ title: c.title, content: c.content })),
+          pages: countPages(updated),
+          checklistPct: 30,
+          updatedAt: new Date().toISOString(),
+        });
+        return true;
+      } catch (e) {
+        alert(e instanceof Error ? e.message : "Sauvegarde impossible.");
+        return false;
+      }
+    };
+    let failed = 0;
+    const summaries: string[] = [];
+    let previousEnding = "";
     for (let i = 0; i < chapters.length; i++) {
       updated[i] = { ...updated[i], status: "writing" };
       setChapters([...updated]);
       try {
-        const chPayload: Record<string, unknown> = { action: "chapter", title, chapterTitle: chapters[i].title, chapterIndex: i + 1, totalChapters: chapters.length, category, style: writingStyle, description: bookDescription, themes: bookDescription, savedStyleDescription: selectedStyleDescription, categoryFocus, categorySubStyles, styleBrief };
+        const chPayload: Record<string, unknown> = { action: "chapter", title, chapterTitle: chapters[i].title, chapterIndex: i + 1, totalChapters: chapters.length, category, style: writingStyle, description: bookDescription, themes: bookDescription, savedStyleDescription: selectedStyleDescription, styleExcerpts: selectedStyleExcerpts, storySoFar: summaries.join("\n"), previousEnding, categoryFocus, categorySubStyles, styleBrief };
         if (isNovel) {
           chPayload.novelBible = novelBible;
           chPayload.novelGenre = novelGenre;
@@ -260,21 +306,42 @@ function StudioContent() {
           body: JSON.stringify(chPayload),
         });
         const data = await res.json();
-        updated[i] = { ...updated[i], content: data.content || "", status: "done" };
+        if (!res.ok || !data.content) throw new Error(data.error || `HTTP ${res.status}`);
+        updated[i] = { ...updated[i], content: data.content, status: "done", generatingImage: (withImages || isColoring) };
+        previousEnding = data.content.slice(-1200);
+        if (i < chapters.length - 1) {
+          // Mémoire pour les chapitres suivants ; un échec ici ne bloque pas le livre.
+          try {
+            const sumRes = await fetch("/api/write", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "chapter_summary", content: data.content, chapterTitle: chapters[i].title }),
+            });
+            const sum = await sumRes.json();
+            if (sumRes.ok && sum.summary) summaries.push(`Chapitre ${i + 1} « ${chapters[i].title} » : ${sum.summary}`);
+          } catch { /* résumé facultatif */ }
+        }
       } catch {
-        updated[i] = { ...updated[i], content: "Contenu à rédiger.", status: "done" };
+        // Chapitre laissé « à écrire » plutôt que marqué terminé avec un texte vide.
+        failed++;
+        updated[i] = { ...updated[i], content: "", status: "pending" };
       }
       setChapters([...updated]);
+      if (!persist()) break;
+
+      // Generate illustration in background (non-blocking)
+      if (withImages || isColoring) {
+        const chapIdx = i;
+        fetchIllustration(chapters[i].title, chapIdx * 7 + 13).then(url => {
+          setChapters(prev => {
+            const next = [...prev];
+            next[chapIdx] = { ...next[chapIdx], imageUrl: url || undefined, generatingImage: false };
+            return next;
+          });
+        });
+      }
     }
-    const finalBook: Book = {
-      ...book,
-      chapters: updated.map(c => ({ title: c.title, content: c.content })),
-      pages: Math.round(updated.reduce((acc, c) => acc + (c.content.split(" ").length || 0), 0) / 250),
-      status: "brouillon",
-      checklistPct: 30,
-      updatedAt: new Date().toISOString(),
-    };
-    saveBook(finalBook);
+    if (failed > 0) alert(`${failed} chapitre(s) n'ont pas pu être écrits (erreur ou limite de l'API). Ils restent « à écrire ».`);
     setStep("done");
   };
 
@@ -282,20 +349,23 @@ function StudioContent() {
     if (!title || chapters.length === 0) return;
     const id = currentBookId || Date.now().toString();
     setCurrentBookId(id);
+    // Fusion avec l'existant : ne pas écraser couverture, plateformes, ventes, tags…
+    const existing = getBook(id) ?? { ...newBook(title, category), id };
     const book: Book = {
-      id,
+      ...existing,
       title,
       category,
-      status: "brouillon",
-      pages: Math.round(chapters.reduce((acc, c) => acc + (c.content?.split(" ").length || 0), 0) / 250),
-      hasCover: false,
-      checklistPct: step === "done" ? 40 : 20,
-      platforms: [],
+      pages: countPages(chapters),
+      checklistPct: Math.max(existing.checklistPct, step === "done" ? 40 : 20),
       chapters: chapters.map(c => ({ title: c.title, content: c.content })),
-      createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
-    saveBook(book);
+    try {
+      saveBook(book);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "Sauvegarde impossible.");
+      return;
+    }
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   }, [title, category, chapters, currentBookId, step]);
@@ -337,7 +407,17 @@ function StudioContent() {
         body: JSON.stringify(regenPayload),
       });
       const data = await res.json();
-      setChapters(prev => prev.map((c, i) => i === idx ? { ...c, content: data.content || c.content, status: "done" as const } : c));
+      setChapters(prev => prev.map((c, i) => i === idx
+        ? { ...c, content: data.content || c.content, status: "done" as const, generatingImage: (withImages || isColoring) ? true : c.generatingImage }
+        : c
+      ));
+      // Regenerate illustration too if enabled
+      if (withImages || isColoring) {
+        const chTitle = chapters[idx].title;
+        fetchIllustration(chTitle, Math.floor(Math.random() * 99999)).then(url => {
+          setChapters(prev => prev.map((c, i) => i === idx ? { ...c, imageUrl: url || undefined, generatingImage: false } : c));
+        });
+      }
     } catch {
       setChapters(prev => prev.map((c, i) => i === idx ? { ...c, status: "done" as const } : c));
     }
@@ -913,7 +993,16 @@ function StudioContent() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
                 <div>
                   <label className="text-white/60 text-sm mb-2 block">Catégorie</label>
-                  <select value={category} onChange={e => { setCategory(e.target.value); setCategorySubStyles([]); setStyleBrief(""); }} className={selectClass}>
+                  <select value={category} onChange={e => {
+                    const v = e.target.value;
+                    setCategory(v);
+                    setCategorySubStyles([]);
+                    setStyleBrief("");
+                    // Auto-enable images for illustrated books
+                    const autoImg = v.includes("coloriage") || (v.includes("enfant") && !v.includes("coloriage"));
+                    setWithImages(autoImg);
+                    setImageStyle(v.includes("coloriage") ? "traits-epais" : v.includes("enfant") ? "aquarelle" : "enigme-simple");
+                  }} className={selectClass}>
                     <option value="">Choisir...</option>
                     {CATEGORIES.map(c => <option key={c}>{c}</option>)}
                   </select>
@@ -1018,9 +1107,66 @@ function StudioContent() {
               </div>
 
               {isPoem && <div className="p-3 bg-purple-500/10 border border-purple-500/20 rounded-xl"><p className="text-purple-300 text-sm">🎭 Mode Poésie — Recueil de poèmes avec images fortes et rythme.</p></div>}
-              {isColoring && <div className="p-3 bg-pink-500/10 border border-pink-500/20 rounded-xl"><p className="text-pink-300 text-sm">🖍️ Mode Livre de coloriage — Descriptions de scènes à colorier, instructions simples pour enfants. Imprime et distribue !</p></div>}
-              {isRiddle && !isColoring && <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl"><p className="text-amber-300 text-sm">🧩 Mode Énigmes — L&apos;IA génère des devinettes, puzzles et charades avec leurs réponses.</p></div>}
-              {isKids && !isColoring && !isRiddle && <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded-xl"><p className="text-blue-300 text-sm">👶 Mode Livre enfant — Langage ultra simple, phrases courtes, histoires colorées pour 3-8 ans.</p></div>}
+              {/* ── LIVRES ILLUSTRÉS — configuration ── */}
+              {isIllustrated && (
+                <div className={`p-4 border rounded-2xl space-y-3 ${isColoring ? "bg-pink-500/5 border-pink-500/20" : isKids ? "bg-blue-500/5 border-blue-500/20" : "bg-amber-500/5 border-amber-500/20"}`}>
+                  <p className={`text-xs font-semibold uppercase tracking-wider ${isColoring ? "text-pink-400" : isKids ? "text-blue-400" : "text-amber-400"}`}>
+                    {isColoring ? "🖍️ Livre de coloriage" : isKids ? "👶 Livre illustré enfant" : "🧩 Livre d'énigmes"}
+                    {isColoring && " — Scènes à colorier avec illustrations générées"}
+                    {isKids && " — Langage simple, histoires colorées (3-8 ans)"}
+                    {isRiddle && " — Devinettes, puzzles et charades avec réponses"}
+                  </p>
+
+                  {/* Toggle illustrations — obligatoire pour coloriage, optionnel pour les autres */}
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-white/70 text-sm font-medium">Illustrations IA par page</p>
+                      <p className="text-white/30 text-xs mt-0.5">
+                        {isColoring ? "Activé — chaque scène reçoit une illustration en contours" : isKids ? "Recommandé — une image générée par chapitre" : "Optionnel — certaines énigmes se passent d'image"}
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => { if (!isColoring) setWithImages(p => !p); }}
+                      className={`relative w-12 h-6 rounded-full transition-colors ${withImages || isColoring ? (isColoring ? "bg-pink-500" : isKids ? "bg-blue-500" : "bg-amber-500") : "bg-white/10"} ${isColoring ? "cursor-not-allowed opacity-80" : "cursor-pointer"}`}
+                    >
+                      <span className={`absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform ${withImages || isColoring ? "translate-x-6" : "translate-x-0.5"}`} />
+                    </button>
+                  </div>
+
+                  {/* Style de l'illustration */}
+                  {(withImages || isColoring) && (
+                    <div>
+                      <p className="text-white/40 text-xs mb-2">Style d&apos;illustration</p>
+                      <div className="flex flex-wrap gap-2">
+                        {(isColoring
+                          ? [
+                              { key: "traits-epais",   label: "Traits épais classique" },
+                              { key: "manga-simple",   label: "Style manga/BD" },
+                              { key: "album-jeunesse", label: "Album jeunesse" },
+                            ]
+                          : isKids
+                          ? [
+                              { key: "aquarelle",    label: "Aquarelle douce" },
+                              { key: "cartoon-colore", label: "Cartoon coloré" },
+                              { key: "style-pixar",  label: "Style Pixar" },
+                              { key: "classique",    label: "Illustration classique" },
+                            ]
+                          : [
+                              { key: "enigme-simple",  label: "Simple & fun" },
+                              { key: "enigme-mystere", label: "Mystérieux & ludique" },
+                            ]
+                        ).map(s => (
+                          <button key={s.key} onClick={() => setImageStyle(s.key)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all border ${imageStyle === s.key ? `${isColoring ? "bg-pink-500 border-pink-400" : isKids ? "bg-blue-500 border-blue-400" : "bg-amber-500 border-amber-400"} text-white` : "bg-white/5 text-white/50 hover:text-white border-transparent"}`}>
+                            {s.label}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="text-white/20 text-xs mt-1.5">⏱️ Génération ~15-30 sec par illustration via Pollinations AI</p>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* ── Focus spécifique par catégorie ── */}
               {category && !isNovel && !isPoem && !isKids && !isColoring && !isRiddle && (
@@ -1339,6 +1485,35 @@ function StudioContent() {
                     )}
                     {ch.status === "done" && editingChapter !== i && continueIdx !== i && ch.content && (
                       <p className="text-white/40 text-xs px-4 pb-3 line-clamp-2 font-serif">{ch.content.substring(0, 200)}...</p>
+                    )}
+                    {/* Illustration IA */}
+                    {ch.generatingImage && (
+                      <div className="px-4 pb-3 flex items-center gap-2 text-xs text-purple-300/60">
+                        <Loader2 size={11} className="animate-spin" /> Génération de l&apos;illustration...
+                      </div>
+                    )}
+                    {ch.imageUrl && !ch.generatingImage && (
+                      <div className="px-4 pb-4">
+                        <div className={`relative rounded-xl overflow-hidden border ${isColoring ? "border-pink-500/20" : isKids ? "border-blue-500/20" : "border-amber-500/20"}`}>
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={ch.imageUrl} alt={ch.title} className="w-full object-cover max-h-72" />
+                          <div className="absolute top-2 right-2 flex gap-1.5">
+                            <a href={ch.imageUrl} download={`${ch.title.replace(/[^a-z0-9]/gi,"_")}.jpg`}
+                              className="p-1.5 bg-black/60 hover:bg-black/80 text-white/70 rounded-lg transition-colors text-xs">
+                              ⬇
+                            </a>
+                            <button onClick={() => {
+                              const idx = chapters.indexOf(ch);
+                              setChapters(prev => { const n = [...prev]; n[idx] = {...n[idx], generatingImage: true, imageUrl: undefined}; return n; });
+                              fetchIllustration(ch.title, Math.floor(Math.random() * 99999)).then(url => {
+                                setChapters(prev => { const n = [...prev]; n[idx] = {...n[idx], imageUrl: url || undefined, generatingImage: false}; return n; });
+                              });
+                            }} className="p-1.5 bg-black/60 hover:bg-black/80 text-white/70 rounded-lg transition-colors text-xs" title="Regénérer l'image">
+                              ↺
+                            </button>
+                          </div>
+                        </div>
+                      </div>
                     )}
                   </div>
                 ))}

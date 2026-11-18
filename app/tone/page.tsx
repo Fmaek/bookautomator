@@ -1,6 +1,6 @@
 "use client";
 import { useState, useEffect } from "react";
-import { Fingerprint, Sparkles, Loader2, Copy, CheckCircle, BookOpen, Save, Trash2, Check } from "lucide-react";
+import { Fingerprint, Sparkles, Loader2, Copy, CheckCircle, BookOpen, Save, Trash2, Check, Merge } from "lucide-react";
 import { getBooks, type Book } from "@/lib/books";
 import { getSavedStyles, saveStyle, deleteStyle, type SavedStyle } from "@/lib/styles";
 
@@ -17,6 +17,12 @@ export default function ToneClonerPage() {
   const [savedStyles, setSavedStyles] = useState<SavedStyle[]>([]);
   const [styleName, setStyleName] = useState("");
   const [justSaved, setJustSaved] = useState(false);
+
+  // Fusion de plusieurs styles en un style maison
+  const [blendIds, setBlendIds] = useState<string[]>([]);
+  const [blendName, setBlendName] = useState("");
+  const [blending, setBlending] = useState(false);
+  const [blendError, setBlendError] = useState("");
 
   useEffect(() => {
     setBooks(getBooks());
@@ -78,6 +84,43 @@ export default function ToneClonerPage() {
     setTimeout(() => setJustSaved(false), 2000);
   };
 
+  const toggleBlend = (id: string) =>
+    setBlendIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id].slice(-5));
+
+  const handleBlend = async () => {
+    const chosen = savedStyles.filter(s => blendIds.includes(s.id));
+    if (chosen.length < 2) return;
+    setBlending(true);
+    setBlendError("");
+    try {
+      const res = await fetch("/api/write", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "style_blend", styles: chosen.map(s => ({ name: s.name, styleDescription: s.styleDescription })) }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.styleDescription) throw new Error(data.error || `HTTP ${res.status}`);
+      // Extraits : jusqu'à 2 par influence, 4 au total, pour que le modèle entende chaque voix.
+      const excerpts = chosen.flatMap(s => (s.excerpts?.length ? s.excerpts : [s.sampleText]).slice(0, 2)).filter(Boolean).slice(0, 4);
+      saveStyle({
+        id: `blend-${Date.now()}`,
+        name: blendName.trim() || `Fusion — ${chosen.map(s => s.name.split(" — ")[0]).join(" + ")}`.slice(0, 120),
+        styleDescription: data.styleDescription,
+        sampleText: excerpts.join("\n\n").slice(0, 2000),
+        excerpts,
+        sources: chosen.map(s => s.name),
+        createdAt: new Date().toISOString(),
+      });
+      setSavedStyles(getSavedStyles());
+      setBlendIds([]);
+      setBlendName("");
+    } catch (e) {
+      setBlendError(e instanceof Error ? e.message : "Fusion impossible");
+    } finally {
+      setBlending(false);
+    }
+  };
+
   const handleDelete = (id: string) => {
     deleteStyle(id);
     setSavedStyles(getSavedStyles());
@@ -122,9 +165,15 @@ export default function ToneClonerPage() {
               <div className="space-y-2 max-h-48 overflow-y-auto">
                 {savedStyles.map(s => (
                   <div key={s.id} className="flex items-center gap-2 p-2.5 bg-white/[0.03] border border-white/[0.06] rounded-xl">
+                    <input type="checkbox" checked={blendIds.includes(s.id)} onChange={() => toggleBlend(s.id)}
+                      aria-label={`Sélectionner ${s.name} pour une fusion`} className="accent-pink-500 shrink-0" />
                     <div className="flex-1 min-w-0">
                       <p className="text-white text-xs font-medium truncate">{s.name}</p>
-                      <p className="text-white/30 text-xs">{new Date(s.createdAt).toLocaleDateString("fr-FR")}</p>
+                      <p className="text-white/30 text-xs">
+                        {new Date(s.createdAt).toLocaleDateString("fr-FR")}
+                        {s.excerpts?.length ? ` · ${s.excerpts.length} extraits` : ""}
+                        {s.sources && s.sources.length > 1 ? ` · fusion de ${s.sources.length}` : ""}
+                      </p>
                     </div>
                     <button onClick={() => loadStyle(s)}
                       className="px-2.5 py-1 bg-pink-500/15 border border-pink-500/20 text-pink-300 rounded-lg text-xs hover:bg-pink-500/25 transition-colors whitespace-nowrap">
@@ -137,6 +186,21 @@ export default function ToneClonerPage() {
                   </div>
                 ))}
               </div>
+              {blendIds.length >= 2 && (
+                <div className="pt-2 border-t border-white/[0.06] space-y-2">
+                  <div className="flex gap-2">
+                    <input value={blendName} onChange={e => setBlendName(e.target.value)}
+                      placeholder="Nom du style maison (facultatif)"
+                      className="flex-1 bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-white placeholder-white/25 text-xs focus:outline-none focus:border-pink-500/50" />
+                    <button onClick={handleBlend} disabled={blending}
+                      className="flex items-center gap-1.5 px-3 py-2 bg-pink-500/20 border border-pink-500/30 text-pink-300 rounded-xl text-xs font-medium hover:bg-pink-500/30 disabled:opacity-40 whitespace-nowrap">
+                      {blending ? <Loader2 size={12} className="animate-spin" /> : <Merge size={12} />}
+                      Fusionner ({blendIds.length})
+                    </button>
+                  </div>
+                  {blendError && <p className="text-red-300 text-xs">{blendError}</p>}
+                </div>
+              )}
             </div>
           )}
 
