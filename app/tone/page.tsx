@@ -62,12 +62,13 @@ export default function ToneClonerPage() {
   };
 
   // Parse style analysis and generated text from result
-  const stylePart = result.includes("TEXTE GÉNÉRÉ:")
-    ? result.split("TEXTE GÉNÉRÉ:")[0].replace("STYLE DÉTECTÉ:", "").trim()
+  // Titres en début de ligne, avec ou sans deux-points (« TEXTE GÉNÉRÉ : », « TEXTE GÉNÉRÉ »), séparateur « --- » toléré.
+  const GENERATED_RE = /(?:^|\n)[ \t]*TEXTE G[ÉE]N[ÉE]R[ÉE][ \t]*:?/i;
+  const [rawStyle, rawText] = result.split(GENERATED_RE);
+  const stylePart = rawText !== undefined
+    ? rawStyle.replace(/^\s*STYLE D[ÉE]TECT[ÉE][ \t]*:?/i, "").replace(/-{3,}\s*$/, "").trim()
     : "";
-  const textPart = result.includes("TEXTE GÉNÉRÉ:")
-    ? result.split("TEXTE GÉNÉRÉ:")[1]?.trim()
-    : result;
+  const textPart = rawText !== undefined ? rawText.trim() : result;
 
   const handleSaveStyle = () => {
     if (!stylePart || !styleName.trim()) return;
