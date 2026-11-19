@@ -48,3 +48,6 @@ __pycache__/
 *.pyc
 
 .vercel
+
+# Journaux du lanceur
+logs/

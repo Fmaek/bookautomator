@@ -12,7 +12,8 @@ type ChatParams = Omit<ChatCompletionCreateParamsNonStreaming, "model"> & { mode
 
 /** Client Groq avec retries (429/5xx) et appel de chat adapté aux modèles à raisonnement. */
 export function createLlm(apiKey: string) {
-  const groq = new Groq({ apiKey, maxRetries: 4 });
+  // Compte gratuit Groq : 8 000 jetons/min. Le SDK attend le délai « retry-after » indiqué par Groq entre les essais.
+  const groq = new Groq({ apiKey, maxRetries: 8 });
   return {
     chat: {
       completions: {

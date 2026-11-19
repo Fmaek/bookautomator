@@ -13,6 +13,7 @@ import { getSavedStyles, type SavedStyle } from "@/lib/styles";
 import { FICTION_STRUCTURES, NONFICTION_STRUCTURES } from "@/lib/structures";
 import { isFictionCategory, formatFor, NOVEL_GENRE_FAMILIES, POEM_FORMS } from "@/lib/genres";
 import { repeatedOpenings, chapterOpening } from "@/lib/repetition";
+import { conventionsFor } from "@/lib/bookLayout";
 
 type Mode = "auto" | "assisted" | "hybrid";
 
@@ -74,77 +75,13 @@ interface Chapter { title: string; content: string; status: "pending" | "writing
 const countPages = (chs: { content?: string }[]) =>
   Math.round(chs.reduce((acc, c) => acc + (c.content?.split(/\s+/).filter(Boolean).length || 0), 0) / 250);
 
-function exportToPDF(title: string, chapters: Chapter[]) {
-  const content = chapters.map(c => `
-    <div class="chapter">
-      <h2>${c.title}</h2>
-      ${c.imageUrl ? `<div class="chapter-illustration"><img src="${c.imageUrl}" alt="${c.title}" /></div>` : ""}
-      <div class="chapter-body">${c.content
-        .replace(/^[-*]\s+/gm, "")
-        .replace(/^\d+\.\s+/gm, "")
-        .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
-        .replace(/\*(.*?)\*/g, "<em>$1</em>")
-        .replace(/^#{1,3}\s+(.+)$/gm, "<strong>$1</strong>")
-        .replace(/\n\n/g, "</p><p>")
-        .replace(/\n/g, "<br>")}</div>
-    </div>
-  `).join('<div class="page-break"></div>');
-
-  const html = `<!DOCTYPE html>
-<html lang="fr">
-<head>
-  <meta charset="UTF-8">
-  <title>${title}</title>
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    body { font-family: 'Georgia', serif; font-size: 12pt; line-height: 1.8; color: #1a1a1a; background: white; }
-    .cover-page { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; text-align: center; padding: 40px; border-bottom: 3px solid #6d28d9; }
-    .cover-page h1 { font-size: 2.4em; font-weight: 900; color: #1a1a1a; margin-bottom: 20px; line-height: 1.2; }
-    .cover-page .subtitle { font-size: 1em; color: #666; font-style: italic; margin-top: 40px; }
-    .toc { padding: 40px 60px; page-break-after: always; }
-    .toc h2 { font-size: 1.4em; font-weight: bold; margin-bottom: 20px; color: #6d28d9; text-transform: uppercase; letter-spacing: 2px; }
-    .toc ol { list-style: none; }
-    .toc ol li { padding: 6px 0; border-bottom: 1px dotted #ccc; display: flex; justify-content: space-between; font-size: 11pt; }
-    .chapter { padding: 60px 70px 40px; }
-    .chapter h2 { font-size: 1.6em; font-weight: bold; color: #1a1a1a; margin-bottom: 24px; padding-bottom: 12px; border-bottom: 2px solid #6d28d9; }
-    .chapter-illustration { margin: 0 auto 28px; text-align: center; max-width: 480px; }
-    .chapter-illustration img { width: 100%; border-radius: 8px; border: 1px solid #e5e7eb; }
-    .chapter-body { font-size: 11pt; line-height: 1.9; color: #2a2a2a; }
-    .chapter-body p { margin-bottom: 14px; }
-    .chapter-body strong { color: #1a1a1a; }
-    .page-break { page-break-after: always; }
-    @media print {
-      .page-break { page-break-after: always; }
-      .chapter { page-break-inside: avoid-page; }
-    }
-  </style>
-</head>
-<body>
-  <div class="cover-page">
-    <h1>${title}</h1>
-    <div class="subtitle">Créé avec BookAutomator · ${new Date().getFullYear()}</div>
-  </div>
-  <div class="page-break"></div>
-  <div class="toc">
-    <h2>Table des matières</h2>
-    <ol>${chapters.map((c, i) => `<li><span>${i + 1}. ${c.title}</span></li>`).join("")}</ol>
-  </div>
-  ${content}
-</body>
-</html>`;
-
-  const win = window.open("", "_blank");
-  if (!win) return;
-  win.document.write(html);
-  win.document.close();
-  win.onload = () => setTimeout(() => { win.print(); }, 300);
-}
 
 function StudioContent() {
   const params = useSearchParams();
   const router = useRouter();
   const [mode, setMode] = useState<Mode>("auto");
   const [title, setTitle] = useState(params.get("idea") || "");
+  const [authorName, setAuthorName] = useState("");
   const [category, setCategory] = useState(params.get("category") || "");
   const [description, setDescription] = useState("");
   const [chapters, setChapters] = useState<Chapter[]>([]);
@@ -205,6 +142,8 @@ function StudioContent() {
   const [categorySubStyles, setCategorySubStyles] = useState<string[]>([]);
   const [styleBrief, setStyleBrief] = useState("");
   const [scenario, setScenario] = useState("");
+  // Formulaire court par défaut : seul l'essentiel de la catégorie est visible.
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [themes, setThemes] = useState("");
   // Structure et nombres : vide = « Auto », tiré au hasard côté serveur pour éviter des livres tous pareils.
   const [structureId, setStructureId] = useState("auto");
@@ -306,7 +245,9 @@ function StudioContent() {
       try {
         saveBook({
           ...book,
-          chapters: updated.map(c => ({ title: c.title, content: c.content })),
+          chapters: updated.map(c => ({ title: c.title, content: c.content, part: c.part })),
+          authorName: authorName.trim() || undefined,
+          genre: isNovel ? novelGenre : undefined,
           pages: countPages(updated),
           checklistPct: 30,
           updatedAt: new Date().toISOString(),
@@ -387,6 +328,21 @@ function StudioContent() {
         });
       }
     }
+    // Pages liminaires attendues pour ce type d'œuvre (préface, introduction, personnages…) : non bloquant.
+    const frontKinds = conventionsFor(category).front;
+    if (frontKinds.length > 0 && failed < updated.length) {
+      try {
+        const res = await fetch("/api/write", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "front_matter", title, category, genre: isNovel ? novelGenre : undefined, pieces: frontKinds,
+            chapters: updated.map(c => ({ title: c.title, excerpt: c.content.slice(0, 400) })) }),
+        });
+        const data = await res.json();
+        const saved = getBook(book.id);
+        if (res.ok && Array.isArray(data.pieces) && data.pieces.length && saved) saveBook({ ...saved, frontMatter: data.pieces });
+      } catch { /* la page « livre » propose de les ajouter plus tard */ }
+    }
     if (failed > 0) alert(`${failed} chapitre(s) n'ont pas pu être écrits (erreur ou limite de l'API). Ils restent « à écrire ».`);
     setStep("done");
   };
@@ -403,7 +359,9 @@ function StudioContent() {
       category,
       pages: countPages(chapters),
       checklistPct: Math.max(existing.checklistPct, step === "done" ? 40 : 20),
-      chapters: chapters.map(c => ({ title: c.title, content: c.content })),
+      chapters: chapters.map(c => ({ title: c.title, content: c.content, part: c.part })),
+      authorName: authorName.trim() || existing.authorName,
+      genre: isNovel ? novelGenre : existing.genre,
       updatedAt: new Date().toISOString(),
     };
     try {
@@ -1039,6 +997,14 @@ function StudioContent() {
                 <input value={title} onChange={e => setTitle(e.target.value)}
                   placeholder="Ex: Gagner 1000€/mois en ligne depuis l'Afrique" className={inputClass} />
               </div>
+              {showAdvanced && (<>
+              <div>
+                <label htmlFor="author-name" className="text-white/60 text-sm mb-2 block">Nom d&apos;auteur (page de titre et copyright)</label>
+                <input id="author-name" value={authorName} onChange={e => setAuthorName(e.target.value)}
+                  placeholder="Ex: Awa Ndiaye" className={inputClass} />
+              </div>
+              </>)}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
                 <div>
                   <label className="text-white/60 text-sm mb-2 block">Catégorie</label>
@@ -1047,6 +1013,9 @@ function StudioContent() {
                     setCategory(v);
                     setCategorySubStyles([]);
                     setStyleBrief("");
+                    setStructureId("auto");
+                    setPartCount("");
+                    setTwistCount("");
                     // Auto-enable images for illustrated books
                     const autoImg = v.includes("coloriage") || (v.includes("enfant") && !v.includes("coloriage"));
                     setWithImages(autoImg);
@@ -1056,15 +1025,8 @@ function StudioContent() {
                     {CATEGORIES.map(c => <option key={c}>{c}</option>)}
                   </select>
                 </div>
-                <div>
-                  <label className="text-white/60 text-sm mb-2 block">Pages cibles</label>
-                  <select className={selectClass}>
-                    <option>50-80 pages</option>
-                    <option>80-150 pages</option>
-                    <option>150-250 pages</option>
-                  </select>
-                </div>
               </div>
+              {(isPoem || showAdvanced) && (<>
               <div>
                 <label className="text-white/60 text-sm mb-2 block">
                   {isPoem ? "Genre(s) poétique(s)" : isNovel ? "Style(s) narratif(s)" : "Style(s) d'écriture"}
@@ -1072,7 +1034,7 @@ function StudioContent() {
                 </label>
                 <div className="flex flex-wrap gap-2">
                   {(isPoem
-                    ? POEM_FORMS.map(f => f.name)
+                    ? POEM_FORMS.map(f => f.name).slice(0, showAdvanced ? undefined : 8)
                     : isNovel
                     ? ["Immersif & sensoriel","Psychologique","Cinématographique","Poétique","Haletant & tendu","1ère personne","3ème omniscient","Multi-POV","Non-linéaire","Flash-backs","Gothique","Dark Academia","Cozy","Épistolaire"]
                     : category.includes("Business") || category.includes("Entrepren")
@@ -1111,7 +1073,7 @@ function StudioContent() {
                 {categorySubStyles.length > 1 && (
                   <p className="text-purple-400/60 text-xs mt-2">✨ L'IA va fusionner ces styles en une voix unique et cohérente</p>
                 )}
-                <div className="mt-3">
+                {showAdvanced && <div className="mt-3">
                   <label className="text-white/50 text-xs mb-1.5 block">Brief d'écriture (optionnel) — décris ton style en tes propres mots</label>
                   <textarea
                     value={styleBrief}
@@ -1120,8 +1082,8 @@ function StudioContent() {
                     placeholder="Ex: Écris comme Alain Mabanckou, style oral avec humour, phrases courtes, beaucoup de dialogues. Ou: Prose dense et lyrique à la Marguerite Yourcenar, peu de dialogues, longues phrases contemplatives..."
                     className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:outline-none placeholder-white/20 resize-none"
                   />
-                </div>
-                {savedStyles.length > 0 && (
+                </div>}
+                {showAdvanced && savedStyles.length > 0 && (
                   <div className="mt-3">
                     <label className="text-white/40 text-xs mb-1.5 flex items-center gap-1.5 block">
                       <Fingerprint size={11} className="text-pink-400" /> Mon style cloné (Tone Cloner)
@@ -1139,7 +1101,10 @@ function StudioContent() {
                   </div>
                 )}
               </div>
+              </>)}
 
+
+              {showAdvanced && (<>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
                 <div>
                   <label className="text-white/60 text-sm mb-2 flex items-center gap-1"><Globe size={13} /> Langue</label>
@@ -1154,6 +1119,8 @@ function StudioContent() {
                     placeholder="Ex: 20000" className={inputClass} />
                 </div>
               </div>
+              </>)}
+
 
               {isPoem && <div className="p-3 bg-purple-500/10 border border-purple-500/20 rounded-xl"><p className="text-purple-300 text-sm">🎭 Mode Poésie — Recueil de poèmes avec images fortes et rythme.</p></div>}
               {/* ── LIVRES ILLUSTRÉS — configuration ── */}
@@ -1218,7 +1185,7 @@ function StudioContent() {
               )}
 
               {/* ── Focus spécifique par catégorie ── */}
-              {category && !isNovel && !isPoem && !isKids && !isColoring && !isRiddle && (
+              {showAdvanced && category && !isNovel && !isPoem && !isKids && !isColoring && !isRiddle && (
                 <div className="space-y-3 p-4 bg-white/[0.02] border border-white/[0.06] rounded-2xl">
                   <p className="text-white/50 text-xs font-semibold uppercase tracking-wider">
                     {category.includes("Business") || category.includes("Entrepren") ? "💼 Configuration Business" :
@@ -1277,23 +1244,16 @@ function StudioContent() {
                   {/* Genre */}
                   <div>
                     <label className="text-white/50 text-xs mb-2 block">Genre narratif</label>
-                    <div className="space-y-2">
+                    <select value={novelGenre} onChange={e => setNovelGenre(e.target.value)} className={selectClass} aria-label="Genre narratif">
                       {NOVEL_GENRE_FAMILIES.map(fam => (
-                        <div key={fam.family}>
-                          <p className="text-white/30 text-[11px] uppercase tracking-wide mb-1">{fam.family}</p>
-                          <div className="flex flex-wrap gap-2">
-                            {fam.genres.map(({ name: g }) => (
-                              <button key={g} type="button" onClick={() => setNovelGenre(g)} aria-pressed={novelGenre === g}
-                                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${novelGenre === g ? "bg-rose-500 text-white" : "bg-white/5 text-white/40 hover:text-white"}`}>
-                                {g}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
+                        <optgroup key={fam.family} label={fam.family}>
+                          {fam.genres.map(({ name: g }) => <option key={g} value={g}>{g}</option>)}
+                        </optgroup>
                       ))}
-                    </div>
+                    </select>
                   </div>
 
+                  {showAdvanced && (<>
                   {/* Univers */}
                   <div>
                     <label className="text-white/50 text-xs mb-1.5 block">Univers / Époque / Lieu</label>
@@ -1366,6 +1326,8 @@ function StudioContent() {
                     <textarea value={description} onChange={e => setDescription(e.target.value)} rows={2}
                       placeholder="Ex: Trahison, rédemption et identité dans une ville corrompue. Ambiance sombre et psychologique..." className={`${inputClass} resize-none`} />
                   </div>
+                  </>)}
+
                 </div>
               )}
 
@@ -1376,6 +1338,7 @@ function StudioContent() {
                     placeholder="Décris ton audience, le ton, le message principal..." className={`${inputClass} resize-none`} />
                 </div>
               )}
+              {showAdvanced && (<>
               <div className="space-y-3">
                 {!isPoem && (
                   <div>
@@ -1413,15 +1376,17 @@ function StudioContent() {
                 </div>
                 <p className="text-white/25 text-xs">Laisse « Auto » pour un nombre différent à chaque livre ; les twists écrits plus haut sont toujours placés.</p>
               </div>
+              </>)}
+
               {!isPoem && (
                 <div className="space-y-3">
-                  <div>
+                  {showAdvanced && <div>
                     <label className="text-white/60 text-sm mb-2 block">Thèmes à traiter (optionnel)</label>
                     <input value={themes} onChange={e => setThemes(e.target.value)}
                       placeholder={isNovel ? "Ex: exil, filiation, pardon, ambition" : "Ex: discipline, gestion du temps, confiance en soi"}
                       className={inputClass} />
-                  </div>
-                  <div>
+                  </div>}
+                  {(isNovel || showAdvanced) && <div>
                     <label className="text-white/60 text-sm mb-2 block">
                       {isNovel ? "Scénario / trame de l'histoire (optionnel)" : "Déroulé / scénario du livre (optionnel)"}
                     </label>
@@ -1431,9 +1396,14 @@ function StudioContent() {
                         : "Décris le parcours du lecteur : point de départ, étapes, transformation finale. Le plan suivra cet ordre."}
                       className={`${inputClass} resize-y`} />
                     <p className="text-white/25 text-xs mt-1">{scenario.length}/4000 caractères · chaque chapitre recevra sa propre feuille de route, modifiable avant l&apos;écriture.</p>
-                  </div>
+                  </div>}
                 </div>
               )}
+              <button type="button" onClick={() => setShowAdvanced(v => !v)} aria-expanded={showAdvanced}
+                className="w-full flex items-center justify-between px-4 py-2.5 rounded-xl border border-white/10 text-white/60 text-sm hover:text-white hover:border-white/20 transition-colors">
+                <span>{showAdvanced ? "Masquer les options avancées" : "Options avancées (facultatif) : style, auteur, structure, nombre de chapitres…"}</span>
+                <ChevronRight size={14} className={`transition-transform ${showAdvanced ? "rotate-90" : ""}`} />
+              </button>
               <button onClick={generatePlan} disabled={!title || generating}
                 className="flex items-center gap-2 px-6 py-3 bg-purple-500 hover:bg-purple-600 disabled:opacity-50 text-white rounded-xl font-medium transition-colors">
                 {generating ? <Loader2 size={16} className="animate-spin" /> : <Play size={16} />}
@@ -1680,10 +1650,11 @@ function StudioContent() {
 
               {step === "done" && (
                 <div className="flex flex-wrap gap-3 mt-3 pt-3 border-t border-white/5">
-                  <button onClick={() => exportToPDF(title, chapters)}
+                  <a href={currentBookId ? `/book/${currentBookId}` : undefined} target="_blank" rel="noopener"
+                    onClick={() => saveCurrentBook()}
                     className="flex items-center gap-2 px-4 py-2 bg-red-500/20 border border-red-500/30 hover:bg-red-500/30 text-red-300 rounded-xl text-sm font-medium transition-colors">
-                    <FileDown size={14} /> Exporter en PDF
-                  </button>
+                    <FileDown size={14} /> Version livre (PDF)
+                  </a>
                   <button onClick={generateDescription} disabled={generatingDesc}
                     className="flex items-center gap-2 px-4 py-2 bg-amber-500/20 border border-amber-500/30 hover:bg-amber-500/30 text-amber-300 rounded-xl text-sm transition-colors disabled:opacity-50">
                     {generatingDesc ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}

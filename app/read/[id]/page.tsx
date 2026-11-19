@@ -233,6 +233,10 @@ export default function ReadPage({ params }: { params: Promise<{ id: string }> }
               className="w-full flex items-center gap-2 px-3 py-2 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 rounded-xl text-xs transition-colors">
               <Send size={12} /> Publier ce livre
             </button>
+            <a href={`/book/${book.id}`} target="_blank" rel="noopener"
+              className="w-full flex items-center gap-2 px-3 py-2 bg-red-500/15 hover:bg-red-500/25 text-red-300 rounded-xl text-xs transition-colors">
+              <BookOpen size={12} /> Version livre (PDF)
+            </a>
             <button onClick={() => setShowWatermark(true)}
               className="w-full flex items-center gap-2 px-3 py-2 bg-white/5 hover:bg-white/10 text-white/50 rounded-xl text-xs transition-colors">
               <FileDown size={12} /> Export EPUB

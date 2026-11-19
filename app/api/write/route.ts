@@ -1975,6 +1975,47 @@ JSON:
     }
 
     // ── BOOK INSPIRATION ──────────────────────────────────────────────────────
+    // ── PAGES LIMINAIRES (préface, avant-propos, introduction, personnages) ───────
+    if (action === "front_matter") {
+      const { title, category, genre, pieces, chapters: chs } = body;
+      const GUIDES: Record<string, { title: string; guide: string }> = {
+        preface: { title: "Préface", guide: "Préface de 300 à 450 mots : présente l'esprit de l'œuvre, ce qui la rend singulière et comment l'aborder, sans dévoiler la fin ni inventer de faits biographiques. Non signée." },
+        "avant-propos": { title: "Avant-propos", guide: "Avant-propos de 250 à 400 mots, à la première personne, par l'auteur : pourquoi ce livre existe, ce qu'il a voulu transmettre, et à qui il s'adresse." },
+        introduction: { title: "Introduction", guide: "Introduction de 300 à 500 mots : la promesse du livre, le lecteur visé, comment l'utiliser, et un aperçu du parcours chapitre par chapitre." },
+        personnages: { title: "Personnages", guide: "Liste des personnages dans l'ordre d'apparition, une ligne par personnage au format « NOM, courte description (âge, rôle, lien) ». Uniquement des personnages présents dans le texte." },
+      };
+      const wanted = (Array.isArray(pieces) ? pieces : []).filter((p: unknown): p is string => typeof p === "string" && p in GUIDES).slice(0, 3);
+      if (!wanted.length) return NextResponse.json({ error: "Aucune page liminaire demandée" }, { status: 400 });
+      const outline = (Array.isArray(chs) ? chs : []).slice(0, 40)
+        .map((c: { title?: unknown; excerpt?: unknown }, i: number) => `${i + 1}. ${String(c.title || "").slice(0, 120)} — ${String(c.excerpt || "").slice(0, 400)}`).join("\n");
+      const completion = await groq.chat.completions.create({
+        model: MODEL,
+        messages: [
+          { role: "system", content: "Tu es éditeur littéraire francophone. Tu rédiges les pages liminaires d'un livre selon les usages de l'édition française. Réponds uniquement en JSON valide." },
+          { role: "user", content: `Œuvre : « ${String(title || "").slice(0, 200)} » (${String(category || "")}${genre ? `, ${String(genre)}` : ""}).
+
+CONTENU (titre et début de chaque section) :
+${outline}
+
+Rédige ces pages liminaires :
+${wanted.map((k: string) => `- ${k} : ${GUIDES[k].guide}`).join("\n")}
+
+Texte simple, sans markdown, paragraphes séparés par une ligne vide.
+JSON : {"pieces": [{"kind": "${wanted[0]}", "content": "…"}]}` },
+        ],
+        temperature: 0.6, max_tokens: 1800, response_format: { type: "json_object" },
+      });
+      try {
+        const parsed = JSON.parse(extractJson(completion.choices[0].message.content || "{}"));
+        const out = (Array.isArray(parsed.pieces) ? parsed.pieces : [])
+          .filter((p: { kind?: string; content?: string }) => p && typeof p.kind === "string" && GUIDES[p.kind] && typeof p.content === "string" && p.content.trim())
+          .map((p: { kind: string; content: string }) => ({ title: GUIDES[p.kind].title, content: cleanText(p.content) }));
+        return NextResponse.json({ pieces: out });
+      } catch {
+        return NextResponse.json({ error: "Pages liminaires illisibles, réessaie." }, { status: 502 });
+      }
+    }
+
     // ── RÉSUMÉ DE CHAPITRE (mémoire pour la continuité) ─────────────────────────
     if (action === "chapter_summary") {
       const { content, chapterTitle } = body;

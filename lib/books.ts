@@ -10,7 +10,9 @@ export interface Book {
   coverDataUrl?: string;
   checklistPct: number;
   platforms: string[];
-  chapters: { title: string; content: string }[];
+  chapters: { title: string; content: string; part?: string }[];
+  genre?: string;
+  frontMatter?: { title: string; content: string }[]; // préface, introduction, personnages…
   tags?: string[];
   authorName?: string;
   language?: string;
