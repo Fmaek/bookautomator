@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createLlm, MODEL } from "@/lib/llm";
+import { findStructure, phaseAt, pickBetween } from "@/lib/structures";
+import { isFictionCategory, formatFor, genreGuide, POEM_FORMS, EXTRA_NONFICTION_GUIDES } from "@/lib/genres";
 
 const SYSTEM_AUTHOR = `Tu es un auteur professionnel francophone publié chez de grands éditeurs.
 RÈGLES ABSOLUES — ne jamais enfreindre:
@@ -51,8 +53,33 @@ export async function POST(req: NextRequest) {
     if (action === "plan") {
       const { title, category, description, style, novelCharacters, novelTwists, novelUniverse, novelGenre } = body;
       const isPoem = category?.includes("Poési");
-      const isNovel = category?.includes("Roman");
+      const isNovel = isFictionCategory(category);
       const styleNote = style ? `Style d'écriture: ${style}.` : "";
+      // Nombres choisis par l'auteur, ou tirés au hasard en « Auto » pour que deux livres ne se ressemblent pas.
+      const asCount = (v: unknown, min: number, max: number) => {
+        const n = Number(v);
+        return Number.isInteger(n) && n >= min ? Math.min(n, max) : null;
+      };
+      const fictionPlan = !!isNovel;
+      const structure = findStructure(body.structure, fictionPlan);
+      const chapterTarget = asCount(body.chapterCount, 3, 40)
+        ?? (isPoem ? pickBetween(8, 20) : fictionPlan ? pickBetween(7, 22) : pickBetween(6, 15));
+      const partTarget = asCount(body.partCount, 1, 8)
+        ?? (chapterTarget >= 9 && !isPoem ? pickBetween(1, 3) : 1);
+      const twistTarget = asCount(body.twistCount, 0, 6) ?? pickBetween(1, 3);
+      const partsRule = partTarget > 1
+        ? `- Regroupe les chapitres en EXACTEMENT ${partTarget} parties (ou saisons) de tailles INÉGALES, chacune avec un titre et son propre mini-arc ; partOf indique la partie (1 à ${partTarget}) de chaque chapitre`
+        : "- Pas de découpage en parties";
+      const partsJson = partTarget > 1 ? `"parts": ["Titre partie 1", ...], "partOf": [1, 1, 2, ...],` : "";
+      const varietyRule = "- Varie la longueur, le rythme et la nature des chapitres (scène forte, chapitre intime, chapitre court percutant, ellipse, changement de point de vue…) : aucun schéma répétitif d'un chapitre à l'autre";
+
+      // Scénario / trame et thèmes fournis par l'auteur : le plan doit les suivre.
+      const planScenario = typeof body.scenario === "string" ? body.scenario.trim().slice(0, 4000) : "";
+      const planThemes = typeof body.themes === "string" ? body.themes.trim().slice(0, 600) : "";
+      const scenarioBlock = [
+        planScenario ? `SCÉNARIO / TRAME IMPOSÉE PAR L'AUTEUR (le plan doit la suivre fidèlement et dans l'ordre, sans la contredire ; découpe-la en chapitres et enrichis-la):\n${planScenario}` : "",
+        planThemes ? `THÈMES À TRAITER (chacun doit être porté concrètement par au moins un chapitre): ${planThemes}` : "",
+      ].filter(Boolean).join("\n\n");
 
       if (isNovel) {
         const charLines = ((novelCharacters || []) as {name:string;role:string;desc:string}[])
@@ -68,12 +95,12 @@ export async function POST(req: NextRequest) {
           model: MODEL,
           messages: [
             { role: "system", content: "Tu es un romancier expert (prix littéraire, best-seller international). Tu réponds UNIQUEMENT en JSON valide, sans markdown." },
-            { role: "user", content: `Crée le plan complet d'un roman en 3 actes pour ce projet:\n\nTITRE: "${title}"\nGENRE: ${novelGenre || "Drame"}\nUNIVERS / LIEU / ÉPOQUE: ${novelUniverse || "contemporain"}\nTHÈME CENTRAL: ${description || "à définir"}\n\nPERSONNAGES:\n${charLines || "À développer selon le genre"}\n\nPLOT TWISTS À PLACER:\n${twistsLine || "Invente 2 plot twists puissants adaptés au genre"}\n\nINSTRUCTIONS:\n- 10 à 12 chapitres (pas plus, pas moins)\n- Structure en 3 actes: Acte I (ch. 1-3: mise en place + conflit initial), Acte II (4-9: montée en tension, retournements), Acte III (10-12: climax + résolution)\n- Place les plot twists aux moments narrativement les plus forts — ÉVITE le milieu exact et l'avant-dernier chapitre (trop prévisibles). Choisis des positions inattendues qui maximisent l'impact
+            { role: "user", content: `Crée le plan complet de cette œuvre de fiction:\n\nTYPE D'ŒUVRE: ${category}${formatFor(category)?.guide ? ` — ${formatFor(category)?.guide}` : ""}\nTITRE: "${title}"\nGENRE: ${novelGenre || "Drame"}${genreGuide(novelGenre) ? ` — conventions: ${genreGuide(novelGenre)}` : ""}\nUNIVERS / LIEU / ÉPOQUE: ${novelUniverse || "contemporain"}\nTHÈME CENTRAL: ${description || "à définir"}${scenarioBlock ? `\n\n${scenarioBlock}` : ""}\n\nPERSONNAGES:\n${charLines || "À développer selon le genre"}\n\nPLOT TWISTS À PLACER:\n${twistsLine || (twistTarget === 0 ? "Aucun plot twist : la force du récit vient des personnages et de l'atmosphère" : `Invente ${twistTarget} plot twist(s) puissant(s) et de natures différentes, adaptés au genre`)}\n\nINSTRUCTIONS:\n- EXACTEMENT ${chapterTarget} chapitres\n- STRUCTURE NARRATIVE: ${structure.guide}\n${partsRule}\n${varietyRule}\n- Place les plot twists aux moments narrativement les plus forts — ÉVITE le milieu exact et l'avant-dernier chapitre (trop prévisibles). Choisis des positions inattendues qui maximisent l'impact
 - Si les noms, prénoms ou genres des personnages ne sont pas fournis ou incomplets, invente-les intégralement (physique précis, psychologie profonde, secret caché, arc narratif complet) en parfaite cohérence avec le genre et l'univers du roman
 - Si aucun plot twist n'est spécifié, crée un retournement narratif INATTENDU et PROFONDÉMENT ancré dans les thèmes et personnages — quelque chose que le lecteur n'aurait jamais anticipé mais qui paraît évident a posteriori. Le twist doit changer la lecture de tout ce qui précède.
-- Indique dans la bible à quels chapitres tu as placé chaque plot twist et pourquoi ce choix\n- Titres de chapitres évocateurs, cinématographiques, jamais "Chapitre 1"\n- La bible doit inclure pour chaque personnage: nom complet, âge, physique, psychologie, secret, arc narratif\n- Réponds UNIQUEMENT avec ce JSON valide:\n{\n  "chapters": ["Titre ch.1", "Titre ch.2", ...],\n  "bible": "BIBLE DES PERSONNAGES:\n\n[contenu complet]\n\nSTRUCTURE NARRATIVE:\n[résumé acte par acte]"\n}` },
+- Indique dans la bible à quels chapitres tu as placé chaque plot twist et pourquoi ce choix\n- Titres de chapitres évocateurs, cinématographiques, jamais "Chapitre 1"\n- La bible doit inclure pour chaque personnage: nom complet, âge, physique, psychologie, secret, arc narratif\n- Réponds UNIQUEMENT avec ce JSON valide:\n{\n  "chapters": ["Titre ch.1", "Titre ch.2", ...],\n  "beats": ["Ch.1 — ce qui s'y passe concrètement en 2-3 phrases (scène, enjeu, révélation, fin du chapitre)", ...],\n  ${partsJson}\n  "bible": "BIBLE DES PERSONNAGES:\n\n[contenu complet]\n\nSTRUCTURE NARRATIVE:\n[résumé acte par acte]"\n}` },
           ],
-          temperature: 0.85, max_tokens: 2500,
+          temperature: 0.85, max_tokens: 6000, response_format: { type: "json_object" },
         });
         const novelText = novelCompletion.choices[0].message.content?.trim() || "{}";
         const novelJsonStr = extractJson(novelText);
@@ -89,8 +116,11 @@ export async function POST(req: NextRequest) {
         messages: [
           { role: "system", content: "Tu es un expert en création de livres à succès. Réponds uniquement en JSON valide, sans markdown." },
           { role: "user", content: isPoem
-            ? `Crée un recueil de 10-12 poèmes pour ce livre en français.\nTitre: "${title}" ${styleNote}\nRéponds UNIQUEMENT avec ce JSON: {"chapters": ["Titre poème 1", ...]}`
-            : `Crée un plan de 8-10 chapitres percutants pour ce livre en français.
+            ? `Crée un recueil de EXACTEMENT ${chapterTarget} poèmes de formes et de longueurs variées pour ce livre en français.\nTitre: "${title}" ${styleNote}\nRéponds UNIQUEMENT avec ce JSON: {"chapters": ["Titre poème 1", ...]}`
+            : `Crée un plan de EXACTEMENT ${chapterTarget} chapitres percutants pour ce livre en français.
+STRUCTURE DU LIVRE: ${structure.guide}
+${partsRule}
+${varietyRule}
 Titre: "${title}" | Catégorie: ${category || "Non-fiction"} | Brief: ${description || ""}
 ${styleNote}
 RÈGLES:
@@ -108,18 +138,18 @@ RÈGLES:
 - Technologie: titres concrets et actionnables, progression logique, cas d'usage pratiques
 - Développement enfants: chapitres par compétence ou étape de développement, conseils parents concrets
 - Si le brief décrit un roman ou personnages, adapte en conséquence
-- Cuisine: chapitres = recettes ou techniques, progression du simple au complexe, variété des plats
-- Technologie: titres concrets et actionnables, progression logique, cas d'usage pratiques
-- Développement enfants: chapitres par compétence ou étape de développement, conseils parents concrets
-${(body.categorySubStyles as string[] | undefined)?.length ? `- GENRE(S)/STYLE(S) CHOISI(S): "${(body.categorySubStyles as string[]).join(" + ")}" — adapte la structure et les titres de chapitres à ces conventions littéraires` : ""}\n${body.styleBrief ? `- BRIEF D'ÉCRITURE DE L'AUTEUR: ${body.styleBrief}` : ""}
+${scenarioBlock ? `${scenarioBlock}\n` : ""}${(body.categorySubStyles as string[] | undefined)?.length ? `- GENRE(S)/STYLE(S) CHOISI(S): "${(body.categorySubStyles as string[]).join(" + ")}" — adapte la structure et les titres de chapitres à ces conventions littéraires` : ""}\n${body.styleBrief ? `- BRIEF D'ÉCRITURE DE L'AUTEUR: ${body.styleBrief}` : ""}
 ${body.categoryFocus ? `- FOCUS DEMANDÉ: ${body.categoryFocus}` : ""}
-Réponds UNIQUEMENT avec ce JSON: {"chapters": ["Titre 1", "Titre 2", ...]}` },
+Réponds UNIQUEMENT avec ce JSON (autant de beats que de chapitres): {"chapters": ["Titre 1", "Titre 2", ...], ${partsJson} "beats": ["Ce que le chapitre 1 doit couvrir en 2-3 phrases : idée clé, exemple ou histoire, exercice ou action", ...]}` },
         ],
-        temperature: 0.8, max_tokens: 1024,
+        temperature: 0.8, max_tokens: Math.max(3000, chapterTarget * 220), response_format: { type: "json_object" },
       });
       const text = completion.choices[0].message.content?.trim() || "{}";
-      const clean = text.replace(/```json\n?|\n?```/g, "").trim();
-      return NextResponse.json(JSON.parse(clean));
+      try {
+        return NextResponse.json(JSON.parse(extractJson(text)));
+      } catch {
+        return NextResponse.json({ error: "Plan illisible renvoyé par l'IA, réessaie.", ...(process.env.NODE_ENV !== "production" && { raw: text.slice(0, 1500) }) }, { status: 502 });
+      }
     }
 
 
@@ -129,11 +159,19 @@ Réponds UNIQUEMENT avec ce JSON: {"chapters": ["Titre 1", "Titre 2", ...]}` },
       const { description: chDesc, themes: chThemes, savedStyleDescription: chSavedStyle, categoryFocus, categorySubStyles: rawSubStyles, styleBrief } = body;
       const categorySubStyleArr: string[] = Array.isArray(rawSubStyles) ? rawSubStyles : (rawSubStyles ? [rawSubStyles] : []);
       const categorySubStyle = categorySubStyleArr.join(" + ");
-      const isNovel = category?.includes("Roman");
+      const isNovel = isFictionCategory(category);
 
       // Mémoire du livre : ce qui s'est passé avant, pour la cohérence entre chapitres.
-      const { storySoFar, previousEnding, styleExcerpts } = body;
+      const { storySoFar, previousEnding, styleExcerpts, beat, scenario, part } = body;
+      const chStructure = findStructure(body.structure, !!isNovel);
       const continuityBlock = [
+        body.structure && body.structure !== "auto"
+          ? `STRUCTURE DU LIVRE: ${chStructure.label} — ${chStructure.guide}\nPHASE ACTUELLE: ${phaseAt(chStructure, Number(chapterIndex) || 1, Number(totalChapters) || 1)}` : "",
+        typeof part === "string" && part.trim() ? `PARTIE / SAISON EN COURS: ${part.slice(0, 120)}` : "",
+        typeof beat === "string" && beat.trim()
+          ? `FEUILLE DE ROUTE DE CE CHAPITRE (ce qui doit s'y passer ou y être traité — à suivre fidèlement):\n${beat.slice(0, 800)}` : "",
+        typeof scenario === "string" && scenario.trim()
+          ? `SCÉNARIO GLOBAL DU LIVRE (repère pour la cohérence ; ne raconte ici que la partie de ce chapitre):\n${scenario.slice(0, 2500)}` : "",
         typeof storySoFar === "string" && storySoFar.trim()
           ? `CE QUI S'EST PASSÉ DANS LES CHAPITRES PRÉCÉDENTS (rester strictement cohérent — noms, faits, chronologie ; ne pas répéter ce qui a déjà été dit):\n${storySoFar.slice(-3000)}` : "",
         typeof previousEnding === "string" && previousEnding.trim()
@@ -149,9 +187,7 @@ Réponds UNIQUEMENT avec ce JSON: {"chapters": ["Titre 1", "Titre 2", ...]}` },
 
       if (isNovel) {
         const { novelBible, novelGenre, novelTwists: chNovelTwists, description } = body;
-        // Actes proportionnels à la longueur du roman (25 % / 50 % / 25 %).
-        const progress = chapterIndex / Math.max(Number(totalChapters) || 1, 1);
-        const act = progress <= 0.25 ? "Acte I — Mise en place" : progress <= 0.75 ? "Acte II — Confrontation et montée en tension" : "Acte III — Climax et résolution";
+        const act = phaseAt(chStructure, Number(chapterIndex) || 1, Number(totalChapters) || 1);
         const novelContext = [continuityBlock, chSavedStyle ? `STYLE PERSONNEL DE L'AUTEUR (reproduire fidèlement):\n${chSavedStyle}` : "", styleBlock].filter(Boolean).join("\n\n");
 
         const novelStylePrompts: Record<string, string> = {
@@ -167,7 +203,8 @@ Réponds UNIQUEMENT avec ce JSON: {"chapters": ["Titre 1", "Titre 2", ...]}` },
           model: MODEL,
           messages: [
             { role: "system", content: `Tu es un romancier de niveau international — prix Goncourt, best-seller New York Times. Tu maîtrises parfaitement la construction narrative, les arcs de personnages, le dialogue naturel, la tension dramatique. Tu écris en français avec une maîtrise littéraire totale. Tu n'utilises JAMAIS d'astérisques, de titres en gras, de tirets de liste. Que de la prose littéraire pure.` },
-            { role: "user", content: `Écris le chapitre ${chapterIndex} sur ${totalChapters} du roman "${title}" (genre: ${novelGenre || "Drame"}).
+            { role: "user", content: `Écris la section ${chapterIndex} sur ${totalChapters} de l'œuvre "${title}" (${category}, genre: ${novelGenre || "Drame"}).
+${formatFor(category)?.guide ? `FORMAT DE L'ŒUVRE (prime sur toute autre consigne de forme): ${formatFor(category)?.guide}\n` : ""}${genreGuide(novelGenre) ? `CONVENTIONS DU GENRE: ${genreGuide(novelGenre)}` : ""}
 
 TITRE DU CHAPITRE: "${chapterTitle}"
 POSITION DANS L'HISTOIRE: ${act} (chapitre ${chapterIndex}/${totalChapters})
@@ -182,12 +219,12 @@ ${narrativeStyle}
 RÈGLES ABSOLUES:
 - Écris au rythme naturel du chapitre — sans quota de mots, seulement ce que la scène et les personnages exigent
 - Commence par une scène concrète et immersive, pas par une description générale
-- Dialogue naturel et révélateur de caractère (minimum 3 échanges significatifs)
-- Monologue intérieur d'au moins un personnage pour montrer sa psychologie
+- Dialogues seulement quand la scène en a besoin ; la forme imposée par la structure prime (lettres, journal, voix multiples…)
+- Fais sentir l'intériorité d'au moins un personnage, par le moyen le plus juste pour cette scène (pensée, geste, silence, objet)
 - Respecte scrupuleusement la bible des personnages (noms, traits, secrets, relations)
 - Chaque chapitre doit faire avancer l'intrigue ET développer au moins un personnage
-- Termine sur une phrase ou scène qui donne envie de lire la suite immédiatement
-- Prose continue uniquement — zéro astérisque, zéro titre, zéro liste, zéro formatage markdown` },
+- Varie la fin de chapitre (cliffhanger, image silencieuse, révélation, ellipse, chute ironique, question ouverte) : jamais la même mécanique que le chapitre précédent
+- Zéro astérisque, zéro dièse, zéro liste, zéro markdown ; prose continue sauf si le FORMAT DE L'ŒUVRE impose une mise en page (théâtre, scénario, BD)` },
           ],
           temperature: 0.9, max_tokens: 3500,
         });
@@ -246,7 +283,7 @@ Titre: "${chapterTitle}"
 - Maximum 2 idées principales par chapitre, un seul fil narratif
 - Un seul concept par page
 - Beaucoup de dialogue et d'action
-- Termine sur une note positive ou une question pour l'enfant` },
+- Termine sur une note positive ou une question pour l'enfant${continuityBlock ? `\n\n${continuityBlock}` : ""}` },
           ],
           temperature: 0.85, max_tokens: 800,
         });
@@ -293,6 +330,10 @@ Style : liberté formelle totale — pas de rime imposée, pas de métrique fixe
 Aucun titre, aucun astérisque, aucun commentaire.`,
         };
 
+        for (const form of POEM_FORMS) {
+          if (!poemStyleGuides[form.name] && form.guide)
+            poemStyleGuides[form.name] = `Poème de forme « ${form.name} » sur "${chapterTitle}" pour le recueil "${title}" (${chapterIndex}/${totalChapters}).\nForme : ${form.guide}\nRespecte strictement la forme. Aucun titre, aucun astérisque, aucun commentaire.`;
+        }
         const matchingPoemGuides = categorySubStyleArr.filter(s => poemStyleGuides[s]);
         const poemInstruction = matchingPoemGuides.length > 1
           ? `Écris un poème hybride sur "${chapterTitle}" du recueil "${title}" (${chapterIndex}/${totalChapters}) qui fusionne ces formes poétiques : ${categorySubStyleArr.join(" + ")}.\nMélange leurs conventions de façon créative et cohérente — une oeuvre unique née de cette tension.\nAucun astérisque, aucun tiret, aucun titre, aucun commentaire. Seulement des vers.`
@@ -510,6 +551,7 @@ Prose fluide, paragraphes de 3-5 lignes, rythme naturel. Longueur adaptée au co
         "Finance & Investissement": "GUIDE FINANCE: Concret et chiffré. Calculs réels, exemples pratiques, erreurs courantes à éviter. Stratégie reproductible étape par étape.",
         "Cuisine": "GUIDE CUISINE: Recette ou technique avec étapes précises et temps. Ingrédients accessibles localement. Astuces de chef, variantes possibles. Niveau de difficulté clairement indiqué.",
         "Technologie": "GUIDE TECHNOLOGIE: Concept expliqué avec analogie simple. Exemple concret ou cas d'usage réel. Code snippet si pertinent. Vulgarise sans simplifier à l'excès.",
+        ...EXTRA_NONFICTION_GUIDES,
         "Développement enfants": "GUIDE DÉVELOPPEMENT ENFANTS: Stade de développement concerné clairement identifié. Conseils pratiques et bienveillants pour les parents. Activité ou exercice parent-enfant applicable immédiatement.",
       };
       let categoryGuide = category && CATEGORY_GUIDES[category] ? `\n\n${CATEGORY_GUIDES[category]}` : "";
@@ -537,7 +579,7 @@ Prose fluide, paragraphes de 3-5 lignes, rythme naturel. Longueur adaptée au co
       const regenSubStyle = regenSubStyleArr.join(" + ");
 
       const isPoem = category?.includes("Poési");
-      const isNovel = category?.includes("Roman");
+      const isNovel = isFictionCategory(category);
 
       // Build continuity context
       const contextBlock = [
@@ -551,6 +593,7 @@ Prose fluide, paragraphes de 3-5 lignes, rythme naturel. Longueur adaptée au co
           ? `DÉBUT DU CHAPITRE SUIVANT (préparer la transition):\n"${nextChapterContent}..."`
           : "",
         description || themes ? `THÈME ET CONTEXTE DU LIVRE: ${description || themes}` : "",
+        typeof body.beat === "string" && body.beat.trim() ? `FEUILLE DE ROUTE DE CE CHAPITRE (à respecter):\n${body.beat.slice(0, 800)}` : "",
         savedStyleDescription ? `STYLE PERSONNEL DE L'AUTEUR (reproduire fidèlement):\n${savedStyleDescription}` : "",
         regenStyleBrief ? `BRIEF D'ÉCRITURE DE L'AUTEUR:\n${regenStyleBrief}` : "",
         regenSubStyle ? `GENRE(S)/STYLE(S) DE L'OEUVRE: ${regenSubStyle} — respecte ces conventions littéraires.` : "",

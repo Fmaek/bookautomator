@@ -10,6 +10,8 @@ import {
 } from "lucide-react";
 import { saveBook, newBook, getBook, saveChapterVersion, getChapterVersions, type Book, type ChapterVersion } from "@/lib/books";
 import { getSavedStyles, type SavedStyle } from "@/lib/styles";
+import { FICTION_STRUCTURES, NONFICTION_STRUCTURES } from "@/lib/structures";
+import { isFictionCategory, formatFor, NOVEL_GENRE_FAMILIES, POEM_FORMS } from "@/lib/genres";
 
 type Mode = "auto" | "assisted" | "hybrid";
 
@@ -24,6 +26,15 @@ const CATEGORIES = [
   "Développement personnel",
   "Spiritualité",
   "Roman / Fiction",
+  "Nouvelles / Recueil",
+  "Contes & fables",
+  "Théâtre",
+  "Scénario (film / série)",
+  "BD / Roman graphique",
+  "Roman jeunesse (8-12 ans)",
+  "Young Adult (ados)",
+  "Biographie / Mémoires",
+  "Essai",
   "Santé & Bien-être",
   "Cuisine",
   "Technologie",
@@ -57,7 +68,7 @@ function readabilityLabel(score: number): { label: string; color: string } {
   return { label: "Expert", color: "text-red-400" };
 }
 
-interface Chapter { title: string; content: string; status: "pending" | "writing" | "done"; imageUrl?: string; generatingImage?: boolean }
+interface Chapter { title: string; content: string; status: "pending" | "writing" | "done"; imageUrl?: string; generatingImage?: boolean; beat?: string; part?: string }
 
 const countPages = (chs: { content?: string }[]) =>
   Math.round(chs.reduce((acc, c) => acc + (c.content?.split(/\s+/).filter(Boolean).length || 0), 0) / 250);
@@ -192,6 +203,13 @@ function StudioContent() {
   const [categoryFocus, setCategoryFocus] = useState("");
   const [categorySubStyles, setCategorySubStyles] = useState<string[]>([]);
   const [styleBrief, setStyleBrief] = useState("");
+  const [scenario, setScenario] = useState("");
+  const [themes, setThemes] = useState("");
+  // Structure et nombres : vide = « Auto », tiré au hasard côté serveur pour éviter des livres tous pareils.
+  const [structureId, setStructureId] = useState("auto");
+  const [chapterCount, setChapterCount] = useState("");
+  const [partCount, setPartCount] = useState("");
+  const [twistCount, setTwistCount] = useState("");
   const [withImages, setWithImages] = useState(false);
   const [imageStyle, setImageStyle] = useState("");
 
@@ -199,7 +217,7 @@ function StudioContent() {
   const isKids = category.includes("enfant") && !category.includes("coloriage");
   const isRiddle = category.includes("nigme");
   const isColoring = category.includes("coloriage");
-  const isNovel = category === "Roman / Fiction";
+  const isNovel = isFictionCategory(category);
   const isIllustrated = isColoring || isKids || isRiddle;
 
   // ── Novel-specific state ──────────────────────────────────────────────────────
@@ -240,7 +258,7 @@ function StudioContent() {
     setGenerating(true);
     setStep("plan");
     try {
-      const payload: Record<string, unknown> = { action: "plan", title, category, description, mode, categoryFocus, categorySubStyles, styleBrief };
+      const payload: Record<string, unknown> = { action: "plan", title, category, description, mode, categoryFocus, categorySubStyles, styleBrief, scenario, themes, structure: structureId, chapterCount: chapterCount || null, partCount: partCount || null, twistCount: twistCount === "" ? null : twistCount };
       if (isNovel) {
         payload.novelCharacters = novelCharacters;
         payload.novelTwists = novelTwists.filter(t => t.trim());
@@ -253,10 +271,21 @@ function StudioContent() {
         body: JSON.stringify(payload),
       });
       const data = await res.json();
-      const chapterTitles: string[] = data.chapters || ["Introduction", "Développement", "Conclusion"];
+      if (!res.ok || !Array.isArray(data.chapters) || data.chapters.length === 0)
+        throw new Error(data.error || `HTTP ${res.status}`);
+      const beats: unknown[] = Array.isArray(data.beats) ? data.beats : [];
+      const parts: unknown[] = Array.isArray(data.parts) ? data.parts : [];
+      const partOf: unknown[] = Array.isArray(data.partOf) ? data.partOf : [];
       if (data.bible) setNovelBible(data.bible);
-      setChapters(chapterTitles.map(t => ({ title: t, content: "", status: "pending" })));
-    } catch {
+      setChapters((data.chapters as unknown[]).map((t, i) => ({
+        title: String(t),
+        content: "",
+        status: "pending",
+        beat: typeof beats[i] === "string" ? beats[i] as string : "",
+        part: typeof parts[Number(partOf[i]) - 1] === "string" ? parts[Number(partOf[i]) - 1] as string : undefined,
+      })));
+    } catch (e) {
+      alert(`Plan non généré (${e instanceof Error ? e.message : "erreur"}). Un plan minimal est proposé, modifiable.`);
       setChapters([
         { title: "Introduction", content: "", status: "pending" },
         { title: "Développement", content: "", status: "pending" },
@@ -294,7 +323,7 @@ function StudioContent() {
       updated[i] = { ...updated[i], status: "writing" };
       setChapters([...updated]);
       try {
-        const chPayload: Record<string, unknown> = { action: "chapter", title, chapterTitle: chapters[i].title, chapterIndex: i + 1, totalChapters: chapters.length, category, style: writingStyle, description: bookDescription, themes: bookDescription, savedStyleDescription: selectedStyleDescription, styleExcerpts: selectedStyleExcerpts, storySoFar: summaries.join("\n"), previousEnding, categoryFocus, categorySubStyles, styleBrief };
+        const chPayload: Record<string, unknown> = { action: "chapter", title, chapterTitle: chapters[i].title, chapterIndex: i + 1, totalChapters: chapters.length, category, style: writingStyle, description: description || bookDescription, themes: themes || description, beat: chapters[i].beat || "", part: chapters[i].part || "", structure: structureId, scenario, savedStyleDescription: selectedStyleDescription, styleExcerpts: selectedStyleExcerpts, storySoFar: summaries.join("\n"), previousEnding, categoryFocus, categorySubStyles, styleBrief };
         if (isNovel) {
           chPayload.novelBible = novelBible;
           chPayload.novelGenre = novelGenre;
@@ -386,8 +415,11 @@ function StudioContent() {
         totalChapters: chapters.length,
         category,
         style: writingStyle,
-        description: bookDescription,
-        themes: bookDescription,
+        description: description || bookDescription,
+        themes: themes || description,
+        beat: chapters[idx].beat || "",
+        part: chapters[idx].part || "",
+        structure: structureId,
         savedStyleDescription: selectedStyleDescription,
         allChapterTitles: chapters.map(c => c.title),
         prevChapterContent: idx > 0 ? chapters[idx - 1].content.slice(0, 600) : "",
@@ -1023,7 +1055,7 @@ function StudioContent() {
                 </label>
                 <div className="flex flex-wrap gap-2">
                   {(isPoem
-                    ? ["Romantique","Élégie / Triste","Mélancolique","Mystique","Satirique","Haïku","Sonnet","Vers libre","Prose poétique","Engagée","Onirique","Spoken word","Épique","Lyrique","Acrostiche"]
+                    ? POEM_FORMS.map(f => f.name)
                     : isNovel
                     ? ["Immersif & sensoriel","Psychologique","Cinématographique","Poétique","Haletant & tendu","1ère personne","3ème omniscient","Multi-POV","Non-linéaire","Flash-backs","Gothique","Dark Academia","Cozy","Épistolaire"]
                     : category.includes("Business") || category.includes("Entrepren")
@@ -1228,12 +1260,19 @@ function StudioContent() {
                   {/* Genre */}
                   <div>
                     <label className="text-white/50 text-xs mb-2 block">Genre narratif</label>
-                    <div className="flex flex-wrap gap-2">
-                      {["Drame","Thriller","Romance","Aventure","Fantaisie","Science-Fiction","Mystère","Historique"].map(g => (
-                        <button key={g} type="button" onClick={() => setNovelGenre(g)}
-                          className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${novelGenre === g ? "bg-rose-500 text-white" : "bg-white/5 text-white/40 hover:text-white"}`}>
-                          {g}
-                        </button>
+                    <div className="space-y-2">
+                      {NOVEL_GENRE_FAMILIES.map(fam => (
+                        <div key={fam.family}>
+                          <p className="text-white/30 text-[11px] uppercase tracking-wide mb-1">{fam.family}</p>
+                          <div className="flex flex-wrap gap-2">
+                            {fam.genres.map(({ name: g }) => (
+                              <button key={g} type="button" onClick={() => setNovelGenre(g)} aria-pressed={novelGenre === g}
+                                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${novelGenre === g ? "bg-rose-500 text-white" : "bg-white/5 text-white/40 hover:text-white"}`}>
+                                {g}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
                       ))}
                     </div>
                   </div>
@@ -1320,6 +1359,64 @@ function StudioContent() {
                     placeholder="Décris ton audience, le ton, le message principal..." className={`${inputClass} resize-none`} />
                 </div>
               )}
+              <div className="space-y-3">
+                {!isPoem && (
+                  <div>
+                    <label className="text-white/60 text-sm mb-2 block">Structure d&apos;écriture</label>
+                    <select value={structureId} onChange={e => setStructureId(e.target.value)} className={inputClass}>
+                      {(isNovel ? FICTION_STRUCTURES : NONFICTION_STRUCTURES).map(st => (
+                        <option key={st.id} value={st.id} className="bg-[#111]">{st.label}</option>
+                      ))}
+                    </select>
+                    <p className="text-white/30 text-xs mt-1">
+                      {(isNovel ? FICTION_STRUCTURES : NONFICTION_STRUCTURES).find(st => st.id === structureId)?.hint || "La structure la plus adaptée sera choisie"}
+                    </p>
+                  </div>
+                )}
+                <div className={`grid gap-3 ${isNovel ? "grid-cols-3" : isPoem ? "grid-cols-1" : "grid-cols-2"}`}>
+                  <div>
+                    <label htmlFor="chapter-count" className="text-white/60 text-xs mb-1.5 block">{isPoem ? "Poèmes" : formatFor(category)?.unit || "Chapitres"}</label>
+                    <input id="chapter-count" type="number" min={3} max={40} value={chapterCount} onChange={e => setChapterCount(e.target.value)}
+                      placeholder="Auto" className={inputClass} />
+                  </div>
+                  {!isPoem && (
+                    <div>
+                      <label htmlFor="part-count" className="text-white/60 text-xs mb-1.5 block">Parties / saisons</label>
+                      <input id="part-count" type="number" min={1} max={8} value={partCount} onChange={e => setPartCount(e.target.value)}
+                        placeholder="Auto" className={inputClass} />
+                    </div>
+                  )}
+                  {isNovel && (
+                    <div>
+                      <label htmlFor="twist-count" className="text-white/60 text-xs mb-1.5 block">Plot twists</label>
+                      <input id="twist-count" type="number" min={0} max={6} value={twistCount} onChange={e => setTwistCount(e.target.value)}
+                        placeholder="Auto" className={inputClass} />
+                    </div>
+                  )}
+                </div>
+                <p className="text-white/25 text-xs">Laisse « Auto » pour un nombre différent à chaque livre ; les twists écrits plus haut sont toujours placés.</p>
+              </div>
+              {!isPoem && (
+                <div className="space-y-3">
+                  <div>
+                    <label className="text-white/60 text-sm mb-2 block">Thèmes à traiter (optionnel)</label>
+                    <input value={themes} onChange={e => setThemes(e.target.value)}
+                      placeholder={isNovel ? "Ex: exil, filiation, pardon, ambition" : "Ex: discipline, gestion du temps, confiance en soi"}
+                      className={inputClass} />
+                  </div>
+                  <div>
+                    <label className="text-white/60 text-sm mb-2 block">
+                      {isNovel ? "Scénario / trame de l'histoire (optionnel)" : "Déroulé / scénario du livre (optionnel)"}
+                    </label>
+                    <textarea value={scenario} onChange={e => setScenario(e.target.value)} rows={5}
+                      placeholder={isNovel
+                        ? "Raconte l'histoire dans les grandes lignes : début, rebondissements, fin. Le plan la suivra dans l'ordre et l'IA complétera le reste."
+                        : "Décris le parcours du lecteur : point de départ, étapes, transformation finale. Le plan suivra cet ordre."}
+                      className={`${inputClass} resize-y`} />
+                    <p className="text-white/25 text-xs mt-1">{scenario.length}/4000 caractères · chaque chapitre recevra sa propre feuille de route, modifiable avant l&apos;écriture.</p>
+                  </div>
+                </div>
+              )}
               <button onClick={generatePlan} disabled={!title || generating}
                 className="flex items-center gap-2 px-6 py-3 bg-purple-500 hover:bg-purple-600 disabled:opacity-50 text-white rounded-xl font-medium transition-colors">
                 {generating ? <Loader2 size={16} className="animate-spin" /> : <Play size={16} />}
@@ -1348,14 +1445,28 @@ function StudioContent() {
               </div>
               <div className="space-y-2">
                 {chapters.map((ch, i) => (
-                  <div key={i} className="flex items-center gap-3 p-3 bg-white/[0.03] rounded-xl border border-white/[0.06]">
+                  <div key={i}>
+                  {ch.part && ch.part !== chapters[i - 1]?.part && (
+                    <p className="text-purple-300/80 text-xs font-semibold uppercase tracking-wide mt-4 mb-1">{ch.part}</p>
+                  )}
+                  <div className="flex items-center gap-3 p-3 bg-white/[0.03] rounded-xl border border-white/[0.06]">
                     <div className="flex flex-col gap-0.5">
                       <button onClick={() => moveChapter(i, -1)} disabled={i === 0} className="text-white/20 hover:text-white disabled:opacity-20 transition-colors"><ArrowUp size={10} /></button>
                       <button onClick={() => moveChapter(i, 1)} disabled={i === chapters.length - 1} className="text-white/20 hover:text-white disabled:opacity-20 transition-colors"><ArrowDown size={10} /></button>
                     </div>
                     <span className="text-white/30 text-sm w-5">{i + 1}.</span>
-                    <span className="text-white text-sm flex-1">{ch.title}</span>
+                    <div className="flex-1 min-w-0">
+                      <span className="text-white text-sm">{ch.title}</span>
+                      {!isPoem && (
+                        <textarea value={ch.beat || ""} rows={2}
+                          onChange={e => setChapters(prev => prev.map((c, j) => j === i ? { ...c, beat: e.target.value } : c))}
+                          placeholder="Feuille de route : ce qui doit se passer ou être traité dans ce chapitre"
+                          aria-label={`Feuille de route du chapitre ${i + 1}`}
+                          className="mt-1.5 w-full bg-white/[0.03] border border-white/[0.06] rounded-lg px-2.5 py-1.5 text-white/60 text-xs placeholder-white/20 focus:outline-none focus:border-purple-500/40 resize-y" />
+                      )}
+                    </div>
                     <button onClick={() => setChapters(prev => prev.filter((_, j) => j !== i))} className="text-white/20 hover:text-red-400 transition-colors"><Trash2 size={13} /></button>
+                  </div>
                   </div>
                 ))}
               </div>
