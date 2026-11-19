@@ -2,11 +2,13 @@
 import { useState, useEffect } from "react";
 import { Network, Sparkles, Loader2, Copy, Download } from "lucide-react";
 import { getBooks, type Book } from "@/lib/books";
+import { callWrite, errorMessage } from "@/lib/api";
 
 export default function IpExpansionPage() {
   const [books, setBooks] = useState<Book[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [result, setResult] = useState("");
 
   useEffect(() => { setBooks(getBooks()); }, []);
@@ -16,20 +18,16 @@ export default function IpExpansionPage() {
   const generate = async () => {
     if (!book) return;
     setLoading(true);
+    setError("");
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "ip_expansion",
-          bookTitle: book.title,
-          category: book.category,
-          authorName: book.authorName,
-        }),
+      const data = await callWrite<{ expansion?: string }>({
+        action: "ip_expansion",
+        bookTitle: book.title,
+        category: book.category,
+        authorName: book.authorName,
       });
-      const data = await res.json();
       setResult(data.expansion || "");
-    } catch { }
+    } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };
 
@@ -102,6 +100,7 @@ export default function IpExpansionPage() {
               {loading ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
               {loading ? "Création du plan..." : "Créer le plan d'expansion"}
             </button>
+            {error && <p className="text-red-300 text-sm mt-2">{error}</p>}
           </div>
         </div>
 

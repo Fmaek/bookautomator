@@ -2,10 +2,12 @@
 import { useState, useEffect, useRef } from "react";
 import {
   Library, BookOpen, Plus, Search, Edit3, Trash2, Send,
-  TrendingUp, Eye, Tag, Upload, X, FileText, Mic
+  TrendingUp, Eye, Tag, Upload, X, FileText, Mic, Download, RotateCcw
 } from "lucide-react";
 import Link from "next/link";
-import { getBooks, deleteBook, saveBook, newBook, type Book } from "@/lib/books";
+import { getBooks, deleteBook, saveBook, saveAllBooks, newBook, type Book } from "@/lib/books";
+import { getSavedStyles, saveAllStyles } from "@/lib/styles";
+import { makeBackup, parseBackup, mergeById } from "@/lib/backup";
 
 const STATUS_STYLES: Record<string, string> = {
   "brouillon": "bg-yellow-500/20 text-yellow-300 border-yellow-500/30",
@@ -32,8 +34,40 @@ export default function LibraryPage() {
   const [addingTagFor, setAddingTagFor] = useState<string | null>(null);
   const [newTag, setNewTag] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const backupRef = useRef<HTMLInputElement>(null);
+  const [backupMsg, setBackupMsg] = useState("");
 
   useEffect(() => { setBooks(getBooks()); }, []);
+
+  /** Télécharge toute la bibliothèque (livres + styles) : la seule copie hors du navigateur. */
+  const exportLibrary = () => {
+    const backup = makeBackup(getBooks(), getSavedStyles());
+    const url = URL.createObjectURL(new Blob([JSON.stringify(backup)], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `bookautomator-sauvegarde-${backup.exportedAt.slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setBackupMsg(`✓ Sauvegarde téléchargée (${backup.books.length} livre(s), ${backup.styles.length} style(s)).`);
+  };
+
+  /** Restaure une sauvegarde en fusionnant : rien n'est perdu, la version la plus récente gagne. */
+  const restoreLibrary = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const backup = parseBackup(await file.text());
+      const books = mergeById(getBooks(), backup.books, b => b.updatedAt || "");
+      const styles = mergeById(getSavedStyles(), backup.styles, s => s.createdAt || "");
+      saveAllBooks(books.items);
+      saveAllStyles(styles.items);
+      setBooks(getBooks());
+      setBackupMsg(`✓ Restauré : ${books.added} livre(s) ajouté(s), ${books.updated} mis à jour, ${styles.added} style(s) ajouté(s).`);
+    } catch (err) {
+      setBackupMsg(err instanceof Error ? err.message : "Restauration impossible.");
+    }
+  };
 
   const allTags = [...new Set(books.flatMap(b => b.tags || []))];
 
@@ -114,8 +148,18 @@ export default function LibraryPage() {
         <div>
           <h1 className="text-2xl md:text-3xl font-bold text-white mb-1">Ma Bibliothèque</h1>
           <p className="text-white/50">Tous tes livres — lis, modifie, publie</p>
+          {backupMsg && <p className={`text-xs mt-1 ${backupMsg.startsWith("✓") ? "text-emerald-400" : "text-red-300"}`}>{backupMsg}</p>}
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2 justify-end">
+          <button onClick={exportLibrary} title="Télécharger une copie de tous tes livres et styles"
+            className="flex items-center gap-2 px-4 py-2.5 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 rounded-xl text-sm transition-colors border border-emerald-500/30">
+            <Download size={14} /> Sauvegarder
+          </button>
+          <button onClick={() => backupRef.current?.click()} title="Restaurer une sauvegarde .json"
+            className="flex items-center gap-2 px-4 py-2.5 bg-white/5 hover:bg-white/10 text-white/60 hover:text-white rounded-xl text-sm transition-colors border border-white/10">
+            <RotateCcw size={14} /> Restaurer
+          </button>
+          <input ref={backupRef} type="file" accept="application/json,.json" className="sr-only" onChange={restoreLibrary} aria-label="Fichier de sauvegarde à restaurer" />
           <button onClick={() => setShowImport(true)}
             className="flex items-center gap-2 px-4 py-2.5 bg-white/5 hover:bg-white/10 text-white/60 hover:text-white rounded-xl text-sm transition-colors border border-white/10">
             <Upload size={14} /> Importer

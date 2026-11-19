@@ -1,6 +1,7 @@
 ﻿"use client";
 import { useState } from "react";
 import { Telescope, TrendingUp, Users, Shield, DollarSign, Search, Sparkles, Loader2, Copy } from "lucide-react";
+import { callWrite, errorMessage } from "@/lib/api";
 
 type Tab = "competitor" | "trends" | "sentiment" | "price" | "plagiarism";
 
@@ -15,6 +16,7 @@ const TABS: { id: Tab; icon: typeof Telescope; label: string; color: string }[] 
 export default function ResearchPage() {
   const [tab, setTab] = useState<Tab>("competitor");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [result, setResult] = useState<Record<Tab, string>>({ competitor: "", trends: "", sentiment: "", price: "", plagiarism: "" });
 
   // Competitor fields
@@ -41,6 +43,7 @@ export default function ResearchPage() {
 
   const run = async () => {
     setLoading(true);
+    setError("");
     try {
       let body: Record<string, string> = {};
       if (tab === "competitor") body = { action: "competitor_xray", niche, category, titles: competitorTitles };
@@ -49,11 +52,10 @@ export default function ResearchPage() {
       if (tab === "price") body = { action: "price_optimizer", bookTitle: priceTitle, category: priceCategory, pages };
       if (tab === "plagiarism") body = { action: "plagiarism_check", bookTitle: plagTitle, content: plagContent };
 
-      const res = await fetch("/api/write", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      const data = await res.json();
+      const data = await callWrite<{ result?: string; hooks?: string }>(body);
       const text = data.result || data.hooks || JSON.stringify(data, null, 2);
       setResult(prev => ({ ...prev, [tab]: text }));
-    } catch { }
+    } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };
 
@@ -180,6 +182,7 @@ export default function ResearchPage() {
             {loading ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
             {loading ? "Analyse en cours..." : "Analyser"}
           </button>
+          {error && <p className="text-red-300 text-sm mt-2">{error}</p>}
         </div>
 
         <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 md:p-6">

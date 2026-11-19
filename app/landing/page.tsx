@@ -2,12 +2,14 @@
 import { useState, useEffect } from "react";
 import { Globe, Loader2, Download, Copy, Eye, EyeOff, Sparkles } from "lucide-react";
 import { getBooks, type Book } from "@/lib/books";
+import { callWrite, errorMessage } from "@/lib/api";
 
 export default function LandingPage() {
   const [books, setBooks] = useState<Book[]>([]);
   const [selectedBook, setSelectedBook] = useState("");
   const [price, setPrice] = useState("9,99");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [content, setContent] = useState("");
   const [previewHtml, setPreviewHtml] = useState("");
   const [showPreview, setShowPreview] = useState(false);
@@ -19,22 +21,18 @@ export default function LandingPage() {
   const generate = async () => {
     if (!selectedBook && !book) return;
     setLoading(true);
+    setError("");
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "landing",
-          bookTitle: book?.title || "",
-          authorName: book?.authorName || "",
-          description: "",
-          category: book?.category || "",
-          price,
-        }),
+      const data = await callWrite<{ landing?: string }>({
+        action: "landing",
+        bookTitle: book?.title || "",
+        authorName: book?.authorName || "",
+        description: "",
+        category: book?.category || "",
+        price,
       });
-      const data = await res.json();
       setContent(data.landing || "");
-    } catch { }
+    } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };
 
@@ -183,6 +181,7 @@ export default function LandingPage() {
             {loading ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
             {loading ? "Génération en cours..." : "Générer le copywriting IA"}
           </button>
+          {error && <p className="text-red-300 text-sm mt-2">{error}</p>}
 
           {content && (
             <div className="flex gap-2">

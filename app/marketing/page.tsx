@@ -6,6 +6,7 @@ import {
   TrendingUp, FileText, Mic, BarChart2, BookOpen
 } from "lucide-react";
 import { getBooks, type Book } from "@/lib/books";
+import { callWrite, errorMessage } from "@/lib/api";
 
 const SOCIAL_PLATFORMS = [
   { id: "instagram", label: "Instagram", icon: Camera,    color: "from-pink-500 to-purple-500" },
@@ -97,21 +98,16 @@ export default function MarketingPage() {
     setLoading(true);
     setResult("");
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action,
-          title: book?.title || nicheInput || seriesInput,
-          category: book?.category,
-          description: bookDesc,
-          authorName,
-          ...extra,
-        }),
+      const data = await callWrite<Record<string, string | undefined>>({
+        action,
+        title: book?.title || nicheInput || seriesInput,
+        category: book?.category,
+        description: bookDesc,
+        authorName,
+        ...extra,
       });
-      const data = await res.json();
       setResult(data.posts || data.email || data.faq || data.bio || data.seo || data.quotes || data.calendar || data.niche || data.series || "");
-    } catch { setResult("Erreur lors de la génération."); }
+    } catch (e) { setResult(`Erreur lors de la génération : ${errorMessage(e)}`); }
     setLoading(false);
   };
 

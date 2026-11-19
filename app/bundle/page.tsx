@@ -2,6 +2,7 @@
 import { useState, useEffect } from "react";
 import { Package, Plus, Trash2, Download, Loader2, Sparkles, CheckCircle, GripVertical } from "lucide-react";
 import { getBooks, type Book } from "@/lib/books";
+import { callWrite, errorMessage } from "@/lib/api";
 import { generateEpub, downloadEpub } from "@/lib/epub";
 
 export default function BundlePage() {
@@ -11,6 +12,7 @@ export default function BundlePage() {
   const [bundleAuthor, setBundleAuthor] = useState("");
   const [description, setDescription] = useState("");
   const [generating, setGenerating] = useState(false);
+  const [error, setError] = useState("");
   const [generatingEpub, setGeneratingEpub] = useState(false);
   const [generated, setGenerated] = useState(false);
 
@@ -34,19 +36,15 @@ export default function BundlePage() {
   const generateDescription = async () => {
     if (selectedBooks.length === 0) return;
     setGenerating(true);
+    setError("");
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "bundle_desc",
-          bundleTitle: bundleTitle || "Bundle",
-          books: selectedBooks.map(b => b.title),
-        }),
+      const data = await callWrite<{ description?: string }>({
+        action: "bundle_desc",
+        bundleTitle: bundleTitle || "Bundle",
+        books: selectedBooks.map(b => b.title),
       });
-      const data = await res.json();
       setDescription(data.description || "");
-    } catch { }
+    } catch (e) { setError(errorMessage(e)); }
     setGenerating(false);
   };
 
@@ -173,6 +171,7 @@ export default function BundlePage() {
                   {generatingEpub ? "Export..." : generated ? "Téléchargé !" : "Export EPUB"}
                 </button>
               </div>
+              {error && <p className="text-red-300 text-sm mt-2">{error}</p>}
             </div>
           ) : (
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-10 text-center">

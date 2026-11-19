@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef } from "react";
 import { Activity, Sparkles, Loader2, TrendingUp, AlertTriangle, RotateCcw, Zap, ChevronDown, ChevronUp } from "lucide-react";
 import { getBooks, type Book } from "@/lib/books";
+import { callWrite, errorMessage } from "@/lib/api";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface ArcEntry {
@@ -185,6 +186,7 @@ export default function ArcPage() {
   const [books, setBooks] = useState<Book[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [result, setResult] = useState<ArcResult | null>(null);
   const [tab, setTab] = useState<Tab>("graphe");
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
@@ -208,21 +210,17 @@ export default function ArcPage() {
   const analyze = async () => {
     if (!book) return;
     setLoading(true);
+    setError("");
     setResult(null);
     setTab("graphe");
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "emotional_arc",
-          bookTitle: book.title,
-          chapters: book.chapters.map(c => ({ title: c.title, content: c.content })),
-        }),
+      const data = await callWrite<ArcResult>({
+        action: "emotional_arc",
+        bookTitle: book.title,
+        chapters: book.chapters.map(c => ({ title: c.title, content: c.content })),
       });
-      const data = await res.json() as ArcResult;
       if (data.arcs) setResult(data);
-    } catch { }
+    } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };
 
@@ -278,6 +276,7 @@ export default function ArcPage() {
               {loading ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
               {loading ? "Analyse en cours…" : "Analyser l'arc"}
             </button>
+            {error && <p className="text-red-300 text-sm mt-2">{error}</p>}
           </div>
 
           {/* Emotion legend */}

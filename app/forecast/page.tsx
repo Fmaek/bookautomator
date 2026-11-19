@@ -2,6 +2,7 @@
 import { useState, useEffect } from "react";
 import { BarChart3, Sparkles, Loader2, DollarSign, TrendingUp, Copy } from "lucide-react";
 import { getBooks, type Book } from "@/lib/books";
+import { callWrite, errorMessage } from "@/lib/api";
 
 type Tool = "forecast" | "price" | "ams";
 
@@ -23,6 +24,7 @@ export default function ForecastPage() {
   const [currentSales, setCurrentSales] = useState("0");
   const [targetKeywords, setTargetKeywords] = useState("");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [forecast, setForecast] = useState<Forecast | null>(null);
   const [textResult, setTextResult] = useState("");
   const [activeScenario, setActiveScenario] = useState<"pessimiste" | "realiste" | "optimiste">("realiste");
@@ -35,18 +37,18 @@ export default function ForecastPage() {
     if (!book) return;
     setLoading(true);
     setForecast(null); setTextResult("");
+    setError("");
     try {
       let body: Record<string, string | number> = {};
       if (tool === "forecast") body = { action: "royalty_forecast", bookTitle: book.title, price, currentSales, category: book.category, platforms: "KDP, Kobo" };
       if (tool === "price") body = { action: "price_optimizer", bookTitle: book.title, category: book.category, pages: String(book.pages) };
       if (tool === "ams") body = { action: "ams_ads", bookTitle: book.title, category: book.category, targetKeywords, authorName: book.authorName || "" };
 
-      const res = await fetch("/api/write", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      const data = await res.json();
+      const data = await callWrite<Partial<Forecast> & { result?: string }>(body);
 
       if (tool === "forecast" && data.scenarios) setForecast(data as Forecast);
       else setTextResult(data.result || "");
-    } catch { }
+    } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };
 
@@ -128,6 +130,7 @@ export default function ForecastPage() {
               {loading ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
               {loading ? "Calcul en cours..." : "Analyser"}
             </button>
+            {error && <p className="text-red-300 text-sm mt-2">{error}</p>}
           </div>
         </div>
 

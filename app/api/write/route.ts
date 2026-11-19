@@ -40,6 +40,15 @@ function extractJson(raw: string): string {
   return arrMatch ? arrMatch[0] : "{}";
 }
 
+/** Réponse JSON de l'IA → objet ; sortie mal formée → 502 lisible au lieu d'une erreur 500. */
+function safeJson(raw: string) {
+  try {
+    return NextResponse.json(JSON.parse(extractJson(raw)));
+  } catch {
+    return NextResponse.json({ error: "Réponse de l'IA illisible, réessaie." }, { status: 502 });
+  }
+}
+
 export async function POST(req: NextRequest) {
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) return NextResponse.json({ error: "GROQ_API_KEY manquant" }, { status: 503 });
@@ -1293,11 +1302,11 @@ Réponds UNIQUEMENT avec ce JSON:
   ]
 }` },
         ],
-        temperature: 0.3, max_tokens: 2000,
+        temperature: 0.3, max_tokens: 2000, response_format: { type: "json_object" },
       });
       const raw = completion.choices[0].message.content?.trim() || "{}";
       const clean = raw.replace(/```json\n?|\n?```/g, "").trim();
-      return NextResponse.json(JSON.parse(clean));
+      return safeJson(clean);
     }
 
     // ── GENRE COMPLIANCE CHECK ────────────────────────────────────────────────
@@ -1342,11 +1351,11 @@ Réponds UNIQUEMENT avec ce JSON:
   ]
 }` },
         ],
-        temperature: 0.3, max_tokens: 3000,
+        temperature: 0.3, max_tokens: 3000, response_format: { type: "json_object" },
       });
       const raw = completion.choices[0].message.content?.trim() || "{}";
       const clean = raw.replace(/```json\n?|\n?```/g, "").trim();
-      return NextResponse.json(JSON.parse(clean));
+      return safeJson(clean);
     }
 
     // ── LANDING PAGE COPY ─────────────────────────────────────────────────────
@@ -1520,7 +1529,7 @@ Regles:
           },
         ],
         temperature: 0.45,
-        max_tokens: 3500,
+        max_tokens: 3500, response_format: { type: "json_object" },
       });
       const raw = completion.choices[0].message.content?.trim() || "{}";
       try {
@@ -1613,10 +1622,10 @@ ${(reviews as string).substring(0, 5000)}
 JSON:
 {"positifs":["..."],"negatifs":["..."],"attentes":["..."],"mots_cles":["..."],"profil":"...","score":7.5,"recommandation":"..."}` },
         ],
-        temperature: 0.4, max_tokens: 1200,
+        temperature: 0.4, max_tokens: 1200, response_format: { type: "json_object" },
       });
       const raw = completion.choices[0].message.content?.trim() || "{}";
-      return NextResponse.json(JSON.parse(raw.replace(/```json\n?|\n?```/g, "").trim()));
+      return safeJson(raw);
     }
 
     // ── NICHE TREND RADAR ─────────────────────────────────────────────────────
@@ -1968,10 +1977,10 @@ JSON:
   "conseils": ["conseil 1", "conseil 2", "conseil 3"]
 }` },
         ],
-        temperature: 0.4, max_tokens: 2000,
+        temperature: 0.4, max_tokens: 2000, response_format: { type: "json_object" },
       });
       const raw = completion.choices[0].message.content?.trim() || "{}";
-      return NextResponse.json(JSON.parse(raw.replace(/```json\n?|\n?```/g, "").trim()));
+      return safeJson(raw);
     }
 
     // ── BOOK INSPIRATION ──────────────────────────────────────────────────────
@@ -2093,6 +2102,14 @@ Numérote chaque idée clairement. Sois créatif, ambitieux et commercial.` },
     return NextResponse.json({ error: "Action inconnue" }, { status: 400 });
 
   } catch (err) {
+    const status = (err as { status?: number })?.status;
+    if (status === 429 || status === 413) {
+      const wait = /try again in ([\d.]+m?[\d.]*s)/.exec(err instanceof Error ? err.message : "")?.[1];
+      return NextResponse.json({ error: `Quota de l'IA atteint pour le moment${wait ? ` : réessaie dans ${wait}` : ", réessaie dans une minute"}.` }, { status: 429 });
+    }
+    // Champ attendu absent (ex. `undefined.substring`) : message utile plutôt qu'une erreur technique.
+    if (err instanceof TypeError)
+      return NextResponse.json({ error: "Il manque des informations pour cette action : vérifie les champs du formulaire (livre choisi, texte saisi…)." }, { status: 400 });
     const message = err instanceof Error ? err.message : "Erreur interne";
     return NextResponse.json({ error: message }, { status: 500 });
   }

@@ -5,6 +5,7 @@ import {
   Check, X, ChevronRight, Globe, Search, Library, User
 } from "lucide-react";
 import { getBooks, type Book } from "@/lib/books";
+import { callWrite, errorMessage } from "@/lib/api";
 import { useRouter } from "next/navigation";
 import type { BookResult } from "@/app/api/search-books/route";
 
@@ -45,6 +46,7 @@ export default function InspirePage() {
   const [newCategory, setNewCategory] = useState("");
   const [newAudience, setNewAudience] = useState("");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [ideas, setIdeas] = useState("");
   const [copied, setCopied] = useState(false);
 
@@ -99,25 +101,21 @@ export default function InspirePage() {
     if (selected.length === 0) return;
     setLoading(true);
     setIdeas("");
+    setError("");
     try {
       const payload = selected.map(s => ({
         title: s.title,
         category: s.category,
         summary: s.summary,
       }));
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "book_inspiration",
-          books: payload,
-          newCategory,
-          newAudience,
-        }),
+      const data = await callWrite<{ ideas?: string }>({
+        action: "book_inspiration",
+        books: payload,
+        newCategory,
+        newAudience,
       });
-      const data = await res.json();
       setIdeas(data.ideas || "");
-    } catch { }
+    } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };
 
@@ -339,6 +337,7 @@ export default function InspirePage() {
             {loading ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
             {loading ? "Génération des idées..." : `Générer 3 idées (${selected.length} source${selected.length > 1 ? "s" : ""})`}
           </button>
+          {error && <p className="text-red-300 text-sm mt-2">{error}</p>}
         </div>
 
         {/* ── RIGHT : results ── */}

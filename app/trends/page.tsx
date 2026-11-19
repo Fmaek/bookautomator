@@ -11,12 +11,12 @@ interface Trend {
 }
 
 const MOCK_TRENDS: Trend[] = [
-  { topic: "Manifestation & Loi d'attraction 2025", engagement: "2.4M interactions", category: "Spiritualité", bookIdea: "Manifeste ta vie en 21 jours : le guide ultime", potential: "Viral" },
-  { topic: "Side hustle depuis l'Afrique", engagement: "1.8M interactions", category: "Business", bookIdea: "Gagner 1000€/mois en ligne depuis l'Afrique : méthodes prouvées", potential: "Élevé" },
-  { topic: "Trauma bonding & relations toxiques", engagement: "1.5M interactions", category: "Psychologie", bookIdea: "Se libérer des relations toxiques : le guide de reconstruction", potential: "Élevé" },
-  { topic: "Intelligence artificielle et emploi", engagement: "1.2M interactions", category: "Tech/Business", bookIdea: "Remplacer ton salaire par l'IA : 10 stratégies concrètes", potential: "Élevé" },
-  { topic: "Recettes africaines modernes", engagement: "980K interactions", category: "Cuisine", bookIdea: "La cuisine africaine revisitée : 50 recettes fusion", potential: "Moyen" },
-  { topic: "Santé mentale des entrepreneurs", engagement: "870K interactions", category: "Dev personnel", bookIdea: "Entrepreneuriat sans burn-out : le manuel de l'entrepreneur équilibré", potential: "Élevé" },
+  { topic: "Manifestation & Loi d'attraction 2025", engagement: "Exemple — génère des pistes à jour", category: "Spiritualité", bookIdea: "Manifeste ta vie en 21 jours : le guide ultime", potential: "Viral" },
+  { topic: "Side hustle depuis l'Afrique", engagement: "Exemple — génère des pistes à jour", category: "Business", bookIdea: "Gagner 1000€/mois en ligne depuis l'Afrique : méthodes prouvées", potential: "Élevé" },
+  { topic: "Trauma bonding & relations toxiques", engagement: "Exemple — génère des pistes à jour", category: "Psychologie", bookIdea: "Se libérer des relations toxiques : le guide de reconstruction", potential: "Élevé" },
+  { topic: "Intelligence artificielle et emploi", engagement: "Exemple — génère des pistes à jour", category: "Tech/Business", bookIdea: "Remplacer ton salaire par l'IA : 10 stratégies concrètes", potential: "Élevé" },
+  { topic: "Recettes africaines modernes", engagement: "Exemple — génère des pistes à jour", category: "Cuisine", bookIdea: "La cuisine africaine revisitée : 50 recettes fusion", potential: "Moyen" },
+  { topic: "Santé mentale des entrepreneurs", engagement: "Exemple — génère des pistes à jour", category: "Dev personnel", bookIdea: "Entrepreneuriat sans burn-out : le manuel de l'entrepreneur équilibré", potential: "Élevé" },
 ];
 
 const potentialColors: Record<string, string> = {
@@ -58,7 +58,8 @@ export default function TrendsPage() {
               <span className="text-red-400 text-sm font-medium">LIVE — Analyse en temps réel</span>
             </div>
             <h1 className="text-2xl md:text-3xl font-bold text-white mb-1">Tendances Meta</h1>
-            <p className="text-white/50">Sujets viraux Facebook & Instagram → idées de livres qui se vendent</p>
+            <p className="text-white/50">Sujets porteurs Facebook & Instagram → idées de livres qui se vendent</p>
+            <p className="text-white/30 text-xs mt-1">Pistes proposées par l&apos;IA à partir de tendances connues — ce ne sont pas des statistiques mesurées.</p>
           </div>
           <button
             onClick={refresh}

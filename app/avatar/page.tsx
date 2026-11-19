@@ -2,6 +2,7 @@
 import { useState, useEffect } from "react";
 import { UserCircle, Sparkles, Loader2, Copy, RefreshCw, Heart, AlertTriangle, TrendingUp, Target, MessageSquare, ThumbsUp, ThumbsDown, Zap, Eye, ShoppingCart } from "lucide-react";
 import { getBooks, type Book } from "@/lib/books";
+import { callWrite, errorMessage } from "@/lib/api";
 
 interface Avatar {
   segment: string;
@@ -81,21 +82,16 @@ export default function AvatarPage() {
     setActiveIdx(0);
     setActiveSection("profil");
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "reader_avatar",
-          bookTitle: book.title,
-          category: book.category,
-          targetDescription: targetDesc,
-          chapters: book.chapters?.map(c => ({ title: c.title, content: c.content })) || [],
-        }),
+      const data = await callWrite<{ avatars?: Avatar[]; _error?: string }>({
+        action: "reader_avatar",
+        bookTitle: book.title,
+        category: book.category,
+        targetDescription: targetDesc,
+        chapters: book.chapters?.map(c => ({ title: c.title, content: c.content })) || [],
       });
-      const data = await res.json() as { avatars?: Avatar[]; _error?: string };
       if (data._error) { setError("Génération échouée — réessaie."); return; }
       setAvatars(data.avatars || []);
-    } catch { setError("Erreur réseau."); }
+    } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };
 

@@ -2,6 +2,7 @@
 import { useState, useEffect } from "react";
 import { Ghost, Sparkles, Loader2, CheckCircle, Download, BookOpen, Play, Square } from "lucide-react";
 import { getBooks, saveBook, type Book } from "@/lib/books";
+import { callWrite, errorMessage } from "@/lib/api";
 
 export default function GhostModePage() {
   const [books, setBooks] = useState<Book[]>([]);
@@ -37,27 +38,22 @@ export default function GhostModePage() {
       addLog(`✍️ Chapitre ${i + 1}/${total}: "${ch.title}"`);
 
       try {
-        const res = await fetch("/api/write", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "ghost_book",
-            title: book.title,
-            category: book.category,
-            description: "",
-            style: "Motivant, clair et direct",
-            chapterTitle: ch.title,
-            chapterIndex: i,
-            totalChapters: total,
-          }),
+        const data = await callWrite<{ content?: string }>({
+          action: "ghost_book",
+          title: book.title,
+          category: book.category,
+          description: "",
+          style: "Motivant, clair et direct",
+          chapterTitle: ch.title,
+          chapterIndex: i,
+          totalChapters: total,
         });
-        const data = await res.json();
         if (data.content) {
           updatedChapters[i] = { ...ch, content: data.content };
           addLog(`   ✓ ${data.content.split(" ").length} mots générés`);
         }
-      } catch {
-        addLog(`   ✗ Erreur sur ce chapitre`);
+      } catch (e) {
+        addLog(`   ✗ Erreur sur ce chapitre : ${errorMessage(e)}`);
       }
 
       setProgress(Math.round(((i + 1) / total) * 100));

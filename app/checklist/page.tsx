@@ -5,6 +5,7 @@ import {
   Loader2, BookOpen, ShieldCheck, XCircle, Wrench, BarChart3, ArrowRight, ChevronDown, ChevronUp
 } from "lucide-react";
 import { getBooks, type Book } from "@/lib/books";
+import { callWrite, errorMessage } from "@/lib/api";
 
 interface CheckItem { id: string; category: string; label: string; desc: string; done: boolean; critical: boolean }
 
@@ -57,6 +58,7 @@ export default function ChecklistPage() {
   const [genreResult, setGenreResult] = useState<GenreResult | null>(null);
   const [loadingChecklist, setLoadingChecklist] = useState(false);
   const [loadingGenre, setLoadingGenre] = useState(false);
+  const [error, setError] = useState("");
   const [aiMode, setAiMode] = useState(false);
   const [expandedFixes, setExpandedFixes] = useState<Set<string>>(new Set());
   const [expandedGenreItems, setExpandedGenreItems] = useState<Set<number>>(new Set());
@@ -71,42 +73,34 @@ export default function ChecklistPage() {
   const runChecklistAi = async () => {
     if (!book) return;
     setLoadingChecklist(true);
+    setError("");
     setAiMode(true);
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "checklist_auto",
-          bookTitle: book.title,
-          category: book.category,
-          chaptersContent: getBookContent(book),
-          items: INITIAL_CHECKLIST.map(i => ({ id: i.id, label: i.label, desc: i.desc })),
-        }),
+      const data = await callWrite<{ results?: AiResult[] }>({
+        action: "checklist_auto",
+        bookTitle: book.title,
+        category: book.category,
+        chaptersContent: getBookContent(book),
+        items: INITIAL_CHECKLIST.map(i => ({ id: i.id, label: i.label, desc: i.desc })),
       });
-      const data = await res.json();
       if (data.results) setAiResults(data.results);
-    } catch { }
+    } catch (e) { setError(errorMessage(e)); }
     setLoadingChecklist(false);
   };
 
   const runGenreCheck = async () => {
     if (!book) return;
     setLoadingGenre(true);
+    setError("");
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "genre_check",
-          bookTitle: book.title,
-          category: book.category,
-          chaptersContent: getBookContent(book),
-        }),
+      const data = await callWrite<GenreResult>({
+        action: "genre_check",
+        bookTitle: book.title,
+        category: book.category,
+        chaptersContent: getBookContent(book),
       });
-      const data = await res.json();
       if (data.elements) setGenreResult(data);
-    } catch { }
+    } catch (e) { setError(errorMessage(e)); }
     setLoadingGenre(false);
   };
 
@@ -166,6 +160,7 @@ export default function ChecklistPage() {
               </button>
             </div>
           )}
+          {error && <p className="text-red-300 text-sm mt-2">{error}</p>}
 
           {!book && (
             <p className="text-white/30 text-xs italic">Sélectionne un livre pour activer l'analyse IA</p>

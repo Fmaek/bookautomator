@@ -2,11 +2,13 @@
 import { useState, useEffect } from "react";
 import { GraduationCap, Sparkles, Loader2, Copy, Download } from "lucide-react";
 import { getBooks, type Book } from "@/lib/books";
+import { callWrite, errorMessage } from "@/lib/api";
 
 export default function CoursePage() {
   const [books, setBooks] = useState<Book[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [result, setResult] = useState("");
 
   useEffect(() => { setBooks(getBooks()); }, []);
@@ -16,20 +18,16 @@ export default function CoursePage() {
   const generate = async () => {
     if (!book) return;
     setLoading(true);
+    setError("");
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "book_to_course",
-          bookTitle: book.title,
-          category: book.category,
-          chapters: book.chapters.map(c => ({ title: c.title, content: c.content })),
-        }),
+      const data = await callWrite<{ course?: string }>({
+        action: "book_to_course",
+        bookTitle: book.title,
+        category: book.category,
+        chapters: book.chapters.map(c => ({ title: c.title, content: c.content })),
       });
-      const data = await res.json();
       setResult(data.course || "");
-    } catch { }
+    } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };
 
@@ -86,6 +84,7 @@ export default function CoursePage() {
               {loading ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
               {loading ? "Création de la formation..." : "Créer la formation"}
             </button>
+            {error && <p className="text-red-300 text-sm mt-2">{error}</p>}
           </div>
         </div>
 

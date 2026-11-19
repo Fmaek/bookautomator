@@ -2,6 +2,7 @@
 import { useState, useEffect } from "react";
 import { Zap, Sparkles, Loader2, Copy, CheckCircle } from "lucide-react";
 import { getBooks, type Book } from "@/lib/books";
+import { callWrite, errorMessage } from "@/lib/api";
 
 const HOOK_TYPES = ["CURIOSITÉ", "CHOC / CONTRE-INTUITIF", "BÉNÉFICE DIRECT", "SOCIAL PROOF", "PEUR / URGENCE"];
 const TYPE_COLORS: Record<string, string> = {
@@ -18,6 +19,7 @@ export default function HooksPage() {
   const [customTitle, setCustomTitle] = useState("");
   const [promise, setPromise] = useState("");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [rawHooks, setRawHooks] = useState("");
   const [copiedIdx, setCopiedIdx] = useState(-1);
 
@@ -30,20 +32,16 @@ export default function HooksPage() {
     if (!title) return;
     setLoading(true);
     setRawHooks("");
+    setError("");
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "viral_hooks",
-          bookTitle: title,
-          category: book?.category || "",
-          promise,
-        }),
+      const data = await callWrite<{ hooks?: string }>({
+        action: "viral_hooks",
+        bookTitle: title,
+        category: book?.category || "",
+        promise,
       });
-      const data = await res.json();
       setRawHooks(data.hooks || "");
-    } catch { }
+    } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };
 
@@ -109,6 +107,7 @@ export default function HooksPage() {
               {loading ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
               {loading ? "Génération..." : "Générer 20 accroches"}
             </button>
+            {error && <p className="text-red-300 text-sm mt-2">{error}</p>}
           </div>
 
           <div className="bg-white/[0.02] border border-white/[0.05] rounded-2xl p-4">

@@ -1,6 +1,7 @@
 ﻿"use client";
 import { useState } from "react";
 import { Drama, Sparkles, Loader2, Copy, Image as ImageIcon } from "lucide-react";
+import { callWrite, errorMessage } from "@/lib/api";
 
 export default function PersonaPage() {
   const [niche, setNiche] = useState("");
@@ -8,6 +9,7 @@ export default function PersonaPage() {
   const [values, setValues] = useState("Authenticité, impact, transformation");
   const [realName, setRealName] = useState("");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [result, setResult] = useState("");
   const [previewImg, setPreviewImg] = useState("");
   const [generatingImg, setGeneratingImg] = useState(false);
@@ -18,15 +20,11 @@ export default function PersonaPage() {
     if (!niche) return;
     setLoading(true);
     setResult(""); setPreviewImg("");
+    setError("");
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "persona_create", realName, niche, style, values }),
-      });
-      const data = await res.json();
+      const data = await callWrite<{ persona?: string }>({ action: "persona_create", realName, niche, style, values });
       setResult(data.persona || "");
-    } catch { }
+    } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };
 
@@ -97,6 +95,7 @@ export default function PersonaPage() {
               {loading ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
               {loading ? "Création du persona..." : "Créer le persona"}
             </button>
+            {error && <p className="text-red-300 text-sm mt-2">{error}</p>}
           </div>
 
           {result && (

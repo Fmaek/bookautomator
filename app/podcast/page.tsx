@@ -6,6 +6,7 @@ import {
   ChevronRight, Radio, Headphones, Sparkles, RefreshCw,
 } from "lucide-react";
 import { getBooks, type Book } from "@/lib/books";
+import { callWrite, errorMessage } from "@/lib/api";
 
 type Tab = "plan" | "script";
 type PodMode = "chapter" | "full";
@@ -108,19 +109,13 @@ function PodcastInner() {
             content: chapter?.content,
             mode: "chapter",
           };
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json() as { podcast?: string; script?: string; episodeTitle?: string; error?: string };
+      const data = await callWrite<{ podcast?: string; script?: string; episodeTitle?: string; error?: string }>(payload);
       if (data.error) throw new Error(data.error);
       setPlan(data.podcast || "");
       setScript(data.script || "");
       setEpisodeTitle(data.episodeTitle || (mode === "full" ? book.title : chapter?.title || ""));
     } catch (e) {
-      setPlan("Erreur lors de la génération. Réessaie.");
-      console.error(e);
+      setPlan(`Erreur lors de la génération : ${errorMessage(e)}`);
     }
     setGenerating(false);
   };

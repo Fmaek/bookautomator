@@ -33,6 +33,10 @@ export function saveStyle(style: SavedStyle): void {
   localStorage.setItem(KEY, JSON.stringify(all));
 }
 
+export function saveAllStyles(styles: SavedStyle[]): void {
+  localStorage.setItem(KEY, JSON.stringify(styles));
+}
+
 export function deleteStyle(id: string): void {
   localStorage.setItem(KEY, JSON.stringify(getSavedStyles().filter(s => s.id !== id)));
 }

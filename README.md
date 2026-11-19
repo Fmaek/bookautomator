@@ -1,36 +1,56 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# BookAutomator
 
-## Getting Started
+Studio d'écriture assistée par IA : génération de livres complets (roman, essai, poésie, théâtre, scénario, BD, jeunesse, livres pratiques…), mise en page « vrai livre » imprimable, voix off, absorption de style depuis des œuvres du domaine public et outils de marketing.
 
-First, run the development server:
+## Démarrer
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+**Le plus simple (Windows)** : double-clic sur le raccourci **BookAutomator** du Bureau. Il démarre l'app, le serveur social s'il est installé, vérifie VoiceStudio et ouvre `http://localhost:3001`. Le raccourci **Arrêter BookAutomator** arrête tout.
+
+Pour (re)créer les raccourcis :
+
+```powershell
+powershell -ExecutionPolicy Bypass -File launcher\install-shortcuts.ps1
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+**À la main** :
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npm install
+npm run dev        # http://localhost:3001
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Prérequis : Node.js 24+. Optionnels : Python 3 avec `requirements_social.txt` (publication sociale), [VoiceStudio](https://github.com/debpalash/VoiceStudio) lancé sur `localhost:3900` (voix off réalistes et voix perso).
 
-## Learn More
+## Configuration (`.env.local`)
 
-To learn more about Next.js, take a look at the following resources:
+| Variable | Rôle |
+|---|---|
+| `GROQ_API_KEY` | **Obligatoire.** Clé Groq pour toute la génération de texte. |
+| `GROQ_MODEL` | Modèle principal (défaut `openai/gpt-oss-120b`). |
+| `GROQ_FALLBACK_MODELS` | Modèles de secours, séparés par des virgules (défaut `openai/gpt-oss-20b`). Utilisés quand le principal atteint sa limite. |
+| `HF_TOKEN` | Hugging Face : musique et vidéo (Studio social). |
+| `VOICESTUDIO_URL` | Adresse de VoiceStudio (défaut `http://localhost:3900`). |
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Ne jamais committer `.env.local` (déjà ignoré par git).
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Fonctionnalités principales
 
-## Deploy on Vercel
+- **Studio d'écriture** (`/studio`) : formulaire court par type d'œuvre, plan avec feuille de route par chapitre, 27 structures narratives, scénario et thèmes, continuité entre chapitres, variété des débuts de paragraphe, sauvegarde chapitre par chapitre.
+- **Version livre** (`/book/<id>`) : vraie pagination (Paged.js), folios, en-têtes courants, table paginée, pages liminaires (préface, introduction, personnages) et conventions propres à chaque type d'œuvre. Impression / PDF aux formats A5, 6×9 et poche.
+- **Bibliothèque mondiale** (`/discover`) : PDF libres de droits (Internet Archive, Wikisource, Gutenberg, Open Library) et absorption de style depuis les œuvres du domaine public.
+- **Tone Cloner** (`/tone`) : cloner un style, fusionner plusieurs styles en un style maison.
+- **Livre audio** (`/audiobook`) : voix off VoiceStudio par morceaux, export MP3, ajout de sa propre voix (avec consentement).
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Tests
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```bash
+node --test lib/*.test.ts
+npx tsc --noEmit
+```
+
+## Limites connues
+
+- Les livres sont stockés dans le navigateur (`localStorage`, environ 5 Mo) : pense à exporter tes livres.
+- Compte Groq gratuit : 8 000 jetons/minute et 200 000 jetons/jour par modèle (environ un à deux romans par jour).
+- Voix off sur CPU : environ une minute de calcul par 100 caractères.
+- L'app n'a pas d'authentification : ne pas l'exposer sur Internet en l'état.

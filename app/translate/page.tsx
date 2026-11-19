@@ -2,6 +2,7 @@
 import { useState, useEffect } from "react";
 import { Languages, Sparkles, Loader2, Download, Copy, CheckCircle } from "lucide-react";
 import { getBooks, type Book } from "@/lib/books";
+import { callWrite, errorMessage } from "@/lib/api";
 
 const LANGUAGES = ["Anglais", "Espagnol", "Portugais", "Allemand", "Italien", "Arabe", "Mandarin", "Japonais", "Néerlandais", "Polonais"];
 
@@ -11,6 +12,7 @@ export default function TranslatePage() {
   const [chapterIdx, setChapterIdx] = useState<number | "all">(0);
   const [targetLang, setTargetLang] = useState("Anglais");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [translations, setTranslations] = useState<Record<number, string>>({});
   const [currentlyTranslating, setCurrentlyTranslating] = useState(-1);
 
@@ -22,36 +24,37 @@ export default function TranslatePage() {
     if (!book) return "";
     setCurrentlyTranslating(idx);
     const ch = book.chapters[idx];
-    const res = await fetch("/api/write", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "translate_book",
-        content: ch.content,
-        targetLanguage: targetLang,
-        bookTitle: book.title,
-        chapterTitle: ch.title,
-      }),
+    const data = await callWrite<{ translation?: string }>({
+      action: "translate_book",
+      content: ch.content,
+      targetLanguage: targetLang,
+      bookTitle: book.title,
+      chapterTitle: ch.title,
     });
-    const data = await res.json();
     return data.translation || "";
   };
 
   const run = async () => {
     if (!book) return;
     setLoading(true);
+    setError("");
     setTranslations({});
-    if (chapterIdx === "all") {
-      for (let i = 0; i < book.chapters.length; i++) {
-        const t = await translateOne(i);
-        setTranslations(prev => ({ ...prev, [i]: t }));
+    try {
+      if (chapterIdx === "all") {
+        for (let i = 0; i < book.chapters.length; i++) {
+          const t = await translateOne(i);
+          setTranslations(prev => ({ ...prev, [i]: t }));
+        }
+      } else {
+        const t = await translateOne(chapterIdx as number);
+        setTranslations({ [chapterIdx as number]: t });
       }
-    } else {
-      const t = await translateOne(chapterIdx as number);
-      setTranslations({ [chapterIdx as number]: t });
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setCurrentlyTranslating(-1);
+      setLoading(false);
     }
-    setCurrentlyTranslating(-1);
-    setLoading(false);
   };
 
   const exportAll = () => {
@@ -124,6 +127,7 @@ export default function TranslatePage() {
               {loading ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
               {loading ? `Traduction en ${targetLang}...` : `Traduire en ${targetLang}`}
             </button>
+            {error && <p className="text-red-300 text-sm mt-2">{error}</p>}
 
             {Object.keys(translations).length > 0 && (
               <button onClick={exportAll}

@@ -52,12 +52,7 @@ function readBooksForWrite(): Book[] {
   }
 }
 
-/** Lève une Error lisible si le stockage est plein ou corrompu. */
-export function saveBook(book: Book): void {
-  const books = readBooksForWrite();
-  const idx = books.findIndex(b => b.id === book.id);
-  if (idx >= 0) books[idx] = book;
-  else books.unshift(book);
+function writeBooks(books: Book[]): void {
   try {
     localStorage.setItem(KEY, JSON.stringify(books));
   } catch (e) {
@@ -65,6 +60,21 @@ export function saveBook(book: Book): void {
       throw new Error("Stockage du navigateur plein : supprime des livres ou des couvertures, puis réessaie.");
     throw e;
   }
+}
+
+/** Lève une Error lisible si le stockage est plein ou corrompu. */
+export function saveBook(book: Book): void {
+  const books = readBooksForWrite();
+  const idx = books.findIndex(b => b.id === book.id);
+  if (idx >= 0) books[idx] = book;
+  else books.unshift(book);
+  writeBooks(books);
+}
+
+/** Remplace toute la bibliothèque (restauration d'une sauvegarde). */
+export function saveAllBooks(books: Book[]): void {
+  readBooksForWrite(); // refuse d'écraser une bibliothèque illisible sans copie de secours
+  writeBooks(books);
 }
 
 export function deleteBook(id: string): void {

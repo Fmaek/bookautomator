@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { Calendar, Loader2, Copy, Download, Sparkles, ChevronRight, CheckCircle } from "lucide-react";
 import { getBooks } from "@/lib/books";
+import { callWrite, errorMessage } from "@/lib/api";
 
 const PLATFORMS = ["Instagram", "Facebook", "TikTok", "LinkedIn", "Twitter/X", "Pinterest"];
 const CONTENT_TYPES = [
@@ -61,6 +62,7 @@ export default function CalendarPage() {
   const [launchDate, setLaunchDate] = useState("");
   const [platforms, setPlatforms] = useState<string[]>(["Instagram", "Facebook", "TikTok"]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [rawCalendar, setRawCalendar] = useState("");
   const [parsedDays, setParsedDays] = useState<CalendarDay[]>([]);
   const [view, setView] = useState<"table" | "grid">("grid");
@@ -71,22 +73,18 @@ export default function CalendarPage() {
   const generate = async () => {
     if (!selectedBook && !launchDate) return;
     setLoading(true);
+    setError("");
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "promo_calendar",
-          bookTitle: selectedBookData?.title || "Mon livre",
-          launchDate,
-          authorName: selectedBookData?.authorName || "",
-          platforms: platforms.join(", "),
-        }),
+      const data = await callWrite<{ calendar?: string }>({
+        action: "promo_calendar",
+        bookTitle: selectedBookData?.title || "Mon livre",
+        launchDate,
+        authorName: selectedBookData?.authorName || "",
+        platforms: platforms.join(", "),
       });
-      const data = await res.json();
       setRawCalendar(data.calendar || "");
       setParsedDays(parseCalendarText(data.calendar || "", 14));
-    } catch { }
+    } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };
 
@@ -149,6 +147,7 @@ export default function CalendarPage() {
             {loading ? "Génération en cours..." : "Générer le calendrier 30 jours"}
             <ChevronRight size={16} />
           </button>
+          {error && <p className="text-red-300 text-sm mt-2">{error}</p>}
         </div>
 
         <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 md:p-6">
