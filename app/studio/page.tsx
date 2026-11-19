@@ -12,6 +12,7 @@ import { saveBook, newBook, getBook, saveChapterVersion, getChapterVersions, typ
 import { getSavedStyles, type SavedStyle } from "@/lib/styles";
 import { FICTION_STRUCTURES, NONFICTION_STRUCTURES } from "@/lib/structures";
 import { isFictionCategory, formatFor, NOVEL_GENRE_FAMILIES, POEM_FORMS } from "@/lib/genres";
+import { repeatedOpenings, chapterOpening } from "@/lib/repetition";
 
 type Mode = "auto" | "assisted" | "hybrid";
 
@@ -319,11 +320,12 @@ function StudioContent() {
     let failed = 0;
     const summaries: string[] = [];
     let previousEnding = "";
+    const openings: string[] = []; // ouverture de chaque chapitre déjà écrit, pour ne pas les répéter
     for (let i = 0; i < chapters.length; i++) {
       updated[i] = { ...updated[i], status: "writing" };
       setChapters([...updated]);
       try {
-        const chPayload: Record<string, unknown> = { action: "chapter", title, chapterTitle: chapters[i].title, chapterIndex: i + 1, totalChapters: chapters.length, category, style: writingStyle, description: description || bookDescription, themes: themes || description, beat: chapters[i].beat || "", part: chapters[i].part || "", structure: structureId, scenario, savedStyleDescription: selectedStyleDescription, styleExcerpts: selectedStyleExcerpts, storySoFar: summaries.join("\n"), previousEnding, categoryFocus, categorySubStyles, styleBrief };
+        const chPayload: Record<string, unknown> = { action: "chapter", title, chapterTitle: chapters[i].title, chapterIndex: i + 1, totalChapters: chapters.length, category, style: writingStyle, description: description || bookDescription, themes: themes || description, beat: chapters[i].beat || "", part: chapters[i].part || "", structure: structureId, scenario, savedStyleDescription: selectedStyleDescription, styleExcerpts: selectedStyleExcerpts, storySoFar: summaries.join("\n"), previousEnding, previousOpenings: openings, categoryFocus, categorySubStyles, styleBrief };
         if (isNovel) {
           chPayload.novelBible = novelBible;
           chPayload.novelGenre = novelGenre;
@@ -336,15 +338,30 @@ function StudioContent() {
         });
         const data = await res.json();
         if (!res.ok || !data.content) throw new Error(data.error || `HTTP ${res.status}`);
-        updated[i] = { ...updated[i], content: data.content, status: "done", generatingImage: (withImages || isColoring) };
-        previousEnding = data.content.slice(-1200);
+        let text: string = data.content;
+        // Attaques de paragraphe répétées : une seule relance ciblée, on garde la version la moins répétitive.
+        const issues = repeatedOpenings(text, openings);
+        if (issues.length > 0) {
+          try {
+            const retryRes = await fetch("/api/write", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ ...chPayload, avoidOpenings: issues }),
+            });
+            const retry = await retryRes.json();
+            if (retryRes.ok && retry.content && repeatedOpenings(retry.content, openings).length < issues.length) text = retry.content;
+          } catch { /* on garde la première version */ }
+        }
+        openings.push(chapterOpening(text));
+        updated[i] = { ...updated[i], content: text, status: "done", generatingImage: (withImages || isColoring) };
+        previousEnding = text.slice(-1200);
         if (i < chapters.length - 1) {
           // Mémoire pour les chapitres suivants ; un échec ici ne bloque pas le livre.
           try {
             const sumRes = await fetch("/api/write", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ action: "chapter_summary", content: data.content, chapterTitle: chapters[i].title }),
+              body: JSON.stringify({ action: "chapter_summary", content: text, chapterTitle: chapters[i].title }),
             });
             const sum = await sumRes.json();
             if (sumRes.ok && sum.summary) summaries.push(`Chapitre ${i + 1} « ${chapters[i].title} » : ${sum.summary}`);

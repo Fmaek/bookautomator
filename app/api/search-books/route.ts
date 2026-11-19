@@ -8,7 +8,8 @@ export interface BookResult {
   coverUrl: string | null;
   subjects: string[];
   description: string;
-  source: "openlibrary" | "gutenberg";
+  source: "openlibrary" | "gutenberg" | "archive" | "wikisource";
+  styleSourceId?: string; // identifiant accepté par /api/style-corpus (livres du domaine public seulement)
   openLibraryKey?: string;
   downloadLinks: { format: string; url: string; label: string }[];
   readUrl?: string;
@@ -18,7 +19,7 @@ export interface BookResult {
 
 async function searchOpenLibrary(query: string, type: "author" | "title" | "subject"): Promise<BookResult[]> {
   const param = type === "author" ? "author" : type === "title" ? "title" : "subject";
-  const fields = "key,title,author_name,first_publish_year,cover_i,has_fulltext,ia,subject,language";
+  const fields = "key,title,author_name,first_publish_year,cover_i,has_fulltext,public_scan_b,ia,subject,language";
   const url = `https://openlibrary.org/search.json?${param}=${encodeURIComponent(query)}&limit=30&fields=${fields}`;
 
   const res = await fetch(url, { signal: AbortSignal.timeout(12_000) });
@@ -37,7 +38,7 @@ async function searchOpenLibrary(query: string, type: "author" | "title" | "subj
     const isPublicDomain = year !== null && year < 1928;
 
     const downloadLinks: { format: string; url: string; label: string }[] = [];
-    if (doc.has_fulltext && doc.ia && doc.ia.length > 0) {
+    if (doc.has_fulltext && doc.public_scan_b && doc.ia && doc.ia.length > 0) {
       const iaId = doc.ia[0];
       downloadLinks.push({ format: "epub", url: `https://archive.org/download/${iaId}/${iaId}.epub`, label: "EPUB" });
       downloadLinks.push({ format: "pdf",  url: `https://archive.org/download/${iaId}/${iaId}.pdf`,  label: "PDF"  });
@@ -67,7 +68,7 @@ async function searchOpenLibrary(query: string, type: "author" | "title" | "subj
 async function searchGutenberg(query: string): Promise<BookResult[]> {
   const url = `https://gutendex.com/books/?search=${encodeURIComponent(query)}&languages=fr`;
   // gutendex répond souvent en 15-30 s.
-  const res = await fetch(url, { signal: AbortSignal.timeout(35_000) });
+  const res = await fetch(url, { signal: AbortSignal.timeout(20_000) });
   if (!res.ok) return [];
   const data = await res.json();
 
@@ -88,6 +89,7 @@ async function searchGutenberg(query: string): Promise<BookResult[]> {
 
     return {
       id: `gut-${book.id}`,
+      styleSourceId: `gut-${book.id}`,
       title: book.title,
       authors: (book.authors || []).map((a: { name: string }) => a.name),
       year: null,
@@ -103,6 +105,77 @@ async function searchGutenberg(query: string): Promise<BookResult[]> {
   });
 }
 
+// ── Internet Archive : livres numérisés en accès libre (hors collections de prêt) ──
+const IA_LENDING = "-collection:(inlibrary OR printdisabled OR lendinglibrary OR internetarchivebooks)";
+const PUBLIC_DOMAIN_YEAR = 1930;
+
+async function searchArchive(query: string, type: "author" | "title" | "subject", frenchOnly: boolean): Promise<BookResult[]> {
+  const term = query.replace(/[()":]/g, " ").trim();
+  const field = type === "author" ? `creator:(${term})` : type === "title" ? `title:(${term})` : `subject:(${term})`;
+  const lang = frenchOnly ? " AND language:(fre OR french OR fra OR Français)" : "";
+  const q = `${field} AND mediatype:texts AND format:("Text PDF") AND ${IA_LENDING}${lang}`;
+  const params = new URLSearchParams({ q, rows: "20", output: "json", sort: "downloads desc" });
+  for (const f of ["identifier", "title", "creator", "year", "language", "subject", "licenseurl"]) params.append("fl[]", f);
+  const res = await fetch(`https://archive.org/advancedsearch.php?${params}`, { signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) return [];
+  const data = await res.json();
+  const asList = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : v ? [String(v)] : []);
+  return (data.response?.docs || []).map((d: Record<string, unknown>) => {
+    const id = String(d.identifier);
+    const year = Number(d.year) || null;
+    const license = String(d.licenseurl || "");
+    const isPublicDomain = (year !== null && year < PUBLIC_DOMAIN_YEAR) || /publicdomain|creativecommons/.test(license);
+    return {
+      id: `ia-${id}`,
+      title: String(d.title || "Sans titre"),
+      authors: asList(d.creator),
+      year,
+      coverUrl: `https://archive.org/services/img/${id}`,
+      subjects: asList(d.subject).slice(0, 4),
+      description: isPublicDomain ? "Domaine public · Internet Archive" : "Accès libre sur Internet Archive · vérifie les droits avant réutilisation",
+      source: "archive" as const,
+      downloadLinks: [
+        { format: "pdf", url: `https://archive.org/download/${id}`, label: "PDF" },
+      ],
+      readUrl: `https://archive.org/details/${id}`,
+      isPublicDomain,
+      language: asList(d.language)[0] || "?",
+      styleSourceId: isPublicDomain ? `ia:${id}` : undefined,
+    };
+  });
+}
+
+// ── Wikisource : textes du domaine public transcrits (lecture et export PDF) ──
+async function searchWikisource(query: string): Promise<BookResult[]> {
+  const params = new URLSearchParams({ action: "query", list: "search", srsearch: query, srnamespace: "0", srlimit: "15", format: "json" });
+  const res = await fetch(`https://fr.wikisource.org/w/api.php?${params}`, { signal: AbortSignal.timeout(10_000) });
+  if (!res.ok) return [];
+  const data = await res.json();
+  return (data.query?.search || [])
+    .filter((r: { title: string }) => !r.title.includes("/"))
+    .slice(0, 8)
+    .map((r: { title: string }) => {
+      const page = encodeURIComponent(r.title.replace(/ /g, "_"));
+      return {
+        id: `ws-${r.title}`,
+        title: r.title,
+        authors: [],
+        year: null,
+        coverUrl: null,
+        subjects: [],
+        description: "Wikisource · texte du domaine public transcrit",
+        source: "wikisource" as const,
+        downloadLinks: [
+          { format: "pdf", url: `https://ws-export.wmcloud.org/?format=pdf-a4&lang=fr&page=${page}`, label: "PDF" },
+          { format: "epub", url: `https://ws-export.wmcloud.org/?format=epub&lang=fr&page=${page}`, label: "EPUB" },
+        ],
+        readUrl: `https://fr.wikisource.org/wiki/${page}`,
+        isPublicDomain: true,
+        language: "fr",
+      };
+    });
+}
+
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const query = (searchParams.get("q") || "").trim();
@@ -113,23 +186,27 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const [olResults, gutResults] = await Promise.allSettled([
-      searchOpenLibrary(query, type),
+    const frenchOnly = searchParams.get("lang") !== "all";
+    const pdfOnly = searchParams.get("pdf") === "1";
+    // Chaque source a son propre délai : une source lente (gutendex) ne bloque plus les autres.
+    const settled = await Promise.allSettled([
       searchGutenberg(query),
+      searchArchive(query, type, frenchOnly),
+      searchWikisource(query),
+      searchOpenLibrary(query, type),
     ]);
+    const [gut, ia, ws, ol] = settled.map(r => (r.status === "fulfilled" ? r.value : []));
+    const failed = ["Gutenberg", "Internet Archive", "Wikisource", "Open Library"].filter((_, i) => settled[i].status === "rejected");
 
-    const ol  = olResults.status  === "fulfilled" ? olResults.value  : [];
-    const gut = gutResults.status === "fulfilled" ? gutResults.value : [];
-
-    // Merge: Gutenberg first (all public domain + downloadable), then OL
     const seen = new Set<string>();
     const books: BookResult[] = [];
-    for (const b of [...gut, ...ol]) {
+    for (const b of [...gut, ...ia, ...ws, ...ol]) {
+      if (pdfOnly && !b.downloadLinks.some(l => l.format === "pdf")) continue;
       const key = `${b.title.toLowerCase().trim()}|${b.authors.join(",").toLowerCase()}`;
       if (!seen.has(key)) { seen.add(key); books.push(b); }
     }
 
-    return NextResponse.json({ books: books.slice(0, 40) });
+    return NextResponse.json({ books: books.slice(0, 60), unavailable: failed });
   } catch (err: unknown) {
     return NextResponse.json({ books: [], error: String(err) });
   }

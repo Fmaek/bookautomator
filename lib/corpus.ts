@@ -20,7 +20,8 @@ export function stripGutenberg(raw: string): string {
 export function toParagraphs(body: string): string[] {
   return body
     .split(/\n\s*\n/)
-    .map(p => p.replace(/\s*\n\s*/g, " ").replace(/\s+/g, " ").trim())
+    // Recolle les césures des scans OCR (« bou-\nlevards » → « boulevards »).
+    .map(p => p.replace(/(\p{Ll})-[ \t]*\n[ \t]*(\p{Ll})/gu, "$1$2").replace(/\s*\n\s*/g, " ").replace(/\s+/g, " ").trim())
     .filter(p => p.length >= 40 && !/^(CHAPITRE|CHAPTER|LIVRE|PARTIE|TOME)\b/i.test(p) && p !== p.toUpperCase());
 }
 

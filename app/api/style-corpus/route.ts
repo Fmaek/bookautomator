@@ -50,34 +50,68 @@ async function downloadText(book: GutendexBook): Promise<string> {
   throw new Error("Aucune version texte disponible pour ce livre");
 }
 
+type Loaded = { title: string; author: string; text: string; source: string } | { error: string; status: number };
+
+async function loadGutenberg(rawId: string): Promise<Loaded> {
+  const gutenbergId = Number(rawId.replace(/^gut-/, ""));
+  if (!Number.isInteger(gutenbergId) || gutenbergId <= 0) return { error: "Identifiant de livre invalide", status: 400 };
+  const metaRes = await fetch(`https://gutendex.com/books/${gutenbergId}`, { signal: AbortSignal.timeout(40_000) });
+  if (!metaRes.ok) return { error: "Livre introuvable sur Gutenberg", status: 404 };
+  const book: GutendexBook = await metaRes.json();
+  if (book.copyright !== false) return { error: "Ce livre n'est pas marqué domaine public : absorption refusée", status: 403 };
+  const author = book.authors.map(a => a.name).join(", ") || "Auteur inconnu";
+  return { title: book.title, author, text: await downloadText(book), source: `${book.title} (${author}), Projet Gutenberg #${book.id}` };
+}
+
+const IA_PUBLIC_DOMAIN_YEAR = 1930;
+
+/** Internet Archive : texte OCR (*_djvu.txt) d'un livre du domaine public. */
+async function loadArchive(id: string): Promise<Loaded> {
+  if (!/^[A-Za-z0-9._-]{1,120}$/.test(id)) return { error: "Identifiant Internet Archive invalide", status: 400 };
+  const metaRes = await fetch(`https://archive.org/metadata/${id}`, { signal: AbortSignal.timeout(20_000) });
+  if (!metaRes.ok) return { error: "Livre introuvable sur Internet Archive", status: 404 };
+  const meta = await metaRes.json();
+  const m = meta.metadata || {};
+  const year = parseInt(String(m.year || m.date || ""), 10);
+  const license = String(m.licenseurl || "");
+  if (!((year > 0 && year < IA_PUBLIC_DOMAIN_YEAR) || /publicdomain|creativecommons/.test(license)))
+    return { error: "Ce livre n'est pas identifié comme domaine public : absorption refusée", status: 403 };
+  const files: { name: string; size?: string }[] = meta.files || [];
+  const txt = files.find(f => f.name.endsWith("_djvu.txt") && Number(f.size || 0) < MAX_BYTES)
+    || files.find(f => f.name.endsWith(".txt") && Number(f.size || 0) < MAX_BYTES);
+  if (!txt) return { error: "Aucune version texte pour ce livre", status: 404 };
+  const res = await fetch(`https://archive.org/download/${id}/${encodeURIComponent(txt.name)}`, { signal: AbortSignal.timeout(30_000) });
+  if (!res.ok) return { error: `Téléchargement impossible (HTTP ${res.status})`, status: 502 };
+  const asText = (v: unknown) => (Array.isArray(v) ? v.join(", ") : String(v || ""));
+  const title = asText(m.title) || id;
+  const author = asText(m.creator) || "Auteur inconnu";
+  return { title, author, text: await res.text(), source: `${title} (${author}), Internet Archive ${id}` };
+}
+
 export async function POST(req: NextRequest) {
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) return NextResponse.json({ error: "GROQ_API_KEY manquant" }, { status: 503 });
 
-  let gutenbergId: number;
+  let rawId: string;
   try {
     const body = await req.json();
-    gutenbergId = Number(String(body.gutenbergId ?? "").replace(/^gut-/, ""));
+    rawId = String(body.sourceId ?? body.gutenbergId ?? "").trim();
   } catch {
     return NextResponse.json({ error: "Corps JSON invalide" }, { status: 400 });
   }
-  if (!Number.isInteger(gutenbergId) || gutenbergId <= 0)
-    return NextResponse.json({ error: "gutenbergId invalide" }, { status: 400 });
 
   try {
-    const metaRes = await fetch(`https://gutendex.com/books/${gutenbergId}`, { signal: AbortSignal.timeout(40_000) });
-    if (!metaRes.ok) return NextResponse.json({ error: "Livre introuvable sur Gutenberg" }, { status: 404 });
-    const book: GutendexBook = await metaRes.json();
-    if (book.copyright !== false)
-      return NextResponse.json({ error: "Ce livre n'est pas marqué domaine public : absorption refusée" }, { status: 403 });
+    const loaded = rawId.startsWith("ia:") ? await loadArchive(rawId.slice(3)) : await loadGutenberg(rawId);
+    if ("error" in loaded) return NextResponse.json({ error: loaded.error }, { status: loaded.status });
+    const { title: bookTitle, author, text, source } = loaded;
 
-    const paragraphs = toParagraphs(stripGutenberg(await downloadText(book)));
+    const paragraphs = toParagraphs(stripGutenberg(text));
     if (paragraphs.length < 30) return NextResponse.json({ error: "Texte trop court pour analyser un style" }, { status: 422 });
 
     const stats = computeStats(paragraphs);
     const passages = samplePassages(paragraphs, 5, 1400);
     const excerpts = pickExcerpts(paragraphs);
-    const author = book.authors.map(a => a.name).join(", ") || "Auteur inconnu";
+    const book = { title: bookTitle };
 
     const groq = createLlm(apiKey);
     const completion = await groq.chat.completions.create({
@@ -97,7 +131,7 @@ Rédige le profil stylistique sous forme d'instructions d'écriture : rythme et 
 
     return NextResponse.json({
       name: `${author.split(",")[0]} — ${book.title}`.slice(0, 120),
-      source: `${book.title} (${author}), Projet Gutenberg #${book.id}`,
+      source,
       styleDescription: completion.choices[0].message.content || "",
       excerpts,
       stats,
@@ -105,7 +139,7 @@ Rédige le profil stylistique sous forme d'instructions d'écriture : rythme et 
   } catch (err) {
     const timedOut = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
     const message = timedOut
-      ? "Le Projet Gutenberg ne répond pas (lent ou en maintenance). Réessaie plus tard."
+      ? "La bibliothèque source ne répond pas (lente ou en maintenance). Réessaie plus tard ou choisis un livre d'une autre source."
       : err instanceof Error ? err.message : "Erreur interne";
     return NextResponse.json({ error: message }, { status: timedOut ? 504 : 502 });
   }

@@ -20,6 +20,13 @@ test("toParagraphs rejoint les lignes et écarte les titres", () => {
   assert.ok(!ps.some(p => p.startsWith("CHAPITRE")));
 });
 
+test("toParagraphs recolle les césures OCR sans toucher aux vrais tirets", () => {
+  const [p] = toParagraphs("Il rentra par les bou-\nlevards extérieurs et lui dit : dé-\npêche-toi, c'est peut-être tard.");
+  assert.ok(p.includes("boulevards"));
+  assert.ok(p.includes("dépêche-toi"));
+  assert.ok(p.includes("peut-être"));
+});
+
 test("computeStats donne des mesures cohérentes", () => {
   const s = computeStats(["Une phrase courte. Une autre phrase ici.", "— Bonjour ! dit-elle. Ça va ?"]);
   assert.equal(s.dialogueRatio, 0.5);

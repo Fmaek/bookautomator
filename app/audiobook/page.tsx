@@ -1,7 +1,8 @@
 "use client";
 import { useState, useEffect, useRef } from "react";
-import { Headphones, Play, Pause, Square, Download, ChevronLeft, ChevronRight, Volume2, Globe } from "lucide-react";
+import { Headphones, Play, Pause, Square, Download, ChevronLeft, ChevronRight, Volume2, Globe, Mic, Loader2, Upload, Sparkles } from "lucide-react";
 import { getBooks, type Book } from "@/lib/books";
+import { chunkText } from "@/lib/tts";
 
 const LANG_OPTIONS = [
   { code: "fr-FR", label: "Français (France)" },
@@ -15,75 +16,113 @@ const LANG_OPTIONS = [
   { code: "ar-SA", label: "العربية" },
 ];
 
+type Engine = "voicestudio" | "browser";
+interface StudioVoice { id: string; name: string; custom: boolean }
+
 export default function AudiobookPage() {
   const [books, setBooks] = useState<Book[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [chapterIdx, setChapterIdx] = useState(0);
+  const [lang, setLang] = useState("fr-FR");
+  const [rate, setRate] = useState(1);
+  const [engine, setEngine] = useState<Engine>("voicestudio");
+
+  // ── Voix du navigateur (secours, sans installation) ──
   const [playing, setPlaying] = useState(false);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [selectedVoice, setSelectedVoice] = useState("");
-  const [lang, setLang] = useState("fr-FR");
-  const [rate, setRate] = useState(1);
   const [pitch, setPitch] = useState(1);
   const [progress, setProgress] = useState(0);
-  const utterRef = useRef<SpeechSynthesisUtterance | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // ── VoiceStudio (voix réalistes et voix perso, en local) ──
+  const [studioVoices, setStudioVoices] = useState<StudioVoice[]>([]);
+  const [studioVoice, setStudioVoice] = useState("");
+  const [studioError, setStudioError] = useState("");
+  const [clips, setClips] = useState<string[]>([]);
+  const [playIdx, setPlayIdx] = useState(0);
+  const [gen, setGen] = useState({ running: false, done: 0, total: 0 });
+  const blobsRef = useRef<Blob[]>([]);
+  const abortRef = useRef<AbortController | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  // ── Ajouter ma voix ──
+  const [cloneName, setCloneName] = useState("");
+  const [cloneFile, setCloneFile] = useState<File | null>(null);
+  const [cloneText, setCloneText] = useState("");
+  const [cloneConsent, setCloneConsent] = useState(false);
+  const [cloning, setCloning] = useState(false);
+  const [cloneMsg, setCloneMsg] = useState("");
+
+  const loadStudioVoices = async (selectId?: string) => {
+    try {
+      const res = await fetch("/api/voice");
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setStudioVoices(data.voices);
+      setStudioError("");
+      setStudioVoice(prev => selectId || prev || data.voices[0]?.id || "");
+    } catch (e) {
+      setStudioError(e instanceof Error ? e.message : "VoiceStudio injoignable");
+    }
+  };
 
   useEffect(() => {
     setBooks(getBooks());
-    const load = () => {
-      const v = window.speechSynthesis.getVoices();
-      setVoices(v);
-    };
+    const load = () => setVoices(window.speechSynthesis.getVoices());
     load();
     window.speechSynthesis.onvoiceschanged = load;
-    return () => { window.speechSynthesis.cancel(); if (intervalRef.current) clearInterval(intervalRef.current); };
+    loadStudioVoices();
+    return () => {
+      window.speechSynthesis.cancel();
+      if (intervalRef.current) clearInterval(intervalRef.current);
+      abortRef.current?.abort();
+    };
   }, []);
 
-  // When lang changes, reset voice selection
-  useEffect(() => { setSelectedVoice(""); }, [lang]);
+  // Quand un nouveau morceau arrive alors que la lecture attendait, on enchaîne.
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (audio && audio.ended && playIdx < clips.length - 1) setPlayIdx(i => i + 1);
+  }, [clips.length, playIdx]);
 
   const book = books.find(b => b.id === selectedId);
   const chapter = book?.chapters[chapterIdx];
-
-  // Filter voices for selected language
   const langVoices = voices.filter(v => v.lang.startsWith(lang.split("-")[0]));
   const otherVoices = voices.filter(v => !v.lang.startsWith(lang.split("-")[0])).slice(0, 8);
+  const wordCount = chapter?.content.split(/\s+/).filter(Boolean).length || 0;
 
-  const stop = () => {
+  // ── Navigateur ──
+  const stopBrowser = () => {
     window.speechSynthesis.cancel();
     setPlaying(false);
     setProgress(0);
     if (intervalRef.current) clearInterval(intervalRef.current);
   };
 
-  const speak = () => {
+  const speakBrowser = () => {
     if (!chapter?.content) return;
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(chapter.content);
-    // Set language explicitly so the browser picks a matching voice
     utter.lang = lang;
-    const voice = voices.find(v => v.name === selectedVoice)
-      || voices.find(v => v.lang === lang)
-      || voices.find(v => v.lang.startsWith(lang.split("-")[0]))
-      || undefined;
+    const voice = voices.find(v => v.name === selectedVoice) || voices.find(v => v.lang === lang) || voices.find(v => v.lang.startsWith(lang.split("-")[0]));
     if (voice) utter.voice = voice;
     utter.rate = rate;
     utter.pitch = pitch;
     utter.onend = () => { setPlaying(false); setProgress(100); if (intervalRef.current) clearInterval(intervalRef.current); };
     utter.onerror = () => { setPlaying(false); if (intervalRef.current) clearInterval(intervalRef.current); };
-    utterRef.current = utter;
     window.speechSynthesis.speak(utter);
     setPlaying(true);
     setProgress(0);
-    const words = chapter.content.split(" ").length;
-    const duration = (words / (rate * 150)) * 1000;
-    const start = Date.now();
+    const duration = (wordCount / (rate * 150)) * 60_000;
+    const TICK_MS = 200;
+    let elapsed = 0;
     intervalRef.current = setInterval(() => {
-      const pct = Math.min(100, Math.round(((Date.now() - start) / duration) * 100));
+      elapsed += TICK_MS;
+      const pct = Math.min(100, Math.round((elapsed / duration) * 100));
       setProgress(pct);
       if (pct >= 100 && intervalRef.current) clearInterval(intervalRef.current);
-    }, 200);
+    }, TICK_MS);
   };
 
   const pauseResume = () => {
@@ -91,14 +130,99 @@ export default function AudiobookPage() {
     else { window.speechSynthesis.resume(); setPlaying(true); }
   };
 
+  // ── VoiceStudio ──
+  const resetStudio = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    clips.forEach(url => URL.revokeObjectURL(url));
+    blobsRef.current = [];
+    setClips([]);
+    setPlayIdx(0);
+    setGen({ running: false, done: 0, total: 0 });
+  };
+
+  const stopAll = () => { stopBrowser(); resetStudio(); };
+
+  /** Génère la voix off morceau par morceau ; la lecture commence dès le premier. */
+  const generateVoiceOver = async () => {
+    if (!chapter?.content || !studioVoice) return;
+    resetStudio();
+    // Morceaux courts : sur CPU, ~1 min de calcul par 100 caractères ; la lecture enchaîne plus vite.
+    const parts = chunkText(chapter.content, 600, 250);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setGen({ running: true, done: 0, total: parts.length });
+    setStudioError("");
+    for (let i = 0; i < parts.length; i++) {
+      try {
+        const res = await fetch("/api/voice", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: parts[i], voice: studioVoice, speed: rate, language: lang.split("-")[0] }),
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        const blob = await res.blob();
+        blobsRef.current.push(blob);
+        setClips(prev => [...prev, URL.createObjectURL(blob)]);
+        setGen(g => ({ ...g, done: i + 1 }));
+      } catch (e) {
+        if (controller.signal.aborted) return;
+        setStudioError(`Morceau ${i + 1}/${parts.length} : ${e instanceof Error ? e.message : "erreur"}`);
+        break;
+      }
+    }
+    setGen(g => ({ ...g, running: false }));
+  };
+
+  const downloadMp3 = () => {
+    if (!blobsRef.current.length || !book || !chapter) return;
+    const url = URL.createObjectURL(new Blob(blobsRef.current, { type: "audio/mpeg" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${book.title} - ${chapterIdx + 1}. ${chapter.title}.mp3`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const submitClone = async () => {
+    if (!cloneFile || !cloneName.trim() || !cloneConsent) return;
+    setCloning(true);
+    setCloneMsg("");
+    const form = new FormData();
+    form.set("name", cloneName.trim());
+    form.set("ref_audio", cloneFile);
+    form.set("ref_text", cloneText);
+    form.set("consent", "yes");
+    try {
+      const res = await fetch("/api/voice/clone", { method: "POST", body: form });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setCloneMsg(`✓ Voix « ${data.name} » ajoutée et sélectionnée.`);
+      setCloneName(""); setCloneFile(null); setCloneText(""); setCloneConsent(false);
+      await loadStudioVoices(data.id);
+    } catch (e) {
+      setCloneMsg(e instanceof Error ? e.message : "Ajout impossible");
+    } finally {
+      setCloning(false);
+    }
+  };
+
   const exportScript = () => {
     if (!book) return;
     const text = book.chapters.map(c => `=== ${c.title} ===\n\n${c.content}`).join("\n\n\n");
-    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
     const a = document.createElement("a"); a.href = url; a.download = `${book.title}-audiobook-script.txt`; a.click();
     URL.revokeObjectURL(url);
   };
+
+  const card = "bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 md:p-6 space-y-4";
+  const field = "w-full bg-[#111] border border-white/10 rounded-xl px-4 py-2.5 text-white text-sm focus:outline-none focus:border-emerald-500/50";
+  const myVoices = studioVoices.filter(v => v.custom);
+  const genericVoices = studioVoices.filter(v => !v.custom);
 
   return (
     <div className="p-4 md:p-8 min-h-screen">
@@ -109,23 +233,21 @@ export default function AudiobookPage() {
           </div>
           <h1 className="text-2xl md:text-3xl font-bold text-white">Audiobook Studio</h1>
         </div>
-        <p className="text-white/50">Écoute tes chapitres · Français & 8 autres langues · Export du script</p>
+        <p className="text-white/50">Voix off réalistes avec VoiceStudio · Ta propre voix · Export MP3</p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-8">
         <div className="space-y-5">
-          <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 md:p-6 space-y-4">
+          <div className={card}>
             <h2 className="text-white font-semibold">Livre & Chapitre</h2>
-            <select value={selectedId} onChange={e => { setSelectedId(e.target.value); setChapterIdx(0); stop(); }}
-              className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:outline-none">
+            <select value={selectedId} onChange={e => { setSelectedId(e.target.value); setChapterIdx(0); stopAll(); }} className={field} aria-label="Livre">
               <option value="">Choisir un livre...</option>
               {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
             </select>
-
             {book && book.chapters.length > 0 && (
               <div className="space-y-2 max-h-48 overflow-y-auto">
                 {book.chapters.map((c, i) => (
-                  <button key={i} onClick={() => { setChapterIdx(i); stop(); }}
+                  <button key={i} onClick={() => { setChapterIdx(i); stopAll(); }}
                     className={`w-full text-left px-3 py-2 rounded-xl text-sm transition-all border ${i === chapterIdx ? "bg-emerald-500/20 border-emerald-500/30 text-emerald-300" : "border-white/5 text-white/50 hover:border-white/10 hover:text-white"}`}>
                     <span className="text-white/30 mr-2">{i + 1}.</span>{c.title}
                     {c.content.length < 50 && <span className="text-white/25 text-xs ml-2">(vide)</span>}
@@ -135,101 +257,177 @@ export default function AudiobookPage() {
             )}
           </div>
 
-          <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 md:p-6 space-y-4">
-            <h2 className="text-white font-semibold flex items-center gap-2"><Volume2 size={15} /> Paramètres voix</h2>
+          <div className={card}>
+            <h2 className="text-white font-semibold flex items-center gap-2"><Volume2 size={15} /> Voix</h2>
 
-            {/* Language selector */}
-            <div>
-              <label className="text-white/60 text-xs mb-1.5 flex items-center gap-1 block"><Globe size={11} /> Langue de lecture</label>
-              <div className="grid grid-cols-2 gap-1.5">
-                {LANG_OPTIONS.map(l => (
-                  <button key={l.code} onClick={() => { setLang(l.code); stop(); }}
-                    className={`py-2 px-3 rounded-xl text-xs border transition-all text-left ${lang === l.code ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300 font-medium" : "border-white/[0.06] text-white/40 hover:border-white/10 hover:text-white"}`}>
-                    {l.label}
-                  </button>
-                ))}
-              </div>
-              {langVoices.length === 0 && (
-                <p className="text-amber-400/70 text-xs mt-2 p-2 bg-amber-500/8 border border-amber-500/15 rounded-lg">
-                  ⚠ Aucune voix {LANG_OPTIONS.find(l2 => l2.code === lang)?.label} installée sur ce navigateur — la voix par défaut sera utilisée.
-                </p>
-              )}
+            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Moteur de voix">
+              {([["voicestudio", "VoiceStudio (réaliste)"], ["browser", "Voix du navigateur"]] as const).map(([id, label]) => (
+                <button key={id} role="radio" aria-checked={engine === id} onClick={() => { setEngine(id); stopAll(); }}
+                  className={`py-2 px-3 rounded-xl text-xs border transition-all ${engine === id ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300 font-medium" : "border-white/[0.06] text-white/40 hover:text-white"}`}>
+                  {label}
+                </button>
+              ))}
             </div>
 
-            {/* Voice picker */}
             <div>
-              <label className="text-white/60 text-xs mb-1.5 block">Voix</label>
-              <select value={selectedVoice} onChange={e => setSelectedVoice(e.target.value)}
-                className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-2.5 text-white text-sm focus:outline-none">
-                <option value="">Voix automatique ({LANG_OPTIONS.find(l2 => l2.code === lang)?.label})</option>
-                {langVoices.length > 0 && (
-                  <optgroup label={`Voix ${LANG_OPTIONS.find(l2 => l2.code === lang)?.label}`}>
-                    {langVoices.map(v => <option key={v.name} value={v.name}>{v.name}</option>)}
-                  </optgroup>
-                )}
-                {otherVoices.length > 0 && (
-                  <optgroup label="Autres voix disponibles">
-                    {otherVoices.map(v => <option key={v.name} value={v.name}>{v.name} ({v.lang})</option>)}
-                  </optgroup>
-                )}
+              <label htmlFor="lang" className="text-white/60 text-xs mb-1.5 flex items-center gap-1"><Globe size={11} /> Langue de lecture</label>
+              <select id="lang" value={lang} onChange={e => { setLang(e.target.value); setSelectedVoice(""); stopAll(); }} className={field}>
+                {LANG_OPTIONS.map(l => <option key={l.code} value={l.code}>{l.label}</option>)}
               </select>
             </div>
 
-            <div>
-              <label className="text-white/60 text-xs mb-1.5 block">Vitesse: {rate}x</label>
-              <input type="range" min="0.5" max="2" step="0.1" value={rate} onChange={e => setRate(Number(e.target.value))}
-                className="w-full accent-emerald-500" />
-            </div>
+            {engine === "voicestudio" ? (
+              <div>
+                <label htmlFor="studio-voice" className="text-white/60 text-xs mb-1.5 block">Voix VoiceStudio</label>
+                {studioError && !studioVoices.length ? (
+                  <div className="text-amber-300/80 text-xs p-3 bg-amber-500/8 border border-amber-500/15 rounded-lg space-y-2">
+                    <p>{studioError}</p>
+                    <button onClick={() => loadStudioVoices()} className="underline">Réessayer</button>
+                  </div>
+                ) : (
+                  <select id="studio-voice" value={studioVoice} onChange={e => setStudioVoice(e.target.value)} className={field}>
+                    {myVoices.length > 0 && (
+                      <optgroup label="Mes voix">
+                        {myVoices.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
+                      </optgroup>
+                    )}
+                    <optgroup label="Voix génériques">
+                      {genericVoices.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
+                    </optgroup>
+                  </select>
+                )}
+              </div>
+            ) : (
+              <>
+                {langVoices.length === 0 && (
+                  <p className="text-amber-400/70 text-xs p-2 bg-amber-500/8 border border-amber-500/15 rounded-lg">
+                    Aucune voix {LANG_OPTIONS.find(l2 => l2.code === lang)?.label} installée sur ce navigateur — la voix par défaut sera utilisée.
+                  </p>
+                )}
+                <select value={selectedVoice} onChange={e => setSelectedVoice(e.target.value)} className={field} aria-label="Voix du navigateur">
+                  <option value="">Voix automatique</option>
+                  {langVoices.length > 0 && <optgroup label="Voix de la langue">{langVoices.map(v => <option key={v.name} value={v.name}>{v.name}</option>)}</optgroup>}
+                  {otherVoices.length > 0 && <optgroup label="Autres voix">{otherVoices.map(v => <option key={v.name} value={v.name}>{v.name} ({v.lang})</option>)}</optgroup>}
+                </select>
+                <div>
+                  <label className="text-white/60 text-xs mb-1.5 block">Hauteur : {pitch}</label>
+                  <input type="range" min="0.5" max="2" step="0.1" value={pitch} onChange={e => setPitch(Number(e.target.value))} className="w-full accent-emerald-500" aria-label="Hauteur de la voix" />
+                </div>
+              </>
+            )}
 
             <div>
-              <label className="text-white/60 text-xs mb-1.5 block">Hauteur: {pitch}</label>
-              <input type="range" min="0.5" max="2" step="0.1" value={pitch} onChange={e => setPitch(Number(e.target.value))}
-                className="w-full accent-emerald-500" />
+              <label className="text-white/60 text-xs mb-1.5 block">Vitesse : {rate}x</label>
+              <input type="range" min="0.5" max="2" step="0.1" value={rate} onChange={e => setRate(Number(e.target.value))} className="w-full accent-emerald-500" aria-label="Vitesse de lecture" />
             </div>
           </div>
 
+          {engine === "voicestudio" && (
+            <div className={card}>
+              <h2 className="text-white font-semibold flex items-center gap-2"><Mic size={15} /> Ajouter ma voix</h2>
+              <p className="text-white/40 text-xs">Un enregistrement clair de 10 à 30 secondes suffit. Le clonage reste sur ta machine (VoiceStudio).</p>
+              <input value={cloneName} onChange={e => setCloneName(e.target.value)} placeholder="Nom de la voix (ex : Ma voix narrateur)" className={field} aria-label="Nom de la voix" />
+              <label className="flex items-center gap-2 px-4 py-2.5 border border-dashed border-white/15 rounded-xl text-white/50 text-sm cursor-pointer hover:border-emerald-500/40">
+                <Upload size={14} />
+                <span className="truncate">{cloneFile ? cloneFile.name : "Choisir un enregistrement audio (wav, mp3, m4a…)"}</span>
+                <input type="file" accept="audio/*" className="sr-only" onChange={e => setCloneFile(e.target.files?.[0] || null)} />
+              </label>
+              <textarea value={cloneText} onChange={e => setCloneText(e.target.value)} rows={2} aria-label="Transcription de l'enregistrement"
+                placeholder="Optionnel : ce qui est dit dans l'enregistrement (améliore la ressemblance)" className={`${field} resize-none`} />
+              <label className="flex items-start gap-2 text-white/60 text-xs cursor-pointer">
+                <input type="checkbox" checked={cloneConsent} onChange={e => setCloneConsent(e.target.checked)} className="accent-emerald-500 mt-0.5" />
+                C&apos;est ma voix, ou j&apos;ai l&apos;accord explicite de la personne enregistrée.
+              </label>
+              <button onClick={submitClone} disabled={cloning || !cloneFile || !cloneName.trim() || !cloneConsent}
+                className="w-full flex items-center justify-center gap-2 py-2.5 bg-emerald-500/20 border border-emerald-500/30 hover:bg-emerald-500/30 disabled:opacity-40 text-emerald-300 rounded-xl text-sm">
+                {cloning ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+                {cloning ? "Création de la voix…" : "Créer ma voix"}
+              </button>
+              {cloneMsg && <p className={`text-xs ${cloneMsg.startsWith("✓") ? "text-emerald-400" : "text-red-300"}`}>{cloneMsg}</p>}
+            </div>
+          )}
+
           <button onClick={exportScript} disabled={!book}
-            className="w-full flex items-center justify-center gap-2 py-3 bg-emerald-500/20 border border-emerald-500/30 hover:bg-emerald-500/30 disabled:opacity-40 text-emerald-300 rounded-xl text-sm transition-colors">
-            <Download size={14} /> Exporter script texte (.txt)
+            className="w-full flex items-center justify-center gap-2 py-3 bg-white/5 border border-white/10 hover:bg-white/10 disabled:opacity-40 text-white/60 rounded-xl text-sm">
+            <Download size={14} /> Exporter le script texte (.txt)
           </button>
         </div>
 
         <div className="space-y-5">
           {chapter ? (
             <>
-              <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 md:p-6">
-                <h3 className="text-white font-semibold mb-1">{chapter.title}</h3>
-                <p className="text-white/40 text-xs mb-4">{chapter.content.split(" ").length} mots · ~{Math.round(chapter.content.split(" ").length / (rate * 150))} min · {LANG_OPTIONS.find(l => l.code === lang)?.label}</p>
-
-                <div className="w-full bg-white/5 rounded-full h-1.5 mb-5">
-                  <div className="h-1.5 rounded-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-300" style={{ width: `${progress}%` }} />
+              <div className={card}>
+                <div>
+                  <h3 className="text-white font-semibold mb-1">{chapter.title}</h3>
+                  <p className="text-white/40 text-xs">{wordCount} mots · ~{Math.max(1, Math.round(wordCount / (rate * 150)))} min d&apos;écoute</p>
                 </div>
 
-                <div className="flex items-center justify-center gap-4">
-                  <button onClick={() => { setChapterIdx(Math.max(0, chapterIdx - 1)); stop(); }} disabled={chapterIdx === 0}
-                    className="p-3 bg-white/5 hover:bg-white/10 disabled:opacity-30 rounded-xl transition-colors">
-                    <ChevronLeft size={18} className="text-white" />
-                  </button>
-                  <button onClick={playing ? pauseResume : speak} disabled={!chapter.content || chapter.content.length < 10}
-                    className="p-4 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 disabled:opacity-40 rounded-2xl transition-all shadow-lg shadow-emerald-500/20">
-                    {playing ? <Pause size={22} className="text-white" /> : <Play size={22} className="text-white" />}
-                  </button>
-                  <button onClick={stop}
-                    className="p-3 bg-white/5 hover:bg-white/10 rounded-xl transition-colors">
-                    <Square size={18} className="text-white/60" />
-                  </button>
-                  <button onClick={() => { setChapterIdx(Math.min((book?.chapters.length || 1) - 1, chapterIdx + 1)); stop(); }}
-                    disabled={chapterIdx >= (book?.chapters.length || 1) - 1}
-                    className="p-3 bg-white/5 hover:bg-white/10 disabled:opacity-30 rounded-xl transition-colors">
-                    <ChevronRight size={18} className="text-white" />
-                  </button>
-                </div>
+                {engine === "voicestudio" ? (
+                  <div className="space-y-3">
+                    <div className="flex gap-2">
+                      <button onClick={generateVoiceOver} disabled={gen.running || !studioVoice || wordCount < 3}
+                        className="flex-1 flex items-center justify-center gap-2 py-3 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 disabled:opacity-40 text-white rounded-xl text-sm font-medium">
+                        {gen.running ? <Loader2 size={16} className="animate-spin" /> : <Play size={16} />}
+                        {gen.running ? `Génération ${gen.done}/${gen.total}…` : clips.length ? "Régénérer la voix off" : "Générer la voix off"}
+                      </button>
+                      {(gen.running || clips.length > 0) && (
+                        <button onClick={resetStudio} className="px-4 bg-white/5 hover:bg-white/10 rounded-xl" aria-label="Arrêter">
+                          <Square size={16} className="text-white/60" />
+                        </button>
+                      )}
+                    </div>
+                    {gen.total > 0 && (
+                      <div className="w-full bg-white/5 rounded-full h-1.5" role="progressbar" aria-valuenow={gen.done} aria-valuemax={gen.total}>
+                        <div className="h-1.5 rounded-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all" style={{ width: `${(gen.done / gen.total) * 100}%` }} />
+                      </div>
+                    )}
+                    {gen.running && gen.done === 0 && (
+                      <p className="text-white/35 text-xs">Premier morceau en cours… Sans carte graphique, VoiceStudio peut mettre une à deux minutes par morceau. La lecture démarre dès qu&apos;il est prêt.</p>
+                    )}
+                    {clips.length > 0 && (
+                      <>
+                        <audio ref={audioRef} src={clips[playIdx]} controls autoPlay className="w-full"
+                          onEnded={() => { if (playIdx < clips.length - 1) setPlayIdx(playIdx + 1); }} />
+                        <p className="text-white/35 text-xs">Morceau {playIdx + 1}/{gen.total}</p>
+                        <button onClick={downloadMp3} disabled={gen.running}
+                          className="w-full flex items-center justify-center gap-2 py-2.5 bg-emerald-500/15 border border-emerald-500/25 hover:bg-emerald-500/25 disabled:opacity-40 text-emerald-300 rounded-xl text-sm">
+                          <Download size={14} /> {gen.running ? "MP3 disponible à la fin de la génération" : "Télécharger le chapitre en MP3"}
+                        </button>
+                      </>
+                    )}
+                    {studioError && studioVoices.length > 0 && <p className="text-red-300 text-xs">{studioError}</p>}
+                  </div>
+                ) : (
+                  <>
+                    <div className="w-full bg-white/5 rounded-full h-1.5">
+                      <div className="h-1.5 rounded-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-300" style={{ width: `${progress}%` }} />
+                    </div>
+                    <div className="flex items-center justify-center gap-4">
+                      <button onClick={() => { setChapterIdx(Math.max(0, chapterIdx - 1)); stopAll(); }} disabled={chapterIdx === 0}
+                        className="p-3 bg-white/5 hover:bg-white/10 disabled:opacity-30 rounded-xl" aria-label="Chapitre précédent">
+                        <ChevronLeft size={18} className="text-white" />
+                      </button>
+                      <button onClick={playing ? pauseResume : speakBrowser} disabled={wordCount < 3}
+                        className="p-4 bg-gradient-to-r from-emerald-500 to-teal-500 disabled:opacity-40 rounded-2xl shadow-lg shadow-emerald-500/20" aria-label={playing ? "Pause" : "Lecture"}>
+                        {playing ? <Pause size={22} className="text-white" /> : <Play size={22} className="text-white" />}
+                      </button>
+                      <button onClick={stopBrowser} className="p-3 bg-white/5 hover:bg-white/10 rounded-xl" aria-label="Arrêter">
+                        <Square size={18} className="text-white/60" />
+                      </button>
+                      <button onClick={() => { setChapterIdx(Math.min((book?.chapters.length || 1) - 1, chapterIdx + 1)); stopAll(); }}
+                        disabled={chapterIdx >= (book?.chapters.length || 1) - 1}
+                        className="p-3 bg-white/5 hover:bg-white/10 disabled:opacity-30 rounded-xl" aria-label="Chapitre suivant">
+                        <ChevronRight size={18} className="text-white" />
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
 
               <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 md:p-5">
                 <h3 className="text-white/60 text-sm mb-3">Contenu du chapitre</h3>
                 <div className="max-h-80 overflow-y-auto">
-                  <p className="text-white/50 text-sm leading-relaxed">{chapter.content || "Ce chapitre est vide."}</p>
+                  <p className="text-white/50 text-sm leading-relaxed whitespace-pre-line">{chapter.content || "Ce chapitre est vide."}</p>
                 </div>
               </div>
             </>
@@ -237,7 +435,7 @@ export default function AudiobookPage() {
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-16 text-center">
               <Headphones size={48} className="text-white/10 mx-auto mb-4" />
               <p className="text-white/30 text-sm">Sélectionne un livre et un chapitre</p>
-              <p className="text-white/20 text-xs mt-1">pour commencer l'écoute</p>
+              <p className="text-white/20 text-xs mt-1">pour générer sa voix off</p>
             </div>
           )}
         </div>

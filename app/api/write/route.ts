@@ -162,12 +162,15 @@ Réponds UNIQUEMENT avec ce JSON (autant de beats que de chapitres): {"chapters"
       const isNovel = isFictionCategory(category);
 
       // Mémoire du livre : ce qui s'est passé avant, pour la cohérence entre chapitres.
-      const { storySoFar, previousEnding, styleExcerpts, beat, scenario, part } = body;
+      const { storySoFar, previousEnding, styleExcerpts, beat, scenario, part, previousOpenings, avoidOpenings } = body;
+      const asWords = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim().length > 0).slice(0, 30).map(x => `« ${x.slice(0, 40)}… »`).join(", ") : "");
       const chStructure = findStructure(body.structure, !!isNovel);
       const continuityBlock = [
         body.structure && body.structure !== "auto"
           ? `STRUCTURE DU LIVRE: ${chStructure.label} — ${chStructure.guide}\nPHASE ACTUELLE: ${phaseAt(chStructure, Number(chapterIndex) || 1, Number(totalChapters) || 1)}` : "",
         typeof part === "string" && part.trim() ? `PARTIE / SAISON EN COURS: ${part.slice(0, 120)}` : "",
+        asWords(previousOpenings) ? `OUVERTURES DES CHAPITRES PRÉCÉDENTS (n'ouvre PAS ce chapitre de la même façon, ni avec les mêmes mots): ${asWords(previousOpenings)}` : "",
+        asWords(avoidOpenings) ? `ATTENTION — DÉBUTS DE PARAGRAPHE TROP RÉPÉTÉS DANS TA VERSION PRÉCÉDENTE, À NE PLUS UTILISER EN TÊTE DE PARAGRAPHE: ${asWords(avoidOpenings)}` : "",
         typeof beat === "string" && beat.trim()
           ? `FEUILLE DE ROUTE DE CE CHAPITRE (ce qui doit s'y passer ou y être traité — à suivre fidèlement):\n${beat.slice(0, 800)}` : "",
         typeof scenario === "string" && scenario.trim()
@@ -224,11 +227,12 @@ RÈGLES ABSOLUES:
 - Respecte scrupuleusement la bible des personnages (noms, traits, secrets, relations)
 - Chaque chapitre doit faire avancer l'intrigue ET développer au moins un personnage
 - Varie la fin de chapitre (cliffhanger, image silencieuse, révélation, ellipse, chute ironique, question ouverte) : jamais la même mécanique que le chapitre précédent
+- Varie l'attaque de chaque paragraphe : jamais deux paragraphes qui commencent par le même mot ou la même tournure (alterne dialogue, action, détail sensoriel, pensée, ellipse de temps, nom d'un autre personnage)
 - Zéro astérisque, zéro dièse, zéro liste, zéro markdown ; prose continue sauf si le FORMAT DE L'ŒUVRE impose une mise en page (théâtre, scénario, BD)` },
           ],
           temperature: 0.9, max_tokens: 3500,
         });
-        return NextResponse.json({ content: completion.choices[0].message.content || "" });
+        return NextResponse.json({ content: cleanText(completion.choices[0].message.content || "") });
       }
 
 
@@ -253,7 +257,7 @@ Utilise un langage ultra simple et joyeux.` },
           ],
           temperature: 0.8, max_tokens: 600,
         });
-        return NextResponse.json({ content: completion.choices[0].message.content || "" });
+        return NextResponse.json({ content: cleanText(completion.choices[0].message.content || "") });
       }
 
       if (isRiddle) {
@@ -269,7 +273,7 @@ Niveau de difficulté varié: facile à difficile.` },
           ],
           temperature: 0.8, max_tokens: 1500,
         });
-        return NextResponse.json({ content: completion.choices[0].message.content || "" });
+        return NextResponse.json({ content: cleanText(completion.choices[0].message.content || "") });
       }
 
       if (isKids) {
@@ -287,7 +291,7 @@ Titre: "${chapterTitle}"
           ],
           temperature: 0.85, max_tokens: 800,
         });
-        return NextResponse.json({ content: completion.choices[0].message.content || "" });
+        return NextResponse.json({ content: cleanText(completion.choices[0].message.content || "") });
       }
 
       if (isPoem) {
@@ -347,7 +351,7 @@ Aucun titre, aucun astérisque, aucun commentaire.`,
           ],
           temperature: 0.92, max_tokens: 600,
         });
-        return NextResponse.json({ content: poemCompletion.choices[0].message.content || "" });
+        return NextResponse.json({ content: cleanText(poemCompletion.choices[0].message.content || "") });
       }
 
       // ── Sub-style literary system — full writing conventions per category ──
@@ -471,6 +475,7 @@ Intelligence émotionnelle chez l'enfant : reconnaître, nommer, gérer ses émo
       const noMarkdownReminder = `
 
 RÈGLES ABSOLUES — NE JAMAIS ENFREINDRE:
+Varie l'attaque de chaque paragraphe : jamais deux paragraphes qui commencent par le même mot ou la même tournure (alterne dialogue, action, détail sensoriel, pensée, ellipse de temps, nom d'un autre personnage).
 Aucun astérisque (*gras* ou **titre**). Aucun dièse (# ou ##). Aucun tiret de liste (- item). Aucun sous-titre visible dans le texte. Prose continue uniquement, paragraphes naturels, exactement comme un livre publié chez un grand éditeur.`;
 
       // Multi-style fusion system
@@ -487,7 +492,7 @@ Aucun astérisque (*gras* ou **titre**). Aucun dièse (# ou ##). Aucun tiret de 
           ],
           temperature: 0.88, max_tokens: 2800,
         });
-        return NextResponse.json({ content: subStyleCompletion.choices[0].message.content || "" });
+        return NextResponse.json({ content: cleanText(subStyleCompletion.choices[0].message.content || "") });
       }
 
       const stylePrompts: Record<string, string> = {
@@ -566,7 +571,7 @@ Prose fluide, paragraphes de 3-5 lignes, rythme naturel. Longueur adaptée au co
         ],
         temperature: 0.88, max_tokens: 2048,
       });
-      return NextResponse.json({ content: completion.choices[0].message.content || "" });
+      return NextResponse.json({ content: cleanText(completion.choices[0].message.content || "") });
     }
 
     // ── REGENERATE SINGLE CHAPTER ─────────────────────────────────────────────
@@ -654,7 +659,7 @@ RÈGLES ABSOLUES:
           ],
           temperature: 0.9, max_tokens: 3500,
         });
-        return NextResponse.json({ content: completion.choices[0].message.content || "" });
+        return NextResponse.json({ content: cleanText(completion.choices[0].message.content || "") });
       }
 
       if (isPoem) {
@@ -670,7 +675,7 @@ RÈGLES ABSOLUES:
           ],
           temperature: 0.94, max_tokens: 800,
         });
-        return NextResponse.json({ content: poemRegenCompletion.choices[0].message.content || "" });
+        return NextResponse.json({ content: cleanText(poemRegenCompletion.choices[0].message.content || "") });
       }
 
       const styleNote = style ? `Style imposé: ${style}. ` : "";
@@ -690,7 +695,7 @@ Aucun astérisque, aucun sous-titre, aucune liste.${regenCategoryGuide ? `\n\n${
         ],
         temperature: 0.88, max_tokens: 2800,
       });
-      return NextResponse.json({ content: completion.choices[0].message.content || "" });
+      return NextResponse.json({ content: cleanText(completion.choices[0].message.content || "") });
     }
 
 
@@ -1414,7 +1419,7 @@ Objectif: 400-600 mots. Prose continue, pas d'astérisques ni de tirets.` },
         ],
         temperature: 0.85, max_tokens: 1200,
       });
-      return NextResponse.json({ content: completion.choices[0].message.content || "" });
+      return NextResponse.json({ content: cleanText(completion.choices[0].message.content || "") });
     }
 
     // ── TONE CLONE ────────────────────────────────────────────────────────────

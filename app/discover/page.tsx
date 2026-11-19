@@ -19,6 +19,9 @@ const FORMAT_COLORS: Record<string, string> = {
 export default function DiscoverPage() {
   const [query, setQuery] = useState("");
   const [type, setType] = useState<"author" | "title" | "subject">("author");
+  const [pdfOnly, setPdfOnly] = useState(true);
+  const [allLanguages, setAllLanguages] = useState(false);
+  const [unavailable, setUnavailable] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [books, setBooks] = useState<BookResult[]>([]);
   const [searched, setSearched] = useState(false);
@@ -34,7 +37,7 @@ export default function DiscoverPage() {
       const res = await fetch("/api/style-corpus", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ gutenbergId: book.id }),
+        body: JSON.stringify({ sourceId: book.styleSourceId }),
       });
       const data = await res.json();
       if (!res.ok || !data.styleDescription) throw new Error(data.error || `HTTP ${res.status}`);
@@ -63,9 +66,11 @@ export default function DiscoverPage() {
     setError("");
     setSearched(false);
     try {
-      const res = await fetch(`/api/search-books?q=${encodeURIComponent(query.trim())}&type=${type}`);
+      const params = new URLSearchParams({ q: query.trim(), type, pdf: pdfOnly ? "1" : "0", lang: allLanguages ? "all" : "fr" });
+      const res = await fetch(`/api/search-books?${params}`);
       const data = await res.json();
       if (data.error) setError("Erreur lors de la recherche. Vérifie ta connexion.");
+      setUnavailable(Array.isArray(data.unavailable) ? data.unavailable : []);
       setBooks(data.books || []);
       setSearched(true);
     } catch {
@@ -102,6 +107,19 @@ export default function DiscoverPage() {
           ))}
         </div>
 
+        {/* Filtres : PDF libres et langue */}
+        <div className="flex flex-wrap gap-4 text-xs text-white/60">
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" checked={pdfOnly} onChange={e => setPdfOnly(e.target.checked)} className="accent-sky-500" />
+            PDF téléchargeables uniquement
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" checked={allLanguages} onChange={e => setAllLanguages(e.target.checked)} className="accent-sky-500" />
+            Toutes les langues
+          </label>
+          <span className="text-white/30">Sources légales : Gutenberg · Internet Archive · Wikisource · Open Library</span>
+        </div>
+
         {/* Search input */}
         <div className="flex gap-3">
           <div className="flex-1 relative">
@@ -125,6 +143,9 @@ export default function DiscoverPage() {
       </div>
 
       {/* Error */}
+      {unavailable.length > 0 && (
+        <p className="mb-4 text-amber-300/80 text-xs">Sources momentanément indisponibles : {unavailable.join(", ")}.</p>
+      )}
       {error && (
         <div className="flex items-center gap-3 p-4 bg-red-500/10 border border-red-500/20 rounded-2xl mb-6">
           <AlertCircle size={16} className="text-red-400 shrink-0" />
@@ -194,7 +215,7 @@ export default function DiscoverPage() {
                         <span className="text-xs bg-amber-500/15 border border-amber-500/20 text-amber-400 px-1.5 py-0.5 rounded-md">Protégé</span>
                       )}
                       <span className="text-xs text-white/20">
-                        {book.source === "gutenberg" ? "Gutenberg" : "Open Library"}
+                        {({ gutenberg: "Gutenberg", archive: "Internet Archive", wikisource: "Wikisource", openlibrary: "Open Library" } as const)[book.source]}
                       </span>
                     </div>
                   </div>
@@ -229,7 +250,7 @@ export default function DiscoverPage() {
                     </p>
                   )}
 
-                  {book.source === "gutenberg" && book.isPublicDomain && (
+                  {book.styleSourceId && (
                     <button onClick={() => absorbStyle(book)} disabled={absorbing !== null || !!absorbed[book.id]}
                       className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 disabled:opacity-60 transition-colors">
                       {absorbing === book.id ? <Loader2 size={11} className="animate-spin" /> : absorbed[book.id] ? <Check size={11} /> : <Feather size={11} />}
