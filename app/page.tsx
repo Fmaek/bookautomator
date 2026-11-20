@@ -5,14 +5,14 @@ import { TrendingUp, BookOpen, Image, Send, Star, Sparkles, Flame, ArrowRight, C
 import { getBooks, type Book } from "@/lib/books";
 
 const quickActions = [
-  { href: "/trends", icon: TrendingUp, title: "Scanner les Tendances", desc: "Analyse Facebook & Instagram en temps réel", border: "border-orange-500/20", badge: "LIVE", badgeColor: "bg-orange-500/20 text-orange-300" },
+  { href: "/research?tab=trends", icon: TrendingUp, title: "Trouver un sujet", desc: "Pistes de sujets porteurs suggérées par l'IA", border: "border-orange-500/20", badge: "IA", badgeColor: "bg-orange-500/20 text-orange-300" },
   { href: "/studio", icon: BookOpen, title: "Nouveau Livre", desc: "IA écrit ton livre en 3 modes différents", border: "border-purple-500/20", badge: "IA", badgeColor: "bg-purple-500/20 text-purple-300" },
   { href: "/cover", icon: Image, title: "Créer une Couverture", desc: "Générateur IA + éditeur de templates intégré", border: "border-pink-500/20", badge: "IA", badgeColor: "bg-pink-500/20 text-pink-300" },
-  { href: "/publish", icon: Send, title: "Publier Partout", desc: "Amazon, Kobo, Draft2Digital d'un seul clic", border: "border-cyan-500/20", badge: "AUTO", badgeColor: "bg-cyan-500/20 text-cyan-300" },
+  { href: "/publish", icon: Send, title: "Publier Partout", desc: "Kobo, Draft2Digital, YouScribe : champs prêts à copier", border: "border-cyan-500/20", badge: "GUIDÉ", badgeColor: "bg-cyan-500/20 text-cyan-300" },
 ];
 
 const workflow = [
-  { step: "1", label: "Tendance", sub: "Scanner Meta", href: "/trends", color: "bg-orange-500" },
+  { step: "1", label: "Sujet", sub: "Tendances IA", href: "/research?tab=trends", color: "bg-orange-500" },
   { step: "2", label: "Écriture", sub: "Studio IA", href: "/studio", color: "bg-purple-500" },
   { step: "3", label: "Couverture", sub: "Génération IA", href: "/cover", color: "bg-pink-500" },
   { step: "4", label: "Contrôle", sub: "Checklist", href: "/checklist", color: "bg-emerald-500" },

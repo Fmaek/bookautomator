@@ -69,3 +69,19 @@ export function pickExcerpts(paragraphs: string[], target = 650): string[] {
   const dialogue = dialogueStart >= 0 ? [passageAt(paragraphs, Math.max(dialogueStart - 1, 0), target)] : [];
   return [...dialogue, ...narrative].slice(0, 3);
 }
+
+/** Décode les entités HTML courantes (&#160;, &#x25c4;, &amp;…). */
+export const decodeEntities = (t: string) => t
+  .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+  .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+  .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#039;/g, "'");
+
+/** Paragraphes (<p>) d'une page Wikisource rendue, sans balises ni notes. */
+export function wikisourceParagraphs(html: string): string[] {
+  return [...html.matchAll(/<p>([\s\S]*?)<\/p>/g)]
+    .map(m => decodeEntities(m[1].replace(/<sup[\s\S]*?<\/sup>/g, "").replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim())
+    .filter(p => p.length >= 40);
+}
+
+// Wikimedia exige un User-Agent identifiant l'application (sinon requêtes limitées, HTTP 429).
+export const WIKIMEDIA_HEADERS = { "User-Agent": "BookAutomator/1.0 (local writing app; reads public-domain texts)" };

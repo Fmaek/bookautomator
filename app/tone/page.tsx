@@ -1,11 +1,12 @@
 "use client";
 import { useState, useEffect } from "react";
 import { Fingerprint, Sparkles, Loader2, Copy, CheckCircle, BookOpen, Save, Trash2, Check, Merge } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
 import { getSavedStyles, saveStyle, deleteStyle, type SavedStyle } from "@/lib/styles";
+import RichText from "@/components/RichText";
+import { useBooks } from "@/lib/useBooks";
 
 export default function ToneClonerPage() {
-  const [books, setBooks] = useState<Book[]>([]);
+  const books = useBooks();
   const [selectedId, setSelectedId] = useState("");
   const [sampleText, setSampleText] = useState("");
   const [instruction, setInstruction] = useState("");
@@ -25,7 +26,7 @@ export default function ToneClonerPage() {
   const [blendError, setBlendError] = useState("");
 
   useEffect(() => {
-    setBooks(getBooks());
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- lecture initiale après montage (localStorage, URL ou serveur local, absents au rendu serveur)
     setSavedStyles(getSavedStyles());
   }, []);
 
@@ -150,7 +151,7 @@ export default function ToneClonerPage() {
           </div>
           <h1 className="text-2xl md:text-3xl font-bold text-white">Tone Cloner</h1>
         </div>
-        <p className="text-white/50">Analyse ton style · Génère du contenu identique · Sauvegarde pour l'utiliser sur tes livres</p>
+        <p className="text-white/50">Analyse ton style · Génère du contenu identique · Sauvegarde pour l&apos;utiliser sur tes livres</p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-8">
@@ -207,7 +208,7 @@ export default function ToneClonerPage() {
 
           {/* Sample text */}
           <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 md:p-6 space-y-4">
-            <h2 className="text-white font-semibold">1. Colle ton texte d'exemple</h2>
+            <h2 className="text-white font-semibold">1. Colle ton texte d&apos;exemple</h2>
             <div className="flex gap-2">
               <select value={selectedId} onChange={e => setSelectedId(e.target.value)}
                 className="flex-1 bg-[#111] border border-white/10 rounded-xl px-3 py-2 text-white text-sm focus:outline-none">
@@ -247,11 +248,11 @@ export default function ToneClonerPage() {
               {stylePart && (
                 <div className="bg-purple-500/8 border border-purple-500/15 rounded-2xl p-4 md:p-5">
                   <h3 className="text-purple-300 font-semibold text-sm mb-3">ADN stylistique détecté</h3>
-                  <pre className="text-white/60 text-xs leading-relaxed whitespace-pre-wrap font-sans">{stylePart}</pre>
+                  <RichText text={stylePart} />
 
                   {/* Save this style */}
                   <div className="mt-4 pt-4 border-t border-purple-500/10 space-y-2">
-                    <p className="text-white/40 text-xs">Sauvegarder ce style pour l'utiliser sur tes livres :</p>
+                    <p className="text-white/40 text-xs">Sauvegarder ce style pour l&apos;utiliser sur tes livres :</p>
                     <div className="flex gap-2">
                       <input value={styleName} onChange={e => setStyleName(e.target.value)}
                         placeholder="Nom du style (ex: Mon style coach, Style narratif...)"
@@ -262,7 +263,7 @@ export default function ToneClonerPage() {
                       </button>
                     </div>
                     {justSaved && (
-                      <p className="text-emerald-400 text-xs">✓ Style ajouté à ta bibliothèque — disponible dans le Studio d'Écriture</p>
+                      <p className="text-emerald-400 text-xs">✓ Style ajouté à ta bibliothèque — disponible dans le Studio d&apos;Écriture</p>
                     )}
                   </div>
                 </div>
@@ -287,7 +288,7 @@ export default function ToneClonerPage() {
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-10 text-center flex flex-col items-center justify-center min-h-64">
               <Fingerprint size={48} className="text-white/10 mb-4" />
               <p className="text-white/30 text-sm">Ton style cloné apparaîtra ici</p>
-              <p className="text-white/20 text-xs mt-2">Sauvegarde-le pour l'appliquer à n'importe quel livre</p>
+              <p className="text-white/20 text-xs mt-2">Sauvegarde-le pour l&apos;appliquer à n&apos;importe quel livre</p>
             </div>
           )}
         </div>

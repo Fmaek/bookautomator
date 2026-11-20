@@ -30,8 +30,12 @@ Prérequis : Node.js 24+. Optionnels : Python 3 avec `requirements_social.txt` (
 | `GROQ_FALLBACK_MODELS` | Modèles de secours, séparés par des virgules (défaut `openai/gpt-oss-20b`). Utilisés quand le principal atteint sa limite. |
 | `HF_TOKEN` | Hugging Face : musique et vidéo (Studio social). |
 | `VOICESTUDIO_URL` | Adresse de VoiceStudio (défaut `http://localhost:3900`). |
+| `APP_PASSWORD` | Optionnel. Mot de passe d'accès : s'il est défini, toutes les pages et `/api/*` exigent une connexion (`/login`, cookie de session 30 jours). Laisser vide en usage local. **À définir dès que l'app est exposée** (Vercel, tunnel, réseau). |
+| `APP_SECRET` | Obligatoire si `APP_PASSWORD` est défini : clé de signature du cookie (longue chaîne aléatoire, ex. `openssl rand -base64 32`). Sans elle, l'app renvoie une erreur 500 explicite au lieu de signer avec une clé vide. La changer déconnecte tout le monde. |
 
-Ne jamais committer `.env.local` (déjà ignoré par git).
+Ne jamais committer `.env.local` (déjà ignoré par git). Modèle sans secret : `.env.example`.
+
+Les routes coûteuses (`/api/write`, images, vidéo, voix, recherche, tendances) sont limitées par IP, avec ou sans mot de passe : 60 req/min pour l'écriture, 20 req/min pour les générations d'images, de vidéo et de voix, 30 req/min pour la recherche, les tendances et les scripts vidéo. Au-delà, l'API répond 429 avec un en-tête `Retry-After`. Les compteurs sont en mémoire, propres à chaque instance du serveur.
 
 ## Fonctionnalités principales
 

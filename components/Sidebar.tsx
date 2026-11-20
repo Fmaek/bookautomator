@@ -4,82 +4,66 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard, BookOpen, Image, CheckSquare, Send, Library, Zap,
-  Megaphone, Video, Calendar, DollarSign, Package, Globe, Ghost,
-  Fingerprint, Search, Headphones, Languages, GraduationCap, UserCircle,
-  Workflow, Palette, BarChart3, Drama, Network, TrendingUp,
+  Megaphone, Video, DollarSign, Ghost, Fingerprint, Search, Headphones,
+  Languages, GraduationCap, UserCircle, Palette, Drama, Network, Mic,
   Activity, BookMarked, Menu, X, Lightbulb, LibraryBig
 } from "lucide-react";
 
+// Menu regroupé : une entrée par besoin. Les outils voisins sont des onglets dans leur page
+// (Marketing, Marché, Ventes) — les anciennes adresses redirigent (voir next.config.ts).
 const SECTIONS = [
+  {
+    label: "Mes livres",
+    items: [
+      { href: "/",         icon: LayoutDashboard, label: "Tableau de bord" },
+      { href: "/library",  icon: Library,       label: "Ma Bibliothèque" },
+    ],
+  },
   {
     label: "Écriture",
     items: [
-      { href: "/studio",   icon: BookOpen,      label: "Studio d'Écriture" },
-      { href: "/inspire",  icon: Lightbulb,     label: "Mode Inspiration ✨" },
-      { href: "/ghost",    icon: Ghost,         label: "Ghost Mode ⚡" },
-      { href: "/tone",     icon: Fingerprint,   label: "Tone Cloner" },
-      { href: "/persona",  icon: Drama,         label: "Persona IA" },
-      { href: "/arc",      icon: Activity,      label: "Arc Émotionnel" },
-      { href: "/readage",  icon: BookMarked,    label: "Niveau Lecture" },
+      { href: "/studio",   icon: BookOpen,      label: "Studio d'écriture" },
+      { href: "/inspire",  icon: Lightbulb,     label: "Inspiration" },
+      { href: "/discover", icon: LibraryBig,    label: "Bibliothèque mondiale" },
+      { href: "/ghost",    icon: Ghost,         label: "Ghost Mode" },
+      { href: "/tone",     icon: Fingerprint,   label: "Cloner un style" },
+      { href: "/persona",  icon: Drama,         label: "Persona d'auteur" },
     ],
   },
   {
-    label: "Couverture & Design",
+    label: "Relecture",
     items: [
-      { href: "/cover",    icon: Image,         label: "Couvertures" },
-      { href: "/brandkit", icon: Palette,       label: "Brand Kit" },
+      { href: "/arc",       icon: Activity,     label: "Arc émotionnel" },
+      { href: "/readage",   icon: BookMarked,   label: "Niveau de lecture" },
+      { href: "/checklist", icon: CheckSquare,  label: "Contrôle qualité" },
     ],
   },
   {
-    label: "Qualité & Publication",
+    label: "Design & publication",
     items: [
-      { href: "/checklist", icon: CheckSquare,  label: "Contrôle Qualité" },
+      { href: "/cover",     icon: Image,        label: "Couvertures" },
+      { href: "/brandkit",  icon: Palette,      label: "Brand Kit" },
+      { href: "/translate", icon: Languages,    label: "Traduction" },
       { href: "/publish",   icon: Send,         label: "Publier" },
-      { href: "/translate", icon: Languages,    label: "Traducteur Auto" },
     ],
   },
   {
-    label: "Marketing & Ventes",
+    label: "Promotion & ventes",
     items: [
-      { href: "/marketing", icon: Megaphone,    label: "Marketing Hub" },
-      { href: "/calendar",  icon: Calendar,     label: "Calendrier Promo" },
-      { href: "/landing",   icon: Globe,        label: "Page de Vente" },
-      { href: "/bundle",    icon: Package,      label: "Bundle Builder" },
-      { href: "/hooks",     icon: Zap,          label: "Viral Hooks Lab" },
-      { href: "/funnel",    icon: Workflow,     label: "Funnel Builder" },
+      { href: "/marketing", icon: Megaphone,    label: "Marketing" },
+      { href: "/autopost",  icon: Video,        label: "Studio social" },
+      { href: "/avatar",    icon: UserCircle,   label: "Lecteur idéal" },
+      { href: "/research",  icon: Search,       label: "Marché & tendances" },
+      { href: "/sales",     icon: DollarSign,   label: "Ventes & argent" },
     ],
   },
   {
-    label: "Intelligence Marché",
+    label: "Contenu dérivé",
     items: [
-      { href: "/trends",   icon: TrendingUp,   label: "Tendances Meta" },
-      { href: "/research", icon: Search,       label: "Research Hub" },
-      { href: "/discover", icon: LibraryBig,   label: "Bibliothèque Mondiale" },
-    ],
-  },
-  {
-    label: "Monétisation",
-    items: [
-      { href: "/sales",    icon: DollarSign,   label: "Ventes & Revenus" },
-      { href: "/forecast", icon: BarChart3,    label: "Prévisions & AMS" },
-    ],
-  },
-  {
-    label: "Contenu Dérivé",
-    items: [
-      { href: "/audiobook", icon: Headphones,  label: "Audiobook Studio" },
-      { href: "/podcast",   icon: Megaphone,   label: "Podcast Studio 🎙️" },
-      { href: "/course",    icon: GraduationCap, label: "Book → Formation" },
-      { href: "/ip",        icon: Network,     label: "IP Expansion" },
-    ],
-  },
-  {
-    label: "Outils",
-    items: [
-      { href: "/avatar",   icon: UserCircle,  label: "Reader Avatar" },
-      { href: "/autopost", icon: Video,        label: "Studio Social 🎬" },
-      { href: "/library",  icon: Library,     label: "Ma Bibliothèque" },
-      { href: "/",         icon: LayoutDashboard, label: "Dashboard" },
+      { href: "/audiobook", icon: Headphones,   label: "Livre audio" },
+      { href: "/podcast",   icon: Mic,          label: "Podcast" },
+      { href: "/course",    icon: GraduationCap, label: "Livre → formation" },
+      { href: "/ip",        icon: Network,      label: "Déclinaisons (IP)" },
     ],
   },
 ];
@@ -88,7 +72,7 @@ export default function Sidebar() {
   const path = usePathname();
   const [open, setOpen] = useState(false);
 
-  const NavContent = () => (
+  const navContent = (
     <>
       <div className="p-5 border-b border-white/5 flex items-center justify-between">
         <div className="flex items-center gap-3">
@@ -161,12 +145,12 @@ export default function Sidebar() {
 
       {/* Mobile drawer */}
       <aside className={`md:hidden fixed inset-y-0 left-0 z-50 w-72 flex flex-col border-r border-white/5 bg-[#0d0d14] transition-transform duration-300 ease-in-out ${open ? "translate-x-0" : "-translate-x-full"}`}>
-        <NavContent />
+        {navContent}
       </aside>
 
       {/* Desktop sidebar */}
       <aside className="hidden md:flex w-64 h-screen flex-col border-r border-white/5 bg-white/[0.02] backdrop-blur-xl shrink-0">
-        <NavContent />
+        {navContent}
       </aside>
     </>
   );

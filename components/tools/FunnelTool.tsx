@@ -1,18 +1,18 @@
 ﻿"use client";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Workflow, Sparkles, Loader2, Copy, Download } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
 import { callWrite, errorMessage } from "@/lib/api";
+import RichText from "@/components/RichText";
+import { useBooks } from "@/lib/useBooks";
 
-export default function FunnelPage() {
-  const [books, setBooks] = useState<Book[]>([]);
+export default function FunnelTool() {
+  const books = useBooks();
   const [selectedId, setSelectedId] = useState("");
   const [leadMagnet, setLeadMagnet] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState("");
 
-  useEffect(() => { setBooks(getBooks()); }, []);
 
   const book = books.find(b => b.id === selectedId);
 
@@ -25,7 +25,7 @@ export default function FunnelPage() {
         action: "funnel_builder",
         bookTitle: book.title,
         authorName: book.authorName,
-        price: "9,99€",
+        price: book.price ? `${book.price}€` : "9,99€",
         leadMagnetIdea: leadMagnet,
       });
       setResult(data.funnel || "");
@@ -118,7 +118,7 @@ export default function FunnelPage() {
                 </div>
               </div>
               <div className="overflow-y-auto max-h-[65vh]">
-                <pre className="text-white/70 text-sm leading-relaxed whitespace-pre-wrap font-sans">{result}</pre>
+                <RichText text={result} />
               </div>
             </>
           ) : (

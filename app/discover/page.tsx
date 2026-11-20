@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { Search, BookOpen, Download, ExternalLink, Loader2, Globe, User, Library, AlertCircle, FileText, Feather, Check } from "lucide-react";
 import type { BookResult } from "@/app/api/search-books/route";
-import { saveStyle } from "@/lib/styles";
+import { absorbStyle } from "@/lib/styles";
 
 const SEARCH_TYPES = [
   { id: "author", label: "Par auteur", icon: User, placeholder: "Ex: Mahmoud Darwish, Victor Hugo, Amin Maalouf..." },
@@ -19,7 +19,7 @@ const FORMAT_COLORS: Record<string, string> = {
 export default function DiscoverPage() {
   const [query, setQuery] = useState("");
   const [type, setType] = useState<"author" | "title" | "subject">("author");
-  const [pdfOnly, setPdfOnly] = useState(true);
+  const [pdfOnly, setPdfOnly] = useState(false); // coché, il masquerait Gutenberg (EPUB/TXT, sans PDF)
   const [allLanguages, setAllLanguages] = useState(false);
   const [unavailable, setUnavailable] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
@@ -30,28 +30,12 @@ export default function DiscoverPage() {
   const [absorbed, setAbsorbed] = useState<Record<string, string>>({});
 
   // Extrait le style d'un livre du domaine public et l'enregistre dans « Mes styles ».
-  const absorbStyle = async (book: BookResult) => {
+  const absorbBook = async (book: BookResult) => {
     setAbsorbing(book.id);
     setError("");
     try {
-      const res = await fetch("/api/style-corpus", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sourceId: book.styleSourceId }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.styleDescription) throw new Error(data.error || `HTTP ${res.status}`);
-      saveStyle({
-        id: `style-${Date.now()}`,
-        name: data.name,
-        styleDescription: data.styleDescription,
-        sampleText: (data.excerpts || []).join("\n\n").slice(0, 2000),
-        excerpts: data.excerpts,
-        sources: [data.source],
-        stats: data.stats,
-        createdAt: new Date().toISOString(),
-      });
-      setAbsorbed(prev => ({ ...prev, [book.id]: data.name }));
+      const style = await absorbStyle(book.styleSourceId!);
+      setAbsorbed(prev => ({ ...prev, [book.id]: style.name }));
     } catch (e) {
       setError(`Absorption du style impossible : ${e instanceof Error ? e.message : "erreur inconnue"}`);
     } finally {
@@ -91,7 +75,7 @@ export default function DiscoverPage() {
           </div>
           <h1 className="text-2xl md:text-3xl font-bold text-white">Bibliothèque Mondiale</h1>
         </div>
-        <p className="text-white/50">Recherche les œuvres de n'importe quel auteur · Télécharge gratuitement les livres du domaine public</p>
+        <p className="text-white/50">Recherche les œuvres de n&apos;importe quel auteur · Télécharge gratuitement les livres du domaine public</p>
       </div>
 
       {/* Search box */}
@@ -139,7 +123,7 @@ export default function DiscoverPage() {
           </button>
         </div>
 
-        <p className="text-white/20 text-xs">Sources : Open Library (Internet Archive) + Project Gutenberg · Livres en français en priorité</p>
+        <p className="text-white/20 text-xs">Sources : Gutenberg · Internet Archive · Wikisource · Open Library · Livres en français en priorité</p>
       </div>
 
       {/* Error */}
@@ -158,7 +142,7 @@ export default function DiscoverPage() {
         <div className="flex flex-col items-center justify-center py-20">
           <Loader2 size={36} className="text-sky-400 animate-spin mb-4" />
           <p className="text-white/40 text-sm">Interrogation des bibliothèques mondiales...</p>
-          <p className="text-white/20 text-xs mt-1">Open Library + Project Gutenberg</p>
+          <p className="text-white/20 text-xs mt-1">Gutenberg · Internet Archive · Wikisource · Open Library</p>
         </div>
       )}
 
@@ -251,7 +235,7 @@ export default function DiscoverPage() {
                   )}
 
                   {book.styleSourceId && (
-                    <button onClick={() => absorbStyle(book)} disabled={absorbing !== null || !!absorbed[book.id]}
+                    <button onClick={() => absorbBook(book)} disabled={absorbing !== null || !!absorbed[book.id]}
                       className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 disabled:opacity-60 transition-colors">
                       {absorbing === book.id ? <Loader2 size={11} className="animate-spin" /> : absorbed[book.id] ? <Check size={11} /> : <Feather size={11} />}
                       {absorbing === book.id ? "Lecture du livre…" : absorbed[book.id] ? "Style ajouté à Mes styles" : "Absorber ce style"}
@@ -274,8 +258,8 @@ export default function DiscoverPage() {
           {/* Copyright notice */}
           <div className="mt-8 p-4 bg-white/[0.02] border border-white/[0.04] rounded-xl">
             <p className="text-white/20 text-xs leading-relaxed">
-              <span className="text-white/40 font-medium">ℹ️ À propos des droits</span> — Les livres marqués "Domaine public" sont librement téléchargeables car leurs auteurs sont décédés depuis plus de 70 ans.
-              Les œuvres protégées par le droit d'auteur (auteurs récents) ne sont pas téléchargeables directement — redirige vers une bibliothèque légale (Open Library, Bibliothèque Nationale de France, etc.).
+              <span className="text-white/40 font-medium">ℹ️ À propos des droits</span> — Les livres marqués &quot;Domaine public&quot; sont librement téléchargeables car leurs auteurs sont décédés depuis plus de 70 ans.
+              Les œuvres protégées par le droit d&apos;auteur (auteurs récents) ne sont pas téléchargeables directement — redirige vers une bibliothèque légale (Open Library, Bibliothèque Nationale de France, etc.).
             </p>
           </div>
         </>
@@ -287,7 +271,7 @@ export default function DiscoverPage() {
           <Globe size={56} className="text-white/8 mb-5" />
           <p className="text-white/30 text-base font-medium">Explore la bibliothèque mondiale</p>
           <p className="text-white/20 text-sm mt-2 text-center max-w-sm">
-            Retrouve toutes les œuvres d'un auteur, télécharge les livres du domaine public en EPUB ou PDF
+            Retrouve toutes les œuvres d&apos;un auteur, télécharge les livres du domaine public en EPUB ou PDF
           </p>
           <div className="mt-6 grid grid-cols-2 gap-2 text-xs text-white/20">
             {["Victor Hugo", "Mahmoud Darwish", "Aimé Césaire", "Voltaire"].map(ex => (

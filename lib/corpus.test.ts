@@ -1,7 +1,7 @@
 // Lancer : node --test lib/corpus.test.ts  (Node ≥ 23, types retirés nativement)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { stripGutenberg, toParagraphs, computeStats, samplePassages, pickExcerpts } from "./corpus.ts";
+import { stripGutenberg, toParagraphs, computeStats, samplePassages, pickExcerpts, wikisourceParagraphs } from "./corpus.ts";
 
 const para = (i: number) => `Ceci est le paragraphe numéro ${i}. Il contient deux phrases\nrepliées sur plusieurs lignes comme dans Gutenberg.`;
 const body = Array.from({ length: 60 }, (_, i) => (i % 10 === 5 ? `— Réplique ${i} ? demanda-t-il.` : para(i))).join("\n\n");
@@ -42,4 +42,9 @@ test("samplePassages et pickExcerpts respectent les tailles et évitent les bord
   assert.ok(passages.every(p => p.length <= 400 * 1.6 + 1));
   const ex = pickExcerpts(ps, 300);
   assert.ok(ex.length >= 2 && ex.length <= 3);
+});
+
+test("wikisourceParagraphs garde le texte des <p>, sans balises, notes ni entités", () => {
+  const html = `<div class="headertemplate">Victor Hugo</div><p>En 1815, M.&#160;Charles-François-Bienvenu Myriel était évêque de <a href="/x">Digne</a>.<sup class="reference">[1]</sup></p><p>Court.</p>`;
+  assert.deepEqual(wikisourceParagraphs(html), ["En 1815, M. Charles-François-Bienvenu Myriel était évêque de Digne."]);
 });

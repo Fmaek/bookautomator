@@ -1,5 +1,5 @@
 ﻿"use client";
-import { useState, useEffect, useRef } from "react";
+import { useState, useRef } from "react";
 import {
   Library, BookOpen, Plus, Search, Edit3, Trash2, Send,
   TrendingUp, Eye, Tag, Upload, X, FileText, Mic, Download, RotateCcw
@@ -7,7 +7,9 @@ import {
 import Link from "next/link";
 import { getBooks, deleteBook, saveBook, saveAllBooks, newBook, type Book } from "@/lib/books";
 import { getSavedStyles, saveAllStyles } from "@/lib/styles";
+import { deleteBookIllustrations } from "@/lib/illustrations";
 import { makeBackup, parseBackup, mergeById } from "@/lib/backup";
+import { useBooks } from "@/lib/useBooks";
 
 const STATUS_STYLES: Record<string, string> = {
   "brouillon": "bg-yellow-500/20 text-yellow-300 border-yellow-500/30",
@@ -24,7 +26,7 @@ const TAG_COLORS = [
 ];
 
 export default function LibraryPage() {
-  const [books, setBooks] = useState<Book[]>([]);
+  const books = useBooks();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "brouillon" | "prêt" | "publié">("all");
   const [tagFilter, setTagFilter] = useState("");
@@ -37,7 +39,6 @@ export default function LibraryPage() {
   const backupRef = useRef<HTMLInputElement>(null);
   const [backupMsg, setBackupMsg] = useState("");
 
-  useEffect(() => { setBooks(getBooks()); }, []);
 
   /** Télécharge toute la bibliothèque (livres + styles) : la seule copie hors du navigateur. */
   const exportLibrary = () => {
@@ -62,7 +63,6 @@ export default function LibraryPage() {
       const styles = mergeById(getSavedStyles(), backup.styles, s => s.createdAt || "");
       saveAllBooks(books.items);
       saveAllStyles(styles.items);
-      setBooks(getBooks());
       setBackupMsg(`✓ Restauré : ${books.added} livre(s) ajouté(s), ${books.updated} mis à jour, ${styles.added} style(s) ajouté(s).`);
     } catch (err) {
       setBackupMsg(err instanceof Error ? err.message : "Restauration impossible.");
@@ -81,7 +81,7 @@ export default function LibraryPage() {
   const handleDelete = (id: string) => {
     if (!confirm("Supprimer ce livre définitivement ?")) return;
     deleteBook(id);
-    setBooks(getBooks());
+    void deleteBookIllustrations(id); // non bloquant, IndexedDB
   };
 
   const addTag = (bookId: string) => {
@@ -90,7 +90,6 @@ export default function LibraryPage() {
     if (!book) return;
     const tags = [...new Set([...(book.tags || []), newTag.trim()])];
     saveBook({ ...book, tags });
-    setBooks(getBooks());
     setNewTag("");
     setAddingTagFor(null);
   };
@@ -99,7 +98,6 @@ export default function LibraryPage() {
     const book = books.find(b => b.id === bookId);
     if (!book) return;
     saveBook({ ...book, tags: (book.tags || []).filter(t => t !== tag) });
-    setBooks(getBooks());
   };
 
   const handleFileImport = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -136,7 +134,6 @@ export default function LibraryPage() {
       pages: Math.round(importText.split(" ").length / 250),
       status: "brouillon",
     });
-    setBooks(getBooks());
     setShowImport(false);
     setImportTitle("");
     setImportText("");
@@ -322,11 +319,11 @@ export default function LibraryPage() {
                       <Link href={`/podcast?bookId=${book.id}`} className="p-1.5 hover:bg-pink-500/20 rounded-lg transition-colors" title="Podcast Studio">
                         <Mic size={13} className="text-pink-400/70 hover:text-pink-400" />
                       </Link>
-                      <Link href="/studio" className="p-1.5 hover:bg-white/10 rounded-lg transition-colors" title="Modifier dans Studio">
+                      <Link href={`/read/${book.id}?edit=1`} className="p-1.5 hover:bg-white/10 rounded-lg transition-colors" title="Modifier l'œuvre (chapitres, titre, personnages…)" aria-label={`Modifier ${book.title}`}>
                         <Edit3 size={13} className="text-white/40" />
                       </Link>
                       {book.status !== "publié" && (
-                        <Link href="/publish" className="p-1.5 hover:bg-white/10 rounded-lg transition-colors" title="Publier">
+                        <Link href={`/publish?bookId=${book.id}`} className="p-1.5 hover:bg-white/10 rounded-lg transition-colors" title="Publier">
                           <Send size={13} className="text-white/40" />
                         </Link>
                       )}

@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 import React, { useState, useRef, Suspense, useCallback, useEffect } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import {
@@ -6,14 +6,20 @@ import {
   ChevronRight, Loader2, CheckCircle, Plus, Trash2, Save,
   ArrowLeft, Sparkles, FileDown, AlignLeft, RefreshCw, Mic, X,
   History, Globe, MessageSquare, ArrowUp, ArrowDown, Target,
-  BarChart3, AlertTriangle, Repeat2, Send, Newspaper, Fingerprint
+  BarChart3, AlertTriangle, Repeat2, Newspaper, Fingerprint
 } from "lucide-react";
 import { saveBook, newBook, getBook, saveChapterVersion, getChapterVersions, type Book, type ChapterVersion } from "@/lib/books";
+import { saveIllustration } from "@/lib/illustrations";
 import { getSavedStyles, type SavedStyle } from "@/lib/styles";
+import { CATEGORIES } from "@/lib/categories";
 import { FICTION_STRUCTURES, NONFICTION_STRUCTURES } from "@/lib/structures";
 import { isFictionCategory, formatFor, NOVEL_GENRE_FAMILIES, POEM_FORMS } from "@/lib/genres";
 import { repeatedOpenings, chapterOpening } from "@/lib/repetition";
 import { conventionsFor } from "@/lib/bookLayout";
+import { callWrite, errorMessage } from "@/lib/api";
+import RichText from "@/components/RichText";
+
+interface ConsistencyIssue { id: number; chapter: number | null; type: string; problem: string; fix: string }
 
 type Mode = "auto" | "assisted" | "hybrid";
 
@@ -21,31 +27,6 @@ const MODES = [
   { id: "auto" as Mode, icon: Zap, label: "Mode Auto", desc: "Donne un titre → l'IA écrit tout", color: "from-purple-500 to-violet-600" },
   { id: "assisted" as Mode, icon: Edit3, label: "Mode Assisté", desc: "Tu écris, l'IA améliore et continue", color: "from-pink-500 to-rose-600" },
   { id: "hybrid" as Mode, icon: Layers, label: "Mode Hybride", desc: "Brief → Plan → Chapitres → Export", color: "from-cyan-500 to-blue-600" },
-];
-
-const CATEGORIES = [
-  "Business & Entrepreneuriat",
-  "Développement personnel",
-  "Spiritualité",
-  "Roman / Fiction",
-  "Nouvelles / Recueil",
-  "Contes & fables",
-  "Théâtre",
-  "Scénario (film / série)",
-  "BD / Roman graphique",
-  "Roman jeunesse (8-12 ans)",
-  "Young Adult (ados)",
-  "Biographie / Mémoires",
-  "Essai",
-  "Santé & Bien-être",
-  "Cuisine",
-  "Technologie",
-  "Poésie / Recueil",
-  "Développement enfants",
-  "Finance & Investissement",
-  "Livre enfant (3-8 ans)",
-  "Livre de coloriage enfant",
-  "Livre d'énigmes / Puzzles",
 ];
 
 const LANGUAGES = ["Français", "English", "Español", "Português", "Deutsch", "Italiano", "Arabic", "Wolof"];
@@ -76,6 +57,19 @@ const countPages = (chs: { content?: string }[]) =>
   Math.round(chs.reduce((acc, c) => acc + (c.content?.split(/\s+/).filter(Boolean).length || 0), 0) / 250);
 
 
+/** Fenêtre modale du Studio (au niveau du module : un composant ne doit pas être recréé à chaque rendu). */
+const Modal = ({ title: t, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) => (
+  <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+    <div className="bg-[#1a1a2e] border border-white/10 rounded-2xl w-full max-w-2xl max-h-[85vh] flex flex-col">
+      <div className="flex items-center justify-between p-5 border-b border-white/10">
+        <h3 className="text-white font-semibold">{t}</h3>
+        <button onClick={onClose} className="p-1.5 hover:bg-white/10 rounded-lg"><X size={14} className="text-white/40" /></button>
+      </div>
+      <div className="flex-1 overflow-y-auto p-5">{children}</div>
+    </div>
+  </div>
+);
+
 function StudioContent() {
   const params = useSearchParams();
   const router = useRouter();
@@ -83,7 +77,7 @@ function StudioContent() {
   const [title, setTitle] = useState(params.get("idea") || "");
   const [authorName, setAuthorName] = useState("");
   const [category, setCategory] = useState(params.get("category") || "");
-  const [description, setDescription] = useState("");
+  const [description, setDescription] = useState(params.get("description") || "");
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [generating, setGenerating] = useState(false);
   const [step, setStep] = useState<"config" | "plan" | "write" | "done">("config");
@@ -96,14 +90,6 @@ function StudioContent() {
   const [bookDescription, setBookDescription] = useState("");
   const [generatingDesc, setGeneratingDesc] = useState(false);
   const [showDescription, setShowDescription] = useState(false);
-  const [podcastIdx, setPodcastIdx] = useState<number | null>(null);
-  const [podcastContent, setPodcastContent] = useState("");
-  const [podcastScript, setPodcastScript] = useState("");
-  const [podcastEpisodeTitle, setPodcastEpisodeTitle] = useState("");
-  const [podcastTab, setPodcastTab] = useState<"plan" | "script">("plan");
-  const [podcastPlaying, setPodcastPlaying] = useState(false);
-  const podcastUtterRef = useRef<SpeechSynthesisUtterance | null>(null);
-  const [generatingPodcast, setGeneratingPodcast] = useState(false);
   // New features
   const [language, setLanguage] = useState("Français");
   const [wordTarget, setWordTarget] = useState<number>(0);
@@ -119,6 +105,10 @@ function StudioContent() {
   const [consistencyResult, setConsistencyResult] = useState("");
   const [consistencyLoading, setConsistencyLoading] = useState(false);
   const [showConsistency, setShowConsistency] = useState(false);
+  const [consistencyIssues, setConsistencyIssues] = useState<ConsistencyIssue[]>([]);
+  const [selectedFixes, setSelectedFixes] = useState<number[]>([]);
+  const [applyingFixes, setApplyingFixes] = useState(false);
+  const [fixReport, setFixReport] = useState("");
   const [duplicatesResult, setDuplicatesResult] = useState("");
   const [duplicatesLoading, setDuplicatesLoading] = useState(false);
   const [showDuplicates, setShowDuplicates] = useState(false);
@@ -130,9 +120,10 @@ function StudioContent() {
   const [newsletterLoading, setNewsletterLoading] = useState(false);
   // Saved styles integration
   const [savedStyles, setSavedStyles] = useState<SavedStyle[]>([]);
-  const [selectedStyleId, setSelectedStyleId] = useState<string>("");
+  const [selectedStyleId, setSelectedStyleId] = useState<string>(params.get("styleId") || ""); // ?styleId= : style envoyé par la page Inspiration
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- lecture initiale après montage (localStorage, URL ou serveur local, absents au rendu serveur)
   useEffect(() => { setSavedStyles(getSavedStyles()); }, []);
 
   const selectedStyle = savedStyles.find(s => s.id === selectedStyleId);
@@ -178,7 +169,8 @@ function StudioContent() {
   const updateNovelTwist = (i: number, val: string) => setNovelTwists(prev => prev.map((t, j) => j === i ? val : t));
 
   // ── Illustration generator ────────────────────────────────────────────────
-  const fetchIllustration = async (subject: string, seed?: number): Promise<string | null> => {
+  // bookId connu → l'image est aussi sauvegardée (IndexedDB) pour la version livre et l'EPUB.
+  const fetchIllustration = async (subject: string, seed?: number, bookId?: string | null, idx?: number): Promise<string | null> => {
     const type = isColoring ? "coloriage" : isKids ? "enfant" : "enigme";
     const s = seed ?? Math.floor(Math.random() * 99999);
     const styleKey = imageStyle || (isColoring ? "traits-epais" : isKids ? "aquarelle" : "enigme-simple");
@@ -187,6 +179,7 @@ function StudioContent() {
       const res = await fetch(url);
       if (!res.ok) return null;
       const blob = await res.blob();
+      if (bookId && idx !== undefined) void saveIllustration(bookId, idx, blob);
       return URL.createObjectURL(blob);
     } catch {
       return null;
@@ -319,7 +312,7 @@ function StudioContent() {
       // Generate illustration in background (non-blocking)
       if (withImages || isColoring) {
         const chapIdx = i;
-        fetchIllustration(chapters[i].title, chapIdx * 7 + 13).then(url => {
+        fetchIllustration(chapters[i].title, chapIdx * 7 + 13, book.id, chapIdx).then(url => {
           setChapters(prev => {
             const next = [...prev];
             next[chapIdx] = { ...next[chapIdx], imageUrl: url || undefined, generatingImage: false };
@@ -347,8 +340,25 @@ function StudioContent() {
     setStep("done");
   };
 
-  const saveCurrentBook = useCallback(() => {
-    if (!title || chapters.length === 0) return;
+  // ?bookId=… (Bibliothèque, Tableau de bord) : rouvre le livre enregistré pour le modifier.
+  // shortcut: les illustrations déjà sauvegardées ne sont pas rechargées ici (la liseuse les affiche) ; à ajouter si besoin.
+  useEffect(() => {
+    const id = params.get("bookId");
+    const b = id ? getBook(id) : null;
+    if (!b) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- synchronise le formulaire quand l'élément choisi change
+    setCurrentBookId(b.id);
+    setTitle(b.title);
+    setCategory(b.category);
+    setAuthorName(b.authorName || "");
+    setBookDescription(b.description || "");
+    setChapters(b.chapters.map(c => ({ title: c.title, content: c.content, part: c.part, status: c.content.trim() ? "done" : "pending" })));
+    setStep("done");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chargement unique à l'ouverture
+  }, []);
+
+  const saveCurrentBook = useCallback((): string | null => {
+    if (!title || chapters.length === 0) return null;
     const id = currentBookId || Date.now().toString();
     setCurrentBookId(id);
     // Fusion avec l'existant : ne pas écraser couverture, plateformes, ventes, tags…
@@ -362,23 +372,34 @@ function StudioContent() {
       chapters: chapters.map(c => ({ title: c.title, content: c.content, part: c.part })),
       authorName: authorName.trim() || existing.authorName,
       genre: isNovel ? novelGenre : existing.genre,
+      description: bookDescription || existing.description,
       updatedAt: new Date().toISOString(),
     };
     try {
       saveBook(book);
     } catch (e) {
       alert(e instanceof Error ? e.message : "Sauvegarde impossible.");
-      return;
+      return null;
     }
+    // Illustrations générées avant la première sauvegarde (livre sans id) : on les persiste maintenant.
+    chapters.forEach((c, i) => {
+      if (c.imageUrl?.startsWith("blob:")) fetch(c.imageUrl).then(r => r.blob()).then(b => saveIllustration(id, i, b)).catch(() => {});
+    });
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
-  }, [title, category, chapters, currentBookId, step]);
+    return id;
+  }, [title, category, chapters, currentBookId, step, authorName, isNovel, novelGenre, bookDescription]);
 
   const updateChapterContent = (idx: number, content: string) => {
     setChapters(prev => prev.map((c, i) => i === idx ? { ...c, content } : c));
   };
 
   const regenerateChapter = async (idx: number) => {
+    // Ce qui ne plaît pas : transmis à l'IA (sinon elle réécrit sous un autre angle).
+    const instruction = window.prompt(
+      `Régénérer « ${chapters[idx].title} ».\nQu'est-ce qui ne te plaît pas ? (facultatif : ton, rythme, trop long, plus de dialogues…)`, "");
+    if (instruction === null) return; // annulé
+    const previous = chapters[idx].content;
     setRegenIdx(idx);
     setChapters(prev => prev.map((c, i) => i === idx ? { ...c, status: "writing" as const } : c));
     try {
@@ -402,6 +423,7 @@ function StudioContent() {
         categoryFocus,
         categorySubStyles,
         styleBrief,
+        instruction: instruction.trim(),
       };
       if (isNovel) {
         regenPayload.novelBible = novelBible;
@@ -413,104 +435,46 @@ function StudioContent() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(regenPayload),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.content) throw new Error(data.error || `HTTP ${res.status}`);
+      // L'ancienne version reste dans l'historique du chapitre, et le livre sauvegardé est mis à jour.
+      if (currentBookId && previous) saveChapterVersion(currentBookId, idx, previous, "Avant régénération");
       setChapters(prev => prev.map((c, i) => i === idx
-        ? { ...c, content: data.content || c.content, status: "done" as const, generatingImage: (withImages || isColoring) ? true : c.generatingImage }
+        ? { ...c, content: data.content, status: "done" as const, generatingImage: (withImages || isColoring) ? true : c.generatingImage }
         : c
       ));
+      const saved = currentBookId ? getBook(currentBookId) : null;
+      if (saved?.chapters[idx]) {
+        try {
+          saveBook({ ...saved, chapters: saved.chapters.map((c, i) => i === idx ? { ...c, content: data.content } : c), updatedAt: new Date().toISOString() });
+        } catch (e) { alert(e instanceof Error ? e.message : "Sauvegarde impossible."); }
+      }
       // Regenerate illustration too if enabled
       if (withImages || isColoring) {
         const chTitle = chapters[idx].title;
-        fetchIllustration(chTitle, Math.floor(Math.random() * 99999)).then(url => {
+        fetchIllustration(chTitle, Math.floor(Math.random() * 99999), currentBookId, idx).then(url => {
           setChapters(prev => prev.map((c, i) => i === idx ? { ...c, imageUrl: url || undefined, generatingImage: false } : c));
         });
       }
-    } catch {
+    } catch (e) {
       setChapters(prev => prev.map((c, i) => i === idx ? { ...c, status: "done" as const } : c));
+      alert(`Régénération impossible : ${e instanceof Error ? e.message : "erreur inconnue"}. Le texte précédent est conservé.`);
     }
     setRegenIdx(null);
     setEditingChapter(idx);
-  };
-
-  const generatePodcast = async (idx: number) => {
-    setGeneratingPodcast(true);
-    setPodcastIdx(idx);
-    setPodcastContent("");
-    setPodcastScript("");
-    setPodcastEpisodeTitle("");
-    setPodcastTab("plan");
-    if (typeof window !== "undefined") window.speechSynthesis?.cancel();
-    setPodcastPlaying(false);
-    try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "podcast",
-          bookTitle: title,
-          chapterTitle: chapters[idx].title,
-          chapterIndex: idx + 1,
-          content: chapters[idx].content,
-          mode: "chapter",
-        }),
-      });
-      const data = await res.json() as { podcast?: string; script?: string; episodeTitle?: string };
-      setPodcastContent(data.podcast || "");
-      setPodcastScript(data.script || "");
-      setPodcastEpisodeTitle(data.episodeTitle || chapters[idx].title);
-    } catch {
-      setPodcastContent("Erreur lors de la génération. Réessaie.");
-    }
-    setGeneratingPodcast(false);
-  };
-
-  const podcastSpeak = () => {
-    if (!podcastScript) return;
-    window.speechSynthesis.cancel();
-    const text = podcastScript.replace(/\[PAUSE\]/g, "...").replace(/\[EMPHASE\]/g, "");
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = "fr-FR";
-    utter.rate = 0.92;
-    utter.pitch = 1.0;
-    utter.onend = () => setPodcastPlaying(false);
-    utter.onerror = () => setPodcastPlaying(false);
-    podcastUtterRef.current = utter;
-    window.speechSynthesis.speak(utter);
-    setPodcastPlaying(true);
-  };
-
-  const podcastStop = () => {
-    window.speechSynthesis.cancel();
-    setPodcastPlaying(false);
-  };
-
-  const downloadPodcastScript = () => {
-    if (!podcastScript) return;
-    const blob = new Blob([podcastScript], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `podcast-script-${(podcastEpisodeTitle || "episode").replace(/[^a-z0-9]/gi, "-").toLowerCase()}.txt`;
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   const continueChapter = async (idx: number) => {
     if (!chapters[idx]?.content) return;
     setContinueLoading(true);
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "continue", bookTitle: title, chapterTitle: chapters[idx].title, existingContent: chapters[idx].content, instruction: continueInstruction, style: writingStyle, language }),
-      });
-      const data = await res.json();
+      const data = await callWrite<Record<string, string | undefined>>({ action: "continue", bookTitle: title, chapterTitle: chapters[idx].title, existingContent: chapters[idx].content, instruction: continueInstruction, style: writingStyle, language });
       if (data.continuation) {
         const updated = chapters[idx].content + "\n\n" + data.continuation;
         updateChapterContent(idx, updated);
         if (currentBookId) saveChapterVersion(currentBookId, idx, chapters[idx].content, "Avant continuation");
       }
-    } catch { }
+    } catch (e) { alert(`Continuation impossible : ${errorMessage(e)}`); }
     setContinueLoading(false);
     setContinueIdx(null);
     setContinueInstruction("");
@@ -520,19 +484,14 @@ function StudioContent() {
     if (!dialogueParagraph || !dialogueInstruction) return;
     setDialogueLoading(true);
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "dialogue", bookTitle: title, paragraph: dialogueParagraph, instruction: dialogueInstruction }),
-      });
-      const data = await res.json();
+      const data = await callWrite<Record<string, string | undefined>>({ action: "dialogue", bookTitle: title, paragraph: dialogueParagraph, instruction: dialogueInstruction });
       if (data.result && dialogueIdx !== null) {
         if (currentBookId) saveChapterVersion(currentBookId, dialogueIdx, chapters[dialogueIdx].content, "Avant dialogue IA");
         const updated = chapters[dialogueIdx].content.replace(dialogueParagraph, data.result);
         updateChapterContent(dialogueIdx, updated === chapters[dialogueIdx].content ? chapters[dialogueIdx].content + "\n\n" + data.result : updated);
         setDialogueParagraph(data.result);
       }
-    } catch { }
+    } catch (e) { alert(`Dialogue IA impossible : ${errorMessage(e)}`); }
     setDialogueLoading(false);
   };
 
@@ -553,16 +512,49 @@ function StudioContent() {
     if (chapters.length < 2) return;
     setConsistencyLoading(true);
     setShowConsistency(true);
+    setConsistencyIssues([]);
+    setSelectedFixes([]);
+    setFixReport("");
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "consistency", bookTitle: title, chapters: chapters.map(c => ({ title: c.title, content: c.content })) }),
-      });
-      const data = await res.json();
-      setConsistencyResult(data.consistency || "");
-    } catch { setConsistencyResult("Erreur lors de l'analyse."); }
+      const data = await callWrite<{ score: number | null; summary: string; issues: ConsistencyIssue[] }>(
+        { action: "consistency", bookTitle: title, chapters: chapters.map(c => ({ title: c.title, content: c.content })) });
+      setConsistencyResult(`${data.score !== null ? `Cohérence : ${data.score}/10. ` : ""}${data.summary || ""}${data.issues.length ? "" : "\nAucun problème détecté."}`);
+      setConsistencyIssues(data.issues);
+      setSelectedFixes(data.issues.filter(i => i.chapter !== null).map(i => i.id));
+    } catch (e) { setConsistencyResult(`Analyse impossible : ${errorMessage(e)}`); }
     setConsistencyLoading(false);
+  };
+
+  /** Réécrit chaque chapitre concerné en n'appliquant que les correctifs cochés. */
+  const applySelectedFixes = async () => {
+    const chosen = consistencyIssues.filter(i => selectedFixes.includes(i.id) && i.chapter !== null);
+    const byChapter = new Map<number, string[]>();
+    chosen.forEach(i => byChapter.set(i.chapter! - 1, [...(byChapter.get(i.chapter! - 1) || []), i.fix]));
+    setApplyingFixes(true);
+    setFixReport("");
+    let done = 0;
+    const failures: string[] = [];
+    for (const [idx, fixes] of byChapter) {
+      const ch = chapters[idx];
+      if (!ch?.content) continue;
+      try {
+        const data = await callWrite<{ content: string }>({ action: "apply_fixes", bookTitle: title, chapterTitle: ch.title, content: ch.content, fixes });
+        if (currentBookId) saveChapterVersion(currentBookId, idx, ch.content, "Avant correction de cohérence");
+        setChapters(prev => prev.map((c, i) => i === idx ? { ...c, content: data.content } : c));
+        const saved = currentBookId ? getBook(currentBookId) : null;
+        if (saved?.chapters[idx]) saveBook({ ...saved, chapters: saved.chapters.map((c, i) => i === idx ? { ...c, content: data.content } : c), updatedAt: new Date().toISOString() });
+        done++;
+      } catch (e) {
+        failures.push(`chapitre ${idx + 1} (${errorMessage(e)})`);
+      }
+    }
+    setApplyingFixes(false);
+    const fixedIds = chosen.filter(i => !failures.some(f => f.startsWith(`chapitre ${i.chapter} `))).map(i => i.id);
+    setConsistencyIssues(prev => prev.filter(i => !fixedIds.includes(i.id)));
+    setSelectedFixes([]);
+    setFixReport(failures.length
+      ? `${done} chapitre(s) corrigé(s). Échec : ${failures.join(", ")}.`
+      : `✓ ${done} chapitre(s) corrigé(s). Les anciennes versions sont dans l'historique de chaque chapitre.`);
   };
 
   const checkDuplicates = async () => {
@@ -571,14 +563,9 @@ function StudioContent() {
     setDuplicatesLoading(true);
     setShowDuplicates(true);
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "duplicates", bookTitle: title, content: fullText }),
-      });
-      const data = await res.json();
+      const data = await callWrite<Record<string, string | undefined>>({ action: "duplicates", bookTitle: title, content: fullText });
       setDuplicatesResult(data.duplicates || "");
-    } catch { setDuplicatesResult("Erreur lors de l'analyse."); }
+    } catch (e) { setDuplicatesResult(`Erreur lors de l'analyse : ${errorMessage(e)}`); }
     setDuplicatesLoading(false);
   };
 
@@ -586,14 +573,9 @@ function StudioContent() {
     setBooktokLoading(true);
     setShowBooktok(true);
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "booktok", bookTitle: title, category, description }),
-      });
-      const data = await res.json();
+      const data = await callWrite<Record<string, string | undefined>>({ action: "booktok", bookTitle: title, category, description: description || bookDescription });
       setBooktokContent(data.booktok || "");
-    } catch { setBooktokContent("Erreur."); }
+    } catch (e) { setBooktokContent(`Erreur : ${errorMessage(e)}`); }
     setBooktokLoading(false);
   };
 
@@ -602,14 +584,9 @@ function StudioContent() {
     setNewsletterIdx(idx);
     setNewsletterContent("");
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "newsletter", bookTitle: title, chapterTitle: chapters[idx].title, chapterContent: chapters[idx].content }),
-      });
-      const data = await res.json();
+      const data = await callWrite<Record<string, string | undefined>>({ action: "newsletter", bookTitle: title, chapterTitle: chapters[idx].title, chapterContent: chapters[idx].content });
       setNewsletterContent(data.newsletter || "");
-    } catch { setNewsletterContent("Erreur."); }
+    } catch (e) { setNewsletterContent(`Erreur : ${errorMessage(e)}`); }
     setNewsletterLoading(false);
   };
 
@@ -627,14 +604,9 @@ function StudioContent() {
     if (!assistedText.trim()) return;
     setGenerating(true);
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "improve", text: assistedText }),
-      });
-      const data = await res.json();
+      const data = await callWrite<Record<string, string | undefined>>({ action: "improve", text: assistedText });
       setAssistedText(data.improved || assistedText);
-    } catch { }
+    } catch (e) { alert(`Amélioration impossible : ${errorMessage(e)}`); }
     setGenerating(false);
   };
 
@@ -643,32 +615,17 @@ function StudioContent() {
     setGeneratingDesc(true);
     const preview = chapters.slice(0, 4).map(c => c.title).join(", ");
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "description", title, category, chaptersPreview: preview }),
-      });
-      const data = await res.json();
+      const data = await callWrite<Record<string, string | undefined>>({ action: "description", title, category, chaptersPreview: preview });
       setBookDescription(data.description || "");
       setShowDescription(true);
-    } catch { }
+      const savedBook = currentBookId ? getBook(currentBookId) : null;
+      if (savedBook && data.description) saveBook({ ...savedBook, description: data.description, updatedAt: new Date().toISOString() });
+    } catch (e) { alert(`Description impossible : ${errorMessage(e)}`); }
     setGeneratingDesc(false);
   };
 
   const inputClass = "w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white placeholder-white/30 text-sm focus:outline-none focus:border-purple-500/50";
   const selectClass = "w-full bg-[#111] border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-purple-500/50";
-
-  const Modal = ({ title: t, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) => (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-      <div className="bg-[#1a1a2e] border border-white/10 rounded-2xl w-full max-w-2xl max-h-[85vh] flex flex-col">
-        <div className="flex items-center justify-between p-5 border-b border-white/10">
-          <h3 className="text-white font-semibold">{t}</h3>
-          <button onClick={onClose} className="p-1.5 hover:bg-white/10 rounded-lg"><X size={14} className="text-white/40" /></button>
-        </div>
-        <div className="flex-1 overflow-y-auto p-5">{children}</div>
-      </div>
-    </div>
-  );
 
   return (
     <div className="p-4 md:p-8 min-h-screen">
@@ -783,15 +740,36 @@ function StudioContent() {
               <p className="text-white/40 text-sm">Analyse en cours...</p>
             </div>
           ) : (
-            <>
-              <pre className="text-white/80 text-sm leading-relaxed whitespace-pre-wrap font-sans">{consistencyResult}</pre>
-              {consistencyResult && (
-                <button onClick={() => navigator.clipboard.writeText(consistencyResult)}
-                  className="mt-4 flex items-center gap-2 px-4 py-2 bg-violet-500/20 hover:bg-violet-500/30 text-violet-300 rounded-xl text-sm transition-colors">
-                  <Copy size={13} /> Copier
-                </button>
+            <div className="space-y-3">
+              {consistencyResult && <p className="text-white/70 text-sm whitespace-pre-wrap">{consistencyResult}</p>}
+              {consistencyIssues.length > 0 && (
+                <>
+                  <p className="text-white/40 text-xs">Coche les correctifs à appliquer : chaque chapitre concerné est réécrit en ne changeant que ces points (l&apos;ancienne version reste dans l&apos;historique).</p>
+                  <ul className="space-y-2 max-h-[50vh] overflow-y-auto">
+                    {consistencyIssues.map(issue => (
+                      <li key={issue.id} className="p-3 rounded-xl border border-white/10 bg-white/[0.02]">
+                        <label className="flex gap-3 cursor-pointer">
+                          <input type="checkbox" className="mt-1 accent-violet-500" disabled={issue.chapter === null || applyingFixes}
+                            checked={selectedFixes.includes(issue.id)}
+                            onChange={() => setSelectedFixes(prev => prev.includes(issue.id) ? prev.filter(x => x !== issue.id) : [...prev, issue.id])} />
+                          <span className="text-sm">
+                            <span className="text-violet-300 text-xs">{issue.chapter ? `Chapitre ${issue.chapter} — ${chapters[issue.chapter - 1]?.title || ""}` : "Tout le livre (conseil, non applicable automatiquement)"}{issue.type ? ` · ${issue.type}` : ""}</span>
+                            <span className="block text-white/80 mt-0.5">{issue.problem}</span>
+                            <span className="block text-emerald-300/80 mt-0.5">→ {issue.fix}</span>
+                          </span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                  <button onClick={applySelectedFixes} disabled={applyingFixes || selectedFixes.length === 0}
+                    className="flex items-center gap-2 px-4 py-2 bg-violet-500 hover:bg-violet-600 disabled:opacity-40 text-white rounded-xl text-sm font-medium transition-colors">
+                    {applyingFixes ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle size={14} />}
+                    {applyingFixes ? "Correction en cours…" : `Appliquer la sélection (${selectedFixes.length})`}
+                  </button>
+                </>
               )}
-            </>
+              {fixReport && <p className={`text-xs ${fixReport.startsWith("✓") ? "text-emerald-400" : "text-red-300"}`}>{fixReport}</p>}
+            </div>
           )}
         </Modal>
       )}
@@ -806,7 +784,7 @@ function StudioContent() {
             </div>
           ) : (
             <>
-              <pre className="text-white/80 text-sm leading-relaxed whitespace-pre-wrap font-sans">{duplicatesResult}</pre>
+              <RichText text={duplicatesResult} />
               {duplicatesResult && (
                 <button onClick={() => navigator.clipboard.writeText(duplicatesResult)}
                   className="mt-4 flex items-center gap-2 px-4 py-2 bg-orange-500/20 hover:bg-orange-500/30 text-orange-300 rounded-xl text-sm transition-colors">
@@ -855,123 +833,6 @@ function StudioContent() {
             className="mt-4 flex items-center gap-2 px-4 py-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 rounded-xl text-sm transition-colors">
             <Copy size={13} /> Copier tout
           </button>
-        </div>
-      )}
-
-      {/* Podcast modal */}
-      {podcastIdx !== null && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-[#13111e] border border-white/10 rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl">
-
-            {/* Header */}
-            <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-pink-500 to-rose-600 flex items-center justify-center flex-shrink-0">
-                  <Mic size={14} className="text-white" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="text-white font-semibold text-sm leading-tight">Studio Podcast</h3>
-                  <p className="text-white/40 text-xs truncate">{podcastEpisodeTitle || (podcastIdx !== null && chapters[podcastIdx] ? chapters[podcastIdx].title : "")}</p>
-                </div>
-              </div>
-              <button onClick={() => { podcastStop(); setPodcastIdx(null); setPodcastContent(""); setPodcastScript(""); }}
-                className="p-1.5 hover:bg-white/10 rounded-lg transition-colors flex-shrink-0">
-                <X size={15} className="text-white/40" />
-              </button>
-            </div>
-
-            {/* Tabs */}
-            {!generatingPodcast && (podcastContent || podcastScript) && (
-              <div className="flex gap-1 px-5 pt-4 pb-0">
-                <button onClick={() => setPodcastTab("plan")}
-                  className={`px-4 py-1.5 rounded-lg text-xs font-medium transition-colors ${podcastTab === "plan" ? "bg-pink-500/20 text-pink-300" : "text-white/40 hover:text-white/60"}`}>
-                  📋 Plan épisode
-                </button>
-                <button onClick={() => setPodcastTab("script")}
-                  className={`px-4 py-1.5 rounded-lg text-xs font-medium transition-colors ${podcastTab === "script" ? "bg-pink-500/20 text-pink-300" : "text-white/40 hover:text-white/60"}`}>
-                  🎙️ Script complet
-                </button>
-              </div>
-            )}
-
-            {/* Content area */}
-            <div className="flex-1 overflow-y-auto p-5">
-              {generatingPodcast ? (
-                <div className="flex flex-col items-center justify-center py-14 gap-4">
-                  <div className="relative">
-                    <div className="w-14 h-14 rounded-full bg-pink-500/10 flex items-center justify-center">
-                      <Mic size={22} className="text-pink-400" />
-                    </div>
-                    <div className="absolute inset-0 rounded-full border-2 border-pink-500/30 animate-ping" />
-                  </div>
-                  <p className="text-white/70 text-sm font-medium">Génération plan + script en cours…</p>
-                  <p className="text-white/30 text-xs">Plan détaillé + script word-for-word</p>
-                </div>
-              ) : podcastTab === "plan" ? (
-                <pre className="text-white/80 text-sm leading-relaxed whitespace-pre-wrap font-sans">{podcastContent}</pre>
-              ) : (
-                <div>
-                  {podcastScript ? (
-                    <div>
-                      <div className="flex items-center gap-2 mb-4 p-3 bg-pink-500/10 border border-pink-500/20 rounded-xl">
-                        <div className={`w-2 h-2 rounded-full ${podcastPlaying ? "bg-pink-400 animate-pulse" : "bg-white/20"}`} />
-                        <span className="text-pink-300 text-xs font-medium">{podcastPlaying ? "Lecture en cours…" : "Script prêt à lire"}</span>
-                      </div>
-                      <pre className="text-white/80 text-sm leading-relaxed whitespace-pre-wrap font-sans">{podcastScript}</pre>
-                    </div>
-                  ) : (
-                    <p className="text-white/30 text-sm text-center py-8">Script non disponible</p>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Audio player + actions */}
-            {!generatingPodcast && (podcastContent || podcastScript) && (
-              <div className="p-4 border-t border-white/10 space-y-3">
-
-                {/* Audio controls */}
-                {podcastScript && (
-                  <div className="flex items-center gap-3 p-3 bg-white/[0.03] border border-white/[0.06] rounded-xl">
-                    <div className="flex items-center gap-2">
-                      {!podcastPlaying ? (
-                        <button onClick={podcastSpeak}
-                          className="flex items-center gap-2 px-4 py-2 bg-pink-500 hover:bg-pink-600 text-white rounded-lg text-xs font-semibold transition-colors">
-                          <Play size={12} fill="white" /> Écouter
-                        </button>
-                      ) : (
-                        <button onClick={podcastStop}
-                          className="flex items-center gap-2 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold transition-colors">
-                          ⏹ Stop
-                        </button>
-                      )}
-                    </div>
-                    <div className="text-white/30 text-xs">
-                      {podcastPlaying ? "Voix de synthèse • fr-FR" : "Lecture audio via synthèse vocale"}
-                    </div>
-                  </div>
-                )}
-
-                {/* Copy / Download / Close */}
-                <div className="flex items-center gap-2">
-                  <button onClick={() => navigator.clipboard.writeText(podcastTab === "plan" ? podcastContent : podcastScript)}
-                    className="flex items-center gap-2 px-3 py-2 bg-pink-500/15 hover:bg-pink-500/25 text-pink-300 rounded-lg text-xs transition-colors">
-                    <Copy size={12} /> Copier {podcastTab === "plan" ? "plan" : "script"}
-                  </button>
-                  {podcastScript && (
-                    <button onClick={downloadPodcastScript}
-                      className="flex items-center gap-2 px-3 py-2 bg-white/[0.05] hover:bg-white/10 text-white/60 rounded-lg text-xs transition-colors">
-                      <FileDown size={12} /> Télécharger .txt
-                    </button>
-                  )}
-                  <button onClick={() => { podcastStop(); setPodcastIdx(null); setPodcastContent(""); setPodcastScript(""); }}
-                    className="px-3 py-2 bg-white/[0.04] hover:bg-white/10 text-white/40 rounded-lg text-xs transition-colors ml-auto">
-                    Fermer
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
         </div>
       )}
 
@@ -1026,7 +887,7 @@ function StudioContent() {
                   </select>
                 </div>
               </div>
-              {(isPoem || showAdvanced) && (<>
+              {(isPoem || showAdvanced || selectedStyleId) && (<>
               <div>
                 <label className="text-white/60 text-sm mb-2 block">
                   {isPoem ? "Genre(s) poétique(s)" : isNovel ? "Style(s) narratif(s)" : "Style(s) d'écriture"}
@@ -1071,10 +932,10 @@ function StudioContent() {
                   })}
                 </div>
                 {categorySubStyles.length > 1 && (
-                  <p className="text-purple-400/60 text-xs mt-2">✨ L'IA va fusionner ces styles en une voix unique et cohérente</p>
+                  <p className="text-purple-400/60 text-xs mt-2">✨ L&apos;IA va fusionner ces styles en une voix unique et cohérente</p>
                 )}
                 {showAdvanced && <div className="mt-3">
-                  <label className="text-white/50 text-xs mb-1.5 block">Brief d'écriture (optionnel) — décris ton style en tes propres mots</label>
+                  <label className="text-white/50 text-xs mb-1.5 block">Brief d&apos;écriture (optionnel) — décris ton style en tes propres mots</label>
                   <textarea
                     value={styleBrief}
                     onChange={e => setStyleBrief(e.target.value)}
@@ -1083,7 +944,7 @@ function StudioContent() {
                     className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:outline-none placeholder-white/20 resize-none"
                   />
                 </div>}
-                {showAdvanced && savedStyles.length > 0 && (
+                {(showAdvanced || selectedStyleId) && savedStyles.length > 0 && (
                   <div className="mt-3">
                     <label className="text-white/40 text-xs mb-1.5 flex items-center gap-1.5 block">
                       <Fingerprint size={11} className="text-pink-400" /> Mon style cloné (Tone Cloner)
@@ -1520,9 +1381,9 @@ function StudioContent() {
                       <span className="text-white text-sm font-medium flex-1">{ch.title}</span>
                       {ch.status === "done" && (
                         <div className="flex items-center gap-1">
-                          <button onClick={e => { e.stopPropagation(); generatePodcast(i); }}
-                            className="p-1 hover:bg-white/10 rounded-lg transition-colors" title="Podcast">
-                            <Mic size={11} className={`text-white/30 hover:text-pink-400 ${generatingPodcast && podcastIdx === i ? "animate-pulse text-pink-400" : ""}`} />
+                          <button onClick={e => { e.stopPropagation(); const id = saveCurrentBook(); if (id) router.push(`/podcast?bookId=${id}&chapter=${i}`); }}
+                            className="p-1 hover:bg-white/10 rounded-lg transition-colors" title="Podcast de ce chapitre (ouvre le Podcast Studio)">
+                              <Mic size={11} className="text-white/30 hover:text-pink-400" />
                           </button>
                           <button onClick={e => { e.stopPropagation(); generateNewsletter(i); }}
                             className="p-1 hover:bg-white/10 rounded-lg transition-colors" title="Newsletter">
@@ -1603,7 +1464,7 @@ function StudioContent() {
                             <button onClick={() => {
                               const idx = chapters.indexOf(ch);
                               setChapters(prev => { const n = [...prev]; n[idx] = {...n[idx], generatingImage: true, imageUrl: undefined}; return n; });
-                              fetchIllustration(ch.title, Math.floor(Math.random() * 99999)).then(url => {
+                              fetchIllustration(ch.title, Math.floor(Math.random() * 99999), currentBookId, idx).then(url => {
                                 setChapters(prev => { const n = [...prev]; n[idx] = {...n[idx], imageUrl: url || undefined, generatingImage: false}; return n; });
                               });
                             }} className="p-1.5 bg-black/60 hover:bg-black/80 text-white/70 rounded-lg transition-colors text-xs" title="Regénérer l'image">

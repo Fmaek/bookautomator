@@ -1,17 +1,17 @@
 ﻿"use client";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Network, Sparkles, Loader2, Copy, Download } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
 import { callWrite, errorMessage } from "@/lib/api";
+import RichText from "@/components/RichText";
+import { useBooks } from "@/lib/useBooks";
 
 export default function IpExpansionPage() {
-  const [books, setBooks] = useState<Book[]>([]);
+  const books = useBooks();
   const [selectedId, setSelectedId] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState("");
 
-  useEffect(() => { setBooks(getBooks()); }, []);
 
   const book = books.find(b => b.id === selectedId);
 
@@ -92,7 +92,7 @@ export default function IpExpansionPage() {
             )}
 
             <div className="p-4 bg-white/[0.02] border border-white/[0.05] rounded-xl">
-              <p className="text-white/40 text-xs leading-relaxed">L'IA va créer un plan d'expansion complet avec revenus estimés, effort de création et priorité pour chaque produit dérivé sur 4 phases.</p>
+              <p className="text-white/40 text-xs leading-relaxed">L&apos;IA va créer un plan d&apos;expansion complet avec revenus estimés, effort de création et priorité pour chaque produit dérivé sur 4 phases.</p>
             </div>
 
             <button onClick={generate} disabled={loading || !book}
@@ -108,7 +108,7 @@ export default function IpExpansionPage() {
           {result ? (
             <>
               <div className="flex items-center justify-between mb-4">
-                <h3 className="text-white font-semibold text-sm">Plan d'expansion IP</h3>
+                <h3 className="text-white font-semibold text-sm">Plan d&apos;expansion IP</h3>
                 <div className="flex gap-2">
                   <button onClick={() => navigator.clipboard.writeText(result)}
                     className="flex items-center gap-1.5 px-3 py-1.5 bg-white/5 hover:bg-white/10 text-white/50 rounded-lg text-xs">
@@ -121,13 +121,13 @@ export default function IpExpansionPage() {
                 </div>
               </div>
               <div className="overflow-y-auto max-h-[65vh]">
-                <pre className="text-white/70 text-sm leading-relaxed whitespace-pre-wrap font-sans">{result}</pre>
+                <RichText text={result} />
               </div>
             </>
           ) : (
             <div className="flex flex-col items-center justify-center h-full py-20">
               <Network size={56} className="text-white/10 mb-4" />
-              <p className="text-white/30 text-sm">Le plan d'expansion apparaîtra ici</p>
+              <p className="text-white/30 text-sm">Le plan d&apos;expansion apparaîtra ici</p>
               <p className="text-white/20 text-xs mt-1">16+ produits dérivés avec revenus estimés</p>
             </div>
           )}

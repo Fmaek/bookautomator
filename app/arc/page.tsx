@@ -1,8 +1,8 @@
 "use client";
-import { useState, useEffect, useRef } from "react";
+import { useState, useRef } from "react";
 import { Activity, Sparkles, Loader2, TrendingUp, AlertTriangle, RotateCcw, Zap, ChevronDown, ChevronUp } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
 import { callWrite, errorMessage } from "@/lib/api";
+import { useBooks } from "@/lib/useBooks";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface ArcEntry {
@@ -183,7 +183,7 @@ function ArcChart({ arcs, onHover }: { arcs: ArcEntry[]; onHover: (i: number | n
 
 // ── Main page ──────────────────────────────────────────────────────────────────
 export default function ArcPage() {
-  const [books, setBooks] = useState<Book[]>([]);
+  const books = useBooks();
   const [selectedId, setSelectedId] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -204,7 +204,6 @@ export default function ArcPage() {
     }
   };
 
-  useEffect(() => { setBooks(getBooks()); }, []);
   const book = books.find(b => b.id === selectedId);
 
   const analyze = async () => {

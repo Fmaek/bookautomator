@@ -3,6 +3,7 @@ import { use, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Loader2, Printer, Sparkles } from "lucide-react";
 import { getBook, saveBook, type Book } from "@/lib/books";
+import { getBookIllustrations, blobToDataUrl } from "@/lib/illustrations";
 import { renderBookHtml, conventionsFor, frontTitle, TRIM_SIZES, type TrimSize } from "@/lib/bookLayout";
 
 /** Version « vrai livre » : pages réelles (Paged.js), folios, pages liminaires selon le type d'œuvre. */
@@ -13,17 +14,28 @@ export default function BookPrintPage({ params }: { params: Promise<{ id: string
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState("");
   const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const [images, setImages] = useState<(string | null)[]>([]);
 
   useEffect(() => {
     const b = getBook(id);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- lecture initiale après montage (localStorage, URL ou serveur local, absents au rendu serveur)
     setBook(b);
     if (b) document.title = `${b.title} — version livre`;
+    if (!b) return;
+    let cancelled = false;
+    // Illustrations sauvegardées (IndexedDB) → data URL, seul format accepté dans l'iframe srcDoc.
+    getBookIllustrations(id, b.chapters.length)
+      .then(blobs => Promise.all(blobs.map(bl => bl ? blobToDataUrl(bl) : null)))
+      .then(urls => { if (!cancelled) setImages(urls); })
+      .catch(() => {});
+    return () => { cancelled = true; };
   }, [id]);
 
   const html = useMemo(() => book ? renderBookHtml(
-    { title: book.title, category: book.category, authorName: book.authorName, genre: book.genre, frontMatter: book.frontMatter, chapters: book.chapters },
+    { title: book.title, category: book.category, authorName: book.authorName, genre: book.genre, frontMatter: book.frontMatter,
+      chapters: book.chapters.map((c, i) => images[i] ? { ...c, imageUrl: images[i]! } : c) },
     { trim },
-  ) : "", [book, trim]);
+  ) : "", [book, trim, images]);
 
   if (book === undefined) return <p className="p-8 text-white/40">Mise en page…</p>;
   if (book === null) return <p className="p-8 text-white/60">Livre introuvable dans ta bibliothèque.</p>;
@@ -80,7 +92,7 @@ export default function BookPrintPage({ params }: { params: Promise<{ id: string
       </div>
       {error && <p className="px-3 py-1.5 text-xs text-red-700 bg-red-100">{error}</p>}
       {/* key : un nouveau format relance la pagination complète */}
-      <iframe key={trim + (book.frontMatter?.length || 0)} ref={frameRef} srcDoc={html} title="Version livre" className="flex-1 w-full border-0" />
+      <iframe key={trim + (book.frontMatter?.length || 0) + ":" + images.filter(Boolean).length} ref={frameRef} srcDoc={html} title="Version livre" className="flex-1 w-full border-0" />
     </div>
   );
 }

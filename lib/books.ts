@@ -52,9 +52,14 @@ function readBooksForWrite(): Book[] {
   }
 }
 
+/** Événement émis à chaque écriture : useBooks() relit la bibliothèque (l'événement « storage » ne couvre que les autres onglets). */
+export const BOOKS_EVENT = "bookautomator:books";
+export const BOOKS_KEY = KEY;
+
 function writeBooks(books: Book[]): void {
   try {
     localStorage.setItem(KEY, JSON.stringify(books));
+    window.dispatchEvent(new Event(BOOKS_EVENT));
   } catch (e) {
     if (e instanceof DOMException && e.name === "QuotaExceededError")
       throw new Error("Stockage du navigateur plein : supprime des livres ou des couvertures, puis réessaie.");
@@ -78,8 +83,7 @@ export function saveAllBooks(books: Book[]): void {
 }
 
 export function deleteBook(id: string): void {
-  const books = getBooks().filter(b => b.id !== id);
-  localStorage.setItem(KEY, JSON.stringify(books));
+  writeBooks(getBooks().filter(b => b.id !== id));
 }
 
 export function getBook(id: string): Book | null {
@@ -121,6 +125,54 @@ export function getChapterVersions(bookId: string, chapterIdx: number): ChapterV
   try {
     return JSON.parse(localStorage.getItem(versionsKey(bookId, chapterIdx)) || "[]");
   } catch { return []; }
+}
+
+/**
+ * Après ajout / suppression / réordonnancement de chapitres : `order[nouvelIndex] = ancienIndex` (null = nouveau chapitre).
+ * Déplace l'historique de chaque chapitre ; celui des chapitres supprimés disparaît.
+ */
+export function remapChapterVersions(bookId: string, order: (number | null)[], oldCount: number): void {
+  if (typeof window === "undefined") return;
+  const old = Array.from({ length: oldCount }, (_, i) => localStorage.getItem(versionsKey(bookId, i)));
+  for (let i = 0; i < Math.max(oldCount, order.length); i++) localStorage.removeItem(versionsKey(bookId, i));
+  order.forEach((from, to) => {
+    const raw = from === null ? null : old[from];
+    if (raw) localStorage.setItem(versionsKey(bookId, to), raw);
+  });
+}
+
+// Instantanés du livre entier (titre, auteur, pages liminaires, ordre des chapitres) pour pouvoir annuler.
+/** `order` : réordonnancement appliqué après l'instantané (voir remapChapterVersions), pour le défaire. */
+export interface BookSnapshot { book: Book; savedAt: string; label: string; order?: (number | null)[] }
+const SNAPSHOTS_KEY = "bookautomator_snapshots";
+const MAX_SNAPSHOTS = 3;
+
+export function getBookSnapshots(bookId: string): BookSnapshot[] {
+  if (typeof window === "undefined") return [];
+  try {
+    return JSON.parse(localStorage.getItem(`${SNAPSHOTS_KEY}_${bookId}`) || "[]");
+  } catch { return []; }
+}
+
+/** Mémorise l'état du livre avant une modification. Renvoie false si le stockage est plein (rien n'est perdu). */
+export function saveBookSnapshot(book: Book, label: string, order?: (number | null)[]): boolean {
+  if (typeof window === "undefined") return false;
+  const list = [{ book, savedAt: new Date().toISOString(), label, order }, ...getBookSnapshots(book.id)];
+  for (let n = MAX_SNAPSHOTS; n > 0; n--) {
+    try {
+      localStorage.setItem(`${SNAPSHOTS_KEY}_${book.id}`, JSON.stringify(list.slice(0, n)));
+      return true;
+    } catch { /* stockage plein : on réessaie avec moins d'instantanés */ }
+  }
+  return false;
+}
+
+/** Retire et renvoie l'instantané le plus récent. */
+export function popBookSnapshot(bookId: string): BookSnapshot | null {
+  const [last, ...rest] = getBookSnapshots(bookId);
+  if (!last) return null;
+  localStorage.setItem(`${SNAPSHOTS_KEY}_${bookId}`, JSON.stringify(rest));
+  return last;
 }
 
 // Sales data helpers

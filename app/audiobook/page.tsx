@@ -1,8 +1,10 @@
 "use client";
 import { useState, useEffect, useRef } from "react";
 import { Headphones, Play, Pause, Square, Download, ChevronLeft, ChevronRight, Volume2, Globe, Mic, Loader2, Upload, Sparkles } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
 import { chunkText } from "@/lib/tts";
+import { useBrowserVoices, useReadAloud, splitParagraphs } from "@/lib/useReadAloud";
+import { fetchStudioVoices, fetchJobs, queueChapterJob, jobAudioUrl, isActiveJob, JOB_POLL_MS, STATUS_LABEL, type StudioVoice, type BgJob } from "@/lib/voiceClient";
+import { useBooks } from "@/lib/useBooks";
 
 const LANG_OPTIONS = [
   { code: "fr-FR", label: "Français (France)" },
@@ -17,10 +19,9 @@ const LANG_OPTIONS = [
 ];
 
 type Engine = "voicestudio" | "browser";
-interface StudioVoice { id: string; name: string; custom: boolean }
 
 export default function AudiobookPage() {
-  const [books, setBooks] = useState<Book[]>([]);
+  const books = useBooks();
   const [selectedId, setSelectedId] = useState("");
   const [chapterIdx, setChapterIdx] = useState(0);
   const [lang, setLang] = useState("fr-FR");
@@ -28,12 +29,11 @@ export default function AudiobookPage() {
   const [engine, setEngine] = useState<Engine>("voicestudio");
 
   // ── Voix du navigateur (secours, sans installation) ──
-  const [playing, setPlaying] = useState(false);
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const voices = useBrowserVoices();
+  const reader = useReadAloud(voices);
+  const playing = reader.status === "playing";
   const [selectedVoice, setSelectedVoice] = useState("");
   const [pitch, setPitch] = useState(1);
-  const [progress, setProgress] = useState(0);
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // ── VoiceStudio (voix réalistes et voix perso, en local) ──
   const [studioVoices, setStudioVoices] = useState<StudioVoice[]>([]);
@@ -46,6 +46,12 @@ export default function AudiobookPage() {
   const abortRef = useRef<AbortController | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
+  // ── Voix off en arrière-plan (file serveur, survit au rechargement) ──
+  const [jobs, setJobs] = useState<BgJob[]>([]);
+  const [jobMsg, setJobMsg] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const hasActiveJobs = jobs.some(isActiveJob);
+
   // ── Ajouter ma voix ──
   const [cloneName, setCloneName] = useState("");
   const [cloneFile, setCloneFile] = useState<File | null>(null);
@@ -56,29 +62,28 @@ export default function AudiobookPage() {
 
   const loadStudioVoices = async (selectId?: string) => {
     try {
-      const res = await fetch("/api/voice");
-      const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      setStudioVoices(data.voices);
+      const list = await fetchStudioVoices();
+      setStudioVoices(list);
       setStudioError("");
-      setStudioVoice(prev => selectId || prev || data.voices[0]?.id || "");
+      setStudioVoice(prev => selectId || prev || list[0]?.id || "");
     } catch (e) {
       setStudioError(e instanceof Error ? e.message : "VoiceStudio injoignable");
     }
   };
 
   useEffect(() => {
-    setBooks(getBooks());
-    const load = () => setVoices(window.speechSynthesis.getVoices());
-    load();
-    window.speechSynthesis.onvoiceschanged = load;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- lecture initiale après montage (localStorage, URL ou serveur local, absents au rendu serveur)
     loadStudioVoices();
-    return () => {
-      window.speechSynthesis.cancel();
-      if (intervalRef.current) clearInterval(intervalRef.current);
-      abortRef.current?.abort();
-    };
+    loadJobs();
+    return () => { abortRef.current?.abort(); };
   }, []);
+
+  // Suivi des tâches : toutes les 5 s tant qu'une tâche est en file ou en cours.
+  useEffect(() => {
+    if (!hasActiveJobs) return;
+    const id = setInterval(loadJobs, JOB_POLL_MS);
+    return () => clearInterval(id);
+  }, [hasActiveJobs]);
 
   // Quand un nouveau morceau arrive alors que la lecture attendait, on enchaîne.
   useEffect(() => {
@@ -93,42 +98,16 @@ export default function AudiobookPage() {
   const wordCount = chapter?.content.split(/\s+/).filter(Boolean).length || 0;
 
   // ── Navigateur ──
-  const stopBrowser = () => {
-    window.speechSynthesis.cancel();
-    setPlaying(false);
-    setProgress(0);
-    if (intervalRef.current) clearInterval(intervalRef.current);
-  };
+  const stopBrowser = reader.stop;
+  const progress = reader.progress;
 
   const speakBrowser = () => {
     if (!chapter?.content) return;
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(chapter.content);
-    utter.lang = lang;
-    const voice = voices.find(v => v.name === selectedVoice) || voices.find(v => v.lang === lang) || voices.find(v => v.lang.startsWith(lang.split("-")[0]));
-    if (voice) utter.voice = voice;
-    utter.rate = rate;
-    utter.pitch = pitch;
-    utter.onend = () => { setPlaying(false); setProgress(100); if (intervalRef.current) clearInterval(intervalRef.current); };
-    utter.onerror = () => { setPlaying(false); if (intervalRef.current) clearInterval(intervalRef.current); };
-    window.speechSynthesis.speak(utter);
-    setPlaying(true);
-    setProgress(0);
-    const duration = (wordCount / (rate * 150)) * 60_000;
-    const TICK_MS = 200;
-    let elapsed = 0;
-    intervalRef.current = setInterval(() => {
-      elapsed += TICK_MS;
-      const pct = Math.min(100, Math.round((elapsed / duration) * 100));
-      setProgress(pct);
-      if (pct >= 100 && intervalRef.current) clearInterval(intervalRef.current);
-    }, TICK_MS);
+    if (reader.status === "paused") return reader.resume();
+    reader.speak(splitParagraphs(chapter.content), { lang, voiceName: selectedVoice, rate, pitch });
   };
 
-  const pauseResume = () => {
-    if (playing) { window.speechSynthesis.pause(); setPlaying(false); }
-    else { window.speechSynthesis.resume(); setPlaying(true); }
-  };
+  const pauseResume = () => (playing ? reader.pause() : reader.resume());
 
   // ── VoiceStudio ──
   const resetStudio = () => {
@@ -186,6 +165,46 @@ export default function AudiobookPage() {
     a.download = `${book.title} - ${chapterIdx + 1}. ${chapter.title}.mp3`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  async function loadJobs() {
+    try {
+      setJobs(await fetchJobs());
+    } catch (e) {
+      setJobMsg(e instanceof Error ? e.message : "Liste des tâches indisponible");
+    }
+  }
+
+  /** Envoie les chapitres à la file serveur ; la génération continue même si on quitte la page. */
+  const queueChapters = async (indexes: number[]) => {
+    if (!book || !studioVoice) return;
+    setSubmitting(true);
+    setJobMsg("");
+    const errors: string[] = [];
+    let queued = 0;
+    for (const i of indexes) {
+      const c = book.chapters[i];
+      if (!c || c.content.trim().split(/\s+/).length < 3) continue;
+      try {
+        await queueChapterJob({
+          bookId: book.id, bookTitle: book.title, chapterIndex: i, chapterTitle: c.title,
+          text: c.content, voice: studioVoice, speed: rate, language: lang.split("-")[0],
+        });
+        queued++;
+      } catch (e) {
+        errors.push(`Chapitre ${i + 1} : ${e instanceof Error ? e.message : "erreur"}`);
+      }
+    }
+    setSubmitting(false);
+    setJobMsg([queued ? `✓ ${queued} chapitre(s) ajouté(s) à la file. Tu peux quitter la page.` : "", ...errors].filter(Boolean).join(" · "));
+    await loadJobs();
+  };
+
+  const jobAction = async (id: string, method: "DELETE" | "POST") => {
+    const res = await fetch(`/api/voice/jobs/${encodeURIComponent(id)}`, { method });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) setJobMsg(data.error || `HTTP ${res.status}`);
+    await loadJobs();
   };
 
   const submitClone = async () => {
@@ -423,6 +442,58 @@ export default function AudiobookPage() {
                   </>
                 )}
               </div>
+
+              {engine === "voicestudio" && book && (
+                <div className={card}>
+                  <div>
+                    <h3 className="text-white font-semibold">Génération en arrière-plan</h3>
+                    <p className="text-white/40 text-xs">Continue même si tu quittes ou recharges la page. Les MP3 sont conservés sur ce PC (dossier data/audio).</p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button onClick={() => queueChapters([chapterIdx])} disabled={submitting || !studioVoice || wordCount < 3}
+                      className="py-2.5 bg-emerald-500/20 border border-emerald-500/30 hover:bg-emerald-500/30 disabled:opacity-40 text-emerald-300 rounded-xl text-sm">
+                      Générer en arrière-plan
+                    </button>
+                    <button onClick={() => queueChapters(book.chapters.map((_, i) => i))} disabled={submitting || !studioVoice}
+                      className="py-2.5 bg-white/5 border border-white/10 hover:bg-white/10 disabled:opacity-40 text-white/70 rounded-xl text-sm">
+                      Tout le livre ({book.chapters.length} ch.)
+                    </button>
+                  </div>
+                  {jobMsg && <p className={`text-xs ${jobMsg.startsWith("✓") ? "text-emerald-400" : "text-red-300"}`}>{jobMsg}</p>}
+                  {jobs.filter(j => j.bookId === book.id).length > 0 && (
+                    <ul className="space-y-2" aria-label="Tâches de voix off">
+                      {jobs.filter(j => j.bookId === book.id).map(j => {
+                        const active = isActiveJob(j);
+                        const audioUrl = jobAudioUrl(j.id);
+                        return (
+                          <li key={j.id} className="p-3 rounded-xl border border-white/[0.06] bg-white/[0.02] space-y-2">
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="text-white/70 truncate">{j.chapterIndex + 1}. {j.chapterTitle}</span>
+                              <span className={j.status === "error" ? "text-red-300" : j.status === "done" ? "text-emerald-400" : "text-white/40"}>
+                                {STATUS_LABEL[j.status]}{active ? ` · ${j.done}/${j.total}` : ""}
+                              </span>
+                            </div>
+                            {active && (
+                              <div className="w-full bg-white/5 rounded-full h-1" role="progressbar" aria-valuenow={j.percent} aria-valuemax={100} aria-label={`Progression du chapitre ${j.chapterIndex + 1}`}>
+                                <div className="h-1 rounded-full bg-emerald-400 transition-all" style={{ width: `${j.percent}%` }} />
+                              </div>
+                            )}
+                            {j.error && <p className="text-red-300/80 text-xs">{j.error}</p>}
+                            {j.status === "done" && <audio src={audioUrl} controls preload="none" className="w-full" />}
+                            <div className="flex gap-3 text-xs">
+                              {j.status === "done" && <a href={`${audioUrl}?download=1`} className="text-emerald-300 underline flex items-center gap-1"><Download size={12} /> MP3</a>}
+                              {(j.status === "error" || j.status === "cancelled") && <button onClick={() => jobAction(j.id, "POST")} className="text-white/60 underline">Relancer</button>}
+                              <button onClick={() => jobAction(j.id, "DELETE")} className="text-white/40 underline hover:text-red-300">
+                                {active ? "Annuler" : "Supprimer"}
+                              </button>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              )}
 
               <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 md:p-5">
                 <h3 className="text-white/60 text-sm mb-3">Contenu du chapitre</h3>

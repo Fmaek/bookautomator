@@ -1,19 +1,21 @@
-﻿"use client";
-import { useState, useEffect } from "react";
-import { Ghost, Sparkles, Loader2, CheckCircle, Download, BookOpen, Play, Square } from "lucide-react";
-import { getBooks, saveBook, type Book } from "@/lib/books";
+"use client";
+import { useState, useRef } from "react";
+import { Ghost, Loader2, CheckCircle, BookOpen, Play, Square } from "lucide-react";
+import { saveBook, saveChapterVersion, type Book } from "@/lib/books";
 import { callWrite, errorMessage } from "@/lib/api";
+import { useBooks } from "@/lib/useBooks";
 
 export default function GhostModePage() {
-  const [books, setBooks] = useState<Book[]>([]);
+  const books = useBooks();
   const [selectedId, setSelectedId] = useState("");
   const [status, setStatus] = useState<"idle" | "planning" | "writing" | "done">("idle");
   const [progress, setProgress] = useState(0);
   const [currentChapter, setCurrentChapter] = useState("");
   const [log, setLog] = useState<string[]>([]);
-  const [aborted, setAborted] = useState(false);
+  const [rewriteAll, setRewriteAll] = useState(false);
+  // Ref et non état : la boucle d'écriture lit la valeur à jour (un état resterait figé à false).
+  const abortRef = useRef(false);
 
-  useEffect(() => { setBooks(getBooks()); }, []);
 
   const book = books.find(b => b.id === selectedId);
 
@@ -21,7 +23,7 @@ export default function GhostModePage() {
 
   const run = async () => {
     if (!book || book.chapters.length === 0) return;
-    setAborted(false);
+    abortRef.current = false;
     setLog([]);
     setProgress(0);
     setStatus("writing");
@@ -30,10 +32,12 @@ export default function GhostModePage() {
 
     const updatedChapters = [...book.chapters];
     const total = book.chapters.length;
+    const save = () => saveBook({ ...book, chapters: updatedChapters, pages: Math.round(updatedChapters.reduce((a, c) => a + c.content.split(/\s+/).filter(Boolean).length, 0) / 250), updatedAt: new Date().toISOString() });
 
     for (let i = 0; i < total; i++) {
-      if (aborted) { addLog("⛔ Arrêté par l'utilisateur"); break; }
+      if (abortRef.current) { addLog("⛔ Arrêté par l'utilisateur"); break; }
       const ch = book.chapters[i];
+      if (ch.content.trim() && !rewriteAll) { addLog(`↷ Chapitre ${i + 1} déjà écrit : conservé`); setProgress(Math.round(((i + 1) / total) * 100)); continue; }
       setCurrentChapter(ch.title);
       addLog(`✍️ Chapitre ${i + 1}/${total}: "${ch.title}"`);
 
@@ -42,14 +46,16 @@ export default function GhostModePage() {
           action: "ghost_book",
           title: book.title,
           category: book.category,
-          description: "",
+          description: book.description || "",
           style: "Motivant, clair et direct",
           chapterTitle: ch.title,
           chapterIndex: i,
           totalChapters: total,
         });
         if (data.content) {
+          if (ch.content.trim()) saveChapterVersion(book.id, i, ch.content, "Avant Ghost Mode");
           updatedChapters[i] = { ...ch, content: data.content };
+          save(); // sauvegarde après chaque chapitre : rien n'est perdu si on arrête
           addLog(`   ✓ ${data.content.split(" ").length} mots générés`);
         }
       } catch (e) {
@@ -59,12 +65,10 @@ export default function GhostModePage() {
       setProgress(Math.round(((i + 1) / total) * 100));
     }
 
-    const updated: Book = { ...book, chapters: updatedChapters, updatedAt: new Date().toISOString() };
-    saveBook(updated);
-    setBooks(getBooks());
+    save();
     setStatus("done");
     setCurrentChapter("");
-    addLog(`🎉 Livre complet ! ${total} chapitres écrits et sauvegardés.`);
+    addLog(abortRef.current ? "💾 Chapitres écrits jusqu'ici sauvegardés." : "🎉 Terminé : chapitres sauvegardés dans le livre.");
   };
 
   const ic = "w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-purple-500/50 placeholder-white/30";
@@ -78,7 +82,7 @@ export default function GhostModePage() {
           </div>
           <h1 className="text-2xl md:text-3xl font-bold text-white">Ghost Mode</h1>
         </div>
-        <p className="text-white/50">L'IA écrit tous les chapitres de ton livre automatiquement — toi tu relis</p>
+        <p className="text-white/50">L&apos;IA écrit tous les chapitres de ton livre automatiquement — toi tu relis</p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-8">
@@ -98,7 +102,7 @@ export default function GhostModePage() {
             {book && (
               <div className="p-4 bg-purple-500/10 border border-purple-500/20 rounded-xl space-y-2">
                 <p className="text-purple-300 font-medium text-sm">{book.title}</p>
-                <p className="text-white/40 text-xs">{book.category} · {book.chapters.length} chapitres à écrire</p>
+                <p className="text-white/40 text-xs">{book.category} · {book.chapters.filter(c => !c.content.trim()).length} chapitre(s) vide(s) sur {book.chapters.length}</p>
                 <div className="space-y-1 mt-2">
                   {book.chapters.map((c, i) => (
                     <div key={i} className="flex items-center gap-2 text-xs">
@@ -114,8 +118,13 @@ export default function GhostModePage() {
 
             <div className="p-4 bg-amber-500/8 border border-amber-500/15 rounded-xl">
               <p className="text-amber-300 text-xs font-medium mb-1">⚡ Comment ça marche</p>
-              <p className="text-white/40 text-xs leading-relaxed">L'IA génère chaque chapitre séquentiellement. Les chapitres déjà écrits (50+ mots) seront réécris. Le livre est sauvegardé automatiquement.</p>
+              <p className="text-white/40 text-xs leading-relaxed">L&apos;IA écrit les chapitres vides un par un et sauvegarde le livre après chacun. Les chapitres déjà écrits sont conservés, sauf si tu coches la case ci-dessous (l&apos;ancienne version reste dans l&apos;historique du chapitre).</p>
             </div>
+
+            <label className="flex items-center gap-2 text-white/60 text-sm cursor-pointer">
+              <input type="checkbox" checked={rewriteAll} onChange={e => setRewriteAll(e.target.checked)} className="accent-purple-500" />
+              Réécrire aussi les chapitres déjà écrits
+            </label>
 
             <div className="flex gap-3">
               <button onClick={run} disabled={!book || status === "writing"}
@@ -124,7 +133,7 @@ export default function GhostModePage() {
                 {status === "writing" ? "Écriture en cours..." : status === "done" ? "Relancer" : "Lancer Ghost Mode"}
               </button>
               {status === "writing" && (
-                <button onClick={() => setAborted(true)}
+                <button onClick={() => { abortRef.current = true; }}
                   className="px-4 py-3 bg-red-500/20 border border-red-500/30 text-red-300 rounded-xl text-sm hover:bg-red-500/30 transition-colors">
                   <Square size={14} />
                 </button>
@@ -155,12 +164,12 @@ export default function GhostModePage() {
         <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 md:p-5">
           <div className="flex items-center gap-2 mb-4">
             <BookOpen size={15} className="text-white/40" />
-            <h3 className="text-white font-semibold text-sm">Journal d'écriture</h3>
+            <h3 className="text-white font-semibold text-sm">Journal d&apos;écriture</h3>
           </div>
           {log.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-64">
               <Ghost size={40} className="text-white/10 mb-3" />
-              <p className="text-white/25 text-sm">Le journal s'affiche ici pendant l'écriture</p>
+              <p className="text-white/25 text-sm">Le journal s&apos;affiche ici pendant l&apos;écriture</p>
             </div>
           ) : (
             <div className="space-y-1 max-h-[60vh] overflow-y-auto font-mono">

@@ -1,11 +1,12 @@
-﻿"use client";
+"use client";
 import { useState, useEffect } from "react";
 import {
   CheckSquare, CheckCircle, Circle, AlertCircle, ChevronRight, Sparkles,
-  Loader2, BookOpen, ShieldCheck, XCircle, Wrench, BarChart3, ArrowRight, ChevronDown, ChevronUp
+  Loader2, BookOpen, XCircle, Wrench, ArrowRight, ChevronDown, ChevronUp
 } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
+import { saveBook, type Book } from "@/lib/books";
 import { callWrite, errorMessage } from "@/lib/api";
+import { useBooks } from "@/lib/useBooks";
 
 interface CheckItem { id: string; category: string; label: string; desc: string; done: boolean; critical: boolean }
 
@@ -51,7 +52,7 @@ const CATEGORY_COLORS: Record<string, string> = {
 };
 
 export default function ChecklistPage() {
-  const [books, setBooks] = useState<Book[]>([]);
+  const books = useBooks();
   const [selectedId, setSelectedId] = useState("");
   const [items, setItems] = useState<CheckItem[]>(INITIAL_CHECKLIST);
   const [aiResults, setAiResults] = useState<AiResult[]>([]);
@@ -63,9 +64,32 @@ export default function ChecklistPage() {
   const [expandedFixes, setExpandedFixes] = useState<Set<string>>(new Set());
   const [expandedGenreItems, setExpandedGenreItems] = useState<Set<number>>(new Set());
 
-  useEffect(() => { setBooks(getBooks()); }, []);
 
   const book = books.find(b => b.id === selectedId);
+
+  // Cases cochées gardées par livre ; le % rempli et le statut « prêt » sont enregistrés dans le livre.
+  const storeKey = (id: string) => `bookautomator_checklist_${id}`;
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- synchronise le formulaire quand l'élément choisi change
+    if (!selectedId) { setItems(INITIAL_CHECKLIST); return; }
+    try {
+      const doneIds: string[] = JSON.parse(localStorage.getItem(storeKey(selectedId)) || "[]");
+      setItems(INITIAL_CHECKLIST.map(i => ({ ...i, done: doneIds.includes(i.id) })));
+    } catch { setItems(INITIAL_CHECKLIST); }
+  }, [selectedId]);
+
+  const recordProgress = (donePct: number, criticalOk: boolean) => {
+    if (!book) return;
+    const status = criticalOk && book.status === "brouillon" ? "prêt" : book.status;
+    saveBook({ ...book, checklistPct: donePct, status, updatedAt: new Date().toISOString() });
+  };
+
+  const applyItems = (next: CheckItem[]) => {
+    setItems(next);
+    if (!selectedId) return;
+    try { localStorage.setItem(storeKey(selectedId), JSON.stringify(next.filter(i => i.done).map(i => i.id))); } catch { /* non bloquant */ }
+    recordProgress(Math.round((next.filter(i => i.done).length / next.length) * 100), next.every(i => !i.critical || i.done));
+  };
 
   const getBookContent = (b: Book) =>
     b.chapters.map(c => `${c.title}\n\n${c.content}`).join("\n\n---\n\n");
@@ -83,7 +107,11 @@ export default function ChecklistPage() {
         chaptersContent: getBookContent(book),
         items: INITIAL_CHECKLIST.map(i => ({ id: i.id, label: i.label, desc: i.desc })),
       });
-      if (data.results) setAiResults(data.results);
+      if (data.results) {
+        setAiResults(data.results);
+        const passed = new Set(data.results.filter(r => r.pass).map(r => r.id));
+        recordProgress(Math.round((passed.size / INITIAL_CHECKLIST.length) * 100), INITIAL_CHECKLIST.every(i => !i.critical || passed.has(i.id)));
+      }
     } catch (e) { setError(errorMessage(e)); }
     setLoadingChecklist(false);
   };
@@ -104,9 +132,9 @@ export default function ChecklistPage() {
     setLoadingGenre(false);
   };
 
-  const toggle = (id: string) => setItems(prev => prev.map(i => i.id === id ? { ...i, done: !i.done } : i));
-  const toggleFix = (id: string) => setExpandedFixes(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  const toggleGenreItem = (i: number) => setExpandedGenreItems(prev => { const n = new Set(prev); n.has(i) ? n.delete(i) : n.add(i); return n; });
+  const toggle = (id: string) => applyItems(items.map(i => i.id === id ? { ...i, done: !i.done } : i));
+  const toggleFix = (id: string) => setExpandedFixes(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const toggleGenreItem = (i: number) => setExpandedGenreItems(prev => { const n = new Set(prev); if (n.has(i)) n.delete(i); else n.add(i); return n; });
 
   const getAiResult = (id: string) => aiResults.find(r => r.id === id);
 
@@ -163,7 +191,7 @@ export default function ChecklistPage() {
           {error && <p className="text-red-300 text-sm mt-2">{error}</p>}
 
           {!book && (
-            <p className="text-white/30 text-xs italic">Sélectionne un livre pour activer l'analyse IA</p>
+            <p className="text-white/30 text-xs italic">Sélectionne un livre pour activer l&apos;analyse IA</p>
           )}
         </div>
 
@@ -203,16 +231,16 @@ export default function ChecklistPage() {
       {/* Manual toggle controls (when no AI) */}
       {!aiMode && (
         <div className="flex gap-3 mb-6">
-          <button onClick={() => setItems(prev => prev.map(i => ({ ...i, done: true })))}
+          <button onClick={() => applyItems(items.map(i => ({ ...i, done: true })))}
             className="flex items-center gap-2 px-4 py-2 bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 rounded-xl text-sm hover:bg-emerald-500/30 transition-colors">
             <CheckCircle size={14} /> Tout cocher
           </button>
-          <button onClick={() => setItems(INITIAL_CHECKLIST)}
+          <button onClick={() => applyItems(INITIAL_CHECKLIST)}
             className="flex items-center gap-2 px-4 py-2 bg-white/5 border border-white/10 text-white/60 rounded-xl text-sm hover:bg-white/10 transition-colors">
             Réinitialiser
           </button>
           {ready && (
-            <a href="/publish" className="flex items-center gap-2 px-5 py-2 bg-gradient-to-r from-purple-500 to-pink-500 text-white rounded-xl text-sm font-medium ml-auto">
+            <a href={selectedId ? `/publish?bookId=${selectedId}` : "/publish"} className="flex items-center gap-2 px-5 py-2 bg-gradient-to-r from-purple-500 to-pink-500 text-white rounded-xl text-sm font-medium ml-auto">
               <Sparkles size={14} /> Publier maintenant <ChevronRight size={14} />
             </a>
           )}
@@ -302,7 +330,7 @@ export default function ChecklistPage() {
         <div className="bg-red-500/5 border border-red-500/15 rounded-2xl p-6 mb-8">
           <h2 className="text-white font-semibold mb-4 flex items-center gap-2">
             <AlertCircle size={18} className="text-red-400" />
-            Plan d'action — {failedItems.length} point{failedItems.length > 1 ? "s" : ""} à corriger
+            Plan d&apos;action — {failedItems.length} point{failedItems.length > 1 ? "s" : ""} à corriger
           </h2>
           <div className="space-y-3">
             {[...failedItems].sort((a, b) => (b.critical ? 1 : 0) - (a.critical ? 1 : 0)).map(item => {
@@ -426,7 +454,7 @@ export default function ChecklistPage() {
         <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-10 text-center">
           <Loader2 size={32} className="text-blue-400 animate-spin mx-auto mb-3" />
           <p className="text-white/50 text-sm">Analyse de conformité genre en cours...</p>
-          <p className="text-white/25 text-xs mt-1">L'IA vérifie chaque élément attendu pour ce genre</p>
+          <p className="text-white/25 text-xs mt-1">L&apos;IA vérifie chaque élément attendu pour ce genre</p>
         </div>
       )}
     </div>

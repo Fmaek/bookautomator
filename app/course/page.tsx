@@ -1,17 +1,18 @@
 ﻿"use client";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { GraduationCap, Sparkles, Loader2, Copy, Download } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
+import { type Book } from "@/lib/books";
 import { callWrite, errorMessage } from "@/lib/api";
+import RichText from "@/components/RichText";
+import { useBooks } from "@/lib/useBooks";
 
 export default function CoursePage() {
-  const [books, setBooks] = useState<Book[]>([]);
+  const books = useBooks();
   const [selectedId, setSelectedId] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState("");
 
-  useEffect(() => { setBooks(getBooks()); }, []);
 
   const book = books.find(b => b.id === selectedId);
 
@@ -75,7 +76,7 @@ export default function CoursePage() {
 
             <div className="p-4 bg-white/[0.02] border border-white/[0.06] rounded-xl">
               <p className="text-white/40 text-xs leading-relaxed">
-                L'IA va créer: titre de formation, promesse de transformation, structure par modules, leçons vidéo, exercices pratiques, quiz de validation et recommandations de plateformes.
+                L&apos;IA va créer: titre de formation, promesse de transformation, structure par modules, leçons vidéo, exercices pratiques, quiz de validation et recommandations de plateformes.
               </p>
             </div>
 
@@ -105,7 +106,7 @@ export default function CoursePage() {
                 </div>
               </div>
               <div className="overflow-y-auto max-h-[65vh]">
-                <pre className="text-white/70 text-sm leading-relaxed whitespace-pre-wrap font-sans">{result}</pre>
+                <RichText text={result} />
               </div>
             </>
           ) : (

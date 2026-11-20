@@ -47,6 +47,8 @@ try {
         if ($python) {
             & $python.Source -c "import fastapi, uvicorn" 2>$null
             if ($LASTEXITCODE -eq 0) {
+                # Sortie redirigée vers un fichier : sans UTF-8, Python plante sur les émojis du message de démarrage.
+                $env:PYTHONIOENCODING = "utf-8"
                 Start-Process -FilePath $python.Source -WorkingDirectory $Root -WindowStyle Minimized `
                     -ArgumentList "social_server.py" -RedirectStandardOutput "$Logs\social.log" -RedirectStandardError "$Logs\social.err.log"
             }

@@ -1,8 +1,9 @@
-﻿"use client";
+"use client";
 import { useState, useEffect } from "react";
 import { BarChart3, Sparkles, Loader2, DollarSign, TrendingUp, Copy } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
 import { callWrite, errorMessage } from "@/lib/api";
+import RichText from "@/components/RichText";
+import { useBooks } from "@/lib/useBooks";
 
 type Tool = "forecast" | "price" | "ams";
 
@@ -16,8 +17,8 @@ interface Forecast {
   conseils: string[];
 }
 
-export default function ForecastPage() {
-  const [books, setBooks] = useState<Book[]>([]);
+export default function ForecastTool() {
+  const books = useBooks();
   const [selectedId, setSelectedId] = useState("");
   const [tool, setTool] = useState<Tool>("forecast");
   const [price, setPrice] = useState("9.99");
@@ -29,9 +30,18 @@ export default function ForecastPage() {
   const [textResult, setTextResult] = useState("");
   const [activeScenario, setActiveScenario] = useState<"pessimiste" | "realiste" | "optimiste">("realiste");
 
-  useEffect(() => { setBooks(getBooks()); }, []);
 
   const book = books.find(b => b.id === selectedId);
+
+  // Pré-remplit avec les vraies données du livre : prix enregistré et ventes saisies sur les 30 derniers jours.
+  useEffect(() => {
+    if (!book) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- synchronise le formulaire quand l'élément choisi change
+    if (book.price) setPrice(String(book.price));
+    const since = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+    const recent = (book.salesData || []).filter(e => e.date >= since).reduce((s, e) => s + e.units, 0);
+    setCurrentSales(String(recent));
+  }, [book]);
 
   const run = async () => {
     if (!book) return;
@@ -40,7 +50,7 @@ export default function ForecastPage() {
     setError("");
     try {
       let body: Record<string, string | number> = {};
-      if (tool === "forecast") body = { action: "royalty_forecast", bookTitle: book.title, price, currentSales, category: book.category, platforms: "KDP, Kobo" };
+      if (tool === "forecast") body = { action: "royalty_forecast", bookTitle: book.title, price, currentSales, category: book.category, platforms: book.platforms.length ? book.platforms.join(", ") : "Kobo, Draft2Digital" };
       if (tool === "price") body = { action: "price_optimizer", bookTitle: book.title, category: book.category, pages: String(book.pages) };
       if (tool === "ams") body = { action: "ams_ads", bookTitle: book.title, category: book.category, targetKeywords, authorName: book.authorName || "" };
 
@@ -74,7 +84,8 @@ export default function ForecastPage() {
           </div>
           <h1 className="text-2xl md:text-3xl font-bold text-white">Prévisions & Monétisation</h1>
         </div>
-        <p className="text-white/50">Royalties forecast · Prix optimal · Copies AMS prêtes</p>
+        <p className="text-white/50">Prévision de royalties · Prix conseillé · Annonces publicitaires Amazon</p>
+        <p className="text-white/30 text-xs mt-1">Ce sont des estimations de l&apos;IA, pas des données de marché : seules tes ventes saisies dans l&apos;onglet « Ventes & objectifs » sont réelles (elles pré-remplissent les ventes actuelles).</p>
       </div>
 
       {/* Tool tabs */}
@@ -202,7 +213,7 @@ export default function ForecastPage() {
                 </button>
               </div>
               <div className="overflow-y-auto max-h-[60vh]">
-                <pre className="text-white/70 text-sm leading-relaxed whitespace-pre-wrap font-sans">{textResult}</pre>
+                <RichText text={textResult} />
               </div>
             </div>
           ) : (

@@ -1,20 +1,25 @@
-﻿"use client";
-import { useState, useEffect } from "react";
-import { Globe, Loader2, Download, Copy, Eye, EyeOff, Sparkles } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
+"use client";
+import { useState } from "react";
+import { Globe, Loader2, Download, Copy, Eye, Sparkles } from "lucide-react";
+import { type Book } from "@/lib/books";
 import { callWrite, errorMessage } from "@/lib/api";
+import RichText from "@/components/RichText";
+import { useBooks } from "@/lib/useBooks";
 
-export default function LandingPage() {
-  const [books, setBooks] = useState<Book[]>([]);
+// Échappe le texte injecté dans la page HTML exportée.
+const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+export default function LandingTool() {
+  const books = useBooks();
   const [selectedBook, setSelectedBook] = useState("");
   const [price, setPrice] = useState("9,99");
+  const [buyUrl, setBuyUrl] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [content, setContent] = useState("");
   const [previewHtml, setPreviewHtml] = useState("");
   const [showPreview, setShowPreview] = useState(false);
 
-  useEffect(() => { setBooks(getBooks()); }, []);
 
   const book = books.find(b => b.id === selectedBook);
 
@@ -27,7 +32,7 @@ export default function LandingPage() {
         action: "landing",
         bookTitle: book?.title || "",
         authorName: book?.authorName || "",
-        description: "",
+        description: book?.description || book?.chapters.slice(0, 5).map(c => c.title).join(", ") || "",
         category: book?.category || "",
         price,
       });
@@ -37,6 +42,11 @@ export default function LandingPage() {
   };
 
   const buildHtml = (landingText: string, b: Book) => {
+    // Sans lien d'achat, le bouton le dit au lieu de ne rien faire.
+    const safeUrl = /^https?:\/\//i.test(buyUrl.trim()) ? esc(buyUrl.trim()) : "";
+    const cta = (label: string) => safeUrl
+      ? `<a class="cta-btn" href="${safeUrl}" target="_blank" rel="noopener noreferrer">${label}</a>`
+      : `<span class="cta-btn" title="Ajoute ton lien d'achat dans BookAutomator puis réexporte">${label} (lien d'achat à ajouter)</span>`;
     const sections = landingText.split("\n").filter(l => l.trim());
     const coverImg = b?.coverDataUrl
       ? `<img src="${b.coverDataUrl}" alt="${b.title}" style="width:200px;border-radius:12px;box-shadow:0 20px 60px rgba(0,0,0,0.4);" />`
@@ -47,7 +57,7 @@ export default function LandingPage() {
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${b?.title || "Page de vente"}</title>
+<title>${esc(b?.title || "Page de vente")}</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
   body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background:#0a0a0f; color:#e5e5e5; line-height:1.7; }
@@ -77,10 +87,10 @@ export default function LandingPage() {
 <body>
 <div class="hero">
   <div class="cover-wrap">${coverImg}</div>
-  <h1>${b?.title || "Titre du livre"}</h1>
-  <p class="subtitle">Par ${b?.authorName || "L'auteur"}</p>
-  <div class="price">${price} €</div>
-  <button class="cta-btn" onclick="alert('Lien d\\'achat à configurer')">📖 Obtenir le livre maintenant</button>
+  <h1>${esc(b?.title || "Titre du livre")}</h1>
+  <p class="subtitle">Par ${esc(b?.authorName || "L'auteur")}</p>
+  <div class="price">${esc(price)} €</div>
+  ${cta("📖 Obtenir le livre maintenant")}
 </div>
 
 <div style="max-width:800px;margin:0 auto;">
@@ -91,8 +101,8 @@ export default function LandingPage() {
 
 <div style="background:rgba(124,58,237,0.05);border-top:1px solid rgba(124,58,237,0.15);padding:60px 24px;text-align:center;">
   <h2 style="color:white;font-size:1.8rem;margin-bottom:12px;">Prêt à transformer ta vie ?</h2>
-  <p style="color:#a0a0b0;margin-bottom:28px;">Rejoins des milliers de lecteurs qui ont déjà changé leur parcours</p>
-  <button class="cta-btn" onclick="alert('Lien d\\'achat à configurer')">🚀 Commencer maintenant — ${price} €</button>
+  <p style="color:#a0a0b0;margin-bottom:28px;">${esc(b?.title || "Ce livre")} est disponible dès maintenant.</p>
+  ${cta(`🚀 Commencer maintenant — ${esc(price)} €`)}
 </div>
 
 <footer>
@@ -169,6 +179,12 @@ export default function LandingPage() {
             </div>
           </div>
 
+          <div>
+            <label className="text-white/60 text-sm mb-1.5 block">Lien d&apos;achat (Kobo, Draft2Digital, Gumroad…)</label>
+            <input value={buyUrl} onChange={e => setBuyUrl(e.target.value)} placeholder="https://…" className={ic} />
+            <p className="text-white/25 text-xs mt-1">Les boutons de la page exportée mènent à ce lien.</p>
+          </div>
+
           {book && (
             <div className="p-3 bg-purple-500/10 border border-purple-500/20 rounded-xl">
               <p className="text-purple-300 text-xs font-medium">{book.title}</p>
@@ -209,7 +225,7 @@ export default function LandingPage() {
                 <span className="text-white/30 text-xs">{content.length} caractères</span>
               </div>
               <div className="overflow-y-auto max-h-[60vh]">
-                <pre className="text-white/70 text-sm leading-relaxed whitespace-pre-wrap font-sans">{content}</pre>
+                <RichText text={content} />
               </div>
             </>
           ) : (

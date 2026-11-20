@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createLlm, MODEL } from "@/lib/llm";
-import { stripGutenberg, toParagraphs, computeStats, samplePassages, pickExcerpts } from "@/lib/corpus";
+import { stripGutenberg, toParagraphs, computeStats, samplePassages, pickExcerpts, decodeEntities, wikisourceParagraphs, WIKIMEDIA_HEADERS } from "@/lib/corpus";
 
 export const maxDuration = 120;
 
@@ -74,7 +74,11 @@ async function loadArchive(id: string): Promise<Loaded> {
   const m = meta.metadata || {};
   const year = parseInt(String(m.year || m.date || ""), 10);
   const license = String(m.licenseurl || "");
-  if (!((year > 0 && year < IA_PUBLIC_DOMAIN_YEAR) || /publicdomain|creativecommons/.test(license)))
+  const collections = (Array.isArray(m.collection) ? m.collection : [m.collection]).map(String);
+  // Miroir du Projet Gutenberg sur Internet Archive : tout y est du domaine public (utile quand gutenberg.org est en panne).
+  const isGutenbergMirror = collections.includes("gutenberg");
+  if (!((year > 0 && year < IA_PUBLIC_DOMAIN_YEAR) || /publicdomain|creativecommons/.test(license) || isGutenbergMirror
+    || m["possible-copyright-status"] === "NOT_IN_COPYRIGHT"))
     return { error: "Ce livre n'est pas identifié comme domaine public : absorption refusée", status: 403 };
   const files: { name: string; size?: string }[] = meta.files || [];
   const txt = files.find(f => f.name.endsWith("_djvu.txt") && Number(f.size || 0) < MAX_BYTES)
@@ -86,6 +90,41 @@ async function loadArchive(id: string): Promise<Loaded> {
   const title = asText(m.title) || id;
   const author = asText(m.creator) || "Auteur inconnu";
   return { title, author, text: await res.text(), source: `${title} (${author}), Internet Archive ${id}` };
+}
+
+const WIKISOURCE_LANGS = new Set(["fr", "en"]);
+const WS_MAX_PAGES = 10;     // sous-pages (chapitres) lues au plus
+const WS_TARGET_PARAS = 80;  // assez de paragraphes pour mesurer le style
+
+async function wsApi(lang: string, params: Record<string, string>) {
+  const res = await fetch(`https://${lang}.wikisource.org/w/api.php?${new URLSearchParams({ ...params, format: "json", formatversion: "2" })}`,
+    { headers: WIKIMEDIA_HEADERS, signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) throw new Error(`Wikisource HTTP ${res.status}`);
+  return res.json();
+}
+
+/** Wikisource : texte transcrit (domaine public), lu chapitre par chapitre via l'API. Id : « ws:fr:Titre ». */
+async function loadWikisource(rest: string): Promise<Loaded> {
+  const [lang, ...titleParts] = rest.split(":");
+  const title = titleParts.join(":").trim();
+  if (!WIKISOURCE_LANGS.has(lang) || !title || title.length > 250) return { error: "Identifiant Wikisource invalide", status: 400 };
+  const sub = await wsApi(lang, { action: "query", list: "allpages", apprefix: `${title}/`, apnamespace: "0", aplimit: "60" });
+  const pages: string[] = [title, ...(sub.query?.allpages || []).map((p: { title: string }) => p.title)];
+  const paragraphs: string[] = [];
+  let author = "";
+  for (const page of pages.slice(0, WS_MAX_PAGES + 1)) {
+    const data = await wsApi(lang, { action: "parse", page, prop: "text", disablelimitreport: "1" }).catch(() => null);
+    const html: string = data?.parse?.text || "";
+    if (!author) {
+      const a = /headertemplate-author[^>]*>([\s\S]*?)<\/div>/.exec(html);
+      if (a) author = decodeEntities(a[1].replace(/<[^>]+>/g, "")).trim();
+    }
+    paragraphs.push(...wikisourceParagraphs(html));
+    if (paragraphs.length >= WS_TARGET_PARAS) break;
+  }
+  if (!paragraphs.length) return { error: "Texte introuvable sur Wikisource", status: 404 };
+  const by = author || "Auteur inconnu";
+  return { title, author: by, text: paragraphs.join("\n\n"), source: `${title} (${by}), Wikisource ${lang}` };
 }
 
 export async function POST(req: NextRequest) {
@@ -101,7 +140,9 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const loaded = rawId.startsWith("ia:") ? await loadArchive(rawId.slice(3)) : await loadGutenberg(rawId);
+    const loaded = rawId.startsWith("ia:") ? await loadArchive(rawId.slice(3))
+      : rawId.startsWith("ws:") ? await loadWikisource(rawId.slice(3))
+      : await loadGutenberg(rawId);
     if ("error" in loaded) return NextResponse.json({ error: loaded.error }, { status: loaded.status });
     const { title: bookTitle, author, text, source } = loaded;
 

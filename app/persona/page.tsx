@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { Drama, Sparkles, Loader2, Copy, Image as ImageIcon } from "lucide-react";
 import { callWrite, errorMessage } from "@/lib/api";
+import RichText from "@/components/RichText";
 
 export default function PersonaPage() {
   const [niche, setNiche] = useState("");
@@ -68,7 +69,7 @@ export default function PersonaPage() {
             </div>
 
             <div>
-              <label className="text-white/60 text-xs mb-1.5 block">Style d'écriture</label>
+              <label className="text-white/60 text-xs mb-1.5 block">Style d&apos;écriture</label>
               <div className="grid grid-cols-2 gap-2">
                 {STYLES.map(s => (
                   <button key={s} onClick={() => setStyle(s)}
@@ -128,7 +129,7 @@ export default function PersonaPage() {
                 </button>
               </div>
               <div className="overflow-y-auto max-h-[70vh]">
-                <pre className="text-white/70 text-sm leading-relaxed whitespace-pre-wrap font-sans">{result}</pre>
+                <RichText text={result} />
               </div>
             </>
           ) : (

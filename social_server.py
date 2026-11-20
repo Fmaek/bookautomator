@@ -74,10 +74,99 @@ SESSIONS_DIR.mkdir(exist_ok=True)
 COVERS_DIR = Path("covers")
 COVERS_DIR.mkdir(exist_ok=True)
 
+# ── Identifiants : trousseau de l'OS (Windows Credential Manager) ─────────────
+try:
+    import keyring
+    from keyring.errors import PasswordDeleteError
+    HAS_KEYRING = True
+except ImportError:
+    keyring = None
+    HAS_KEYRING = False
+    print("⚠  keyring non installé — identifiants désactivés. Lance: python -m pip install keyring")
+
+KEYRING_SERVICE = "bookautomator-social"
+# Liste blanche : plateforme -> champs acceptés (tous obligatoires).
+CRED_FIELDS = {"instagram": ("username", "password"), "pexels": ("api_key",)}
+SESSION_PLATFORMS = ("tiktok", "twitter", "facebook")  # sessions navigateur (fichiers), pas de secret saisi
+KEYRING_MISSING = "Trousseau système indisponible : installe keyring (python -m pip install keyring). Aucun identifiant n'est enregistré en clair."
+
+class KeyringUnavailable(RuntimeError):
+    pass
+
+def is_valid_platform(platform: str) -> bool:
+    return platform in CRED_FIELDS
+
+def clean_credential(platform: str, data: dict) -> dict:
+    """Garde seulement les champs autorisés, non vides. ValueError si incomplet."""
+    if not is_valid_platform(platform):
+        raise ValueError("plateforme inconnue")
+    if not isinstance(data, dict):
+        raise ValueError("format invalide")
+    out = {}
+    for f in CRED_FIELDS[platform]:
+        v = data.get(f)
+        if not isinstance(v, str) or not v.strip():
+            raise ValueError(f"champ manquant : {f}")
+        # Clé API : ASCII imprimable uniquement (pas d'espaces cachés ni d'emojis).
+        out[f] = re.sub(r"[^\x20-\x7E]", "", v).strip() if f == "api_key" else v.strip()
+    return out
+
+def get_credential(platform: str) -> dict:
+    if not HAS_KEYRING or not is_valid_platform(platform):
+        return {}
+    try:
+        raw = keyring.get_password(KEYRING_SERVICE, platform)
+        return json.loads(raw) if raw else {}
+    except Exception as e:
+        print(f"keyring lecture {platform}: {type(e).__name__}")
+        return {}
+
+def set_credential(platform: str, data: dict) -> dict:
+    clean = clean_credential(platform, data)
+    if not HAS_KEYRING:
+        raise KeyringUnavailable(KEYRING_MISSING)
+    keyring.set_password(KEYRING_SERVICE, platform, json.dumps(clean))
+    return clean
+
+def delete_credential(platform: str) -> None:
+    if not HAS_KEYRING:
+        raise KeyringUnavailable(KEYRING_MISSING)
+    try:
+        keyring.delete_password(KEYRING_SERVICE, platform)
+    except PasswordDeleteError:
+        pass  # déjà absent
+
+def adopt_legacy_credentials(creds) -> None:
+    """Migration unique : un ancien client envoie encore ses identifiants → trousseau si vide."""
+    if not isinstance(creds, dict) or not HAS_KEYRING:
+        return
+    legacy = {"instagram": creds.get("instagram"), "pexels": {"api_key": creds.get("pexelsKey") or creds.get("pexels_key")}}
+    for platform, data in legacy.items():
+        if get_credential(platform):
+            continue
+        try:
+            set_credential(platform, data or {})
+        except (ValueError, KeyringUnavailable):
+            pass
+        except Exception as e:
+            print(f"keyring migration {platform}: {type(e).__name__}")
+
+def strip_queue_credentials(q: list) -> tuple[list, list]:
+    """Retire `credentials` des entrées de file. Renvoie (file propre, identifiants trouvés)."""
+    found = [i["credentials"] for i in q if isinstance(i, dict) and i.get("credentials")]
+    clean = [{k: v for k, v in i.items() if k != "credentials"} if isinstance(i, dict) else i for i in q]
+    return clean, found
+
 def load_queue():
-    if QUEUE_FILE.exists():
-        return json.loads(QUEUE_FILE.read_text(encoding="utf-8"))
-    return []
+    if not QUEUE_FILE.exists():
+        return []
+    q = json.loads(QUEUE_FILE.read_text(encoding="utf-8"))
+    clean, legacy = strip_queue_credentials(q)
+    if clean != q:
+        for creds in legacy:
+            adopt_legacy_credentials(creds)
+        save_queue(clean)  # réécrit la file sans aucun secret
+    return clean
 
 def save_queue(q):
     QUEUE_FILE.write_text(json.dumps(q, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -953,15 +1042,15 @@ def status():
 @app.post("/api/book/post")
 async def post_now(req: PostRequest):
     results = {}
-    creds = req.credentials
+    adopt_legacy_credentials(req.credentials)  # compat ancien client ; jamais utilisé directement
     text = req.text
     img = req.image_base64
     platforms = req.platforms
 
     for p in platforms:
         if p == "instagram":
-            if HAS_INSTA and creds.get("instagram", {}).get("username"):
-                c = creds["instagram"]
+            c = get_credential("instagram")
+            if HAS_INSTA and c.get("username") and c.get("password"):
                 results["instagram"] = post_instagram(text, c["username"], c["password"], img)
             elif HAS_PLAYWRIGHT:
                 results["instagram"] = await post_tiktok_playwright(text, img)  # fallback
@@ -997,6 +1086,7 @@ def get_queue(status: str = "all"):
 
 @app.post("/api/book/queue")
 def add_to_queue(item: QueueItem):
+    adopt_legacy_credentials(item.credentials)  # la file ne stocke plus d'identifiants
     q = load_queue()
     entry = {
         "id": str(uuid.uuid4()),
@@ -1004,7 +1094,6 @@ def add_to_queue(item: QueueItem):
         "text": item.text,
         "platforms": item.platforms,
         "image_base64": item.image_base64,
-        "credentials": item.credentials,
         "scheduled_at": item.scheduled_at,
         "status": "pending",
         "created_at": datetime.now().isoformat(),
@@ -1036,7 +1125,6 @@ async def post_next_in_queue():
         text=item["text"],
         platforms=item["platforms"],
         image_base64=item.get("image_base64"),
-        credentials=item.get("credentials", {})
     )
     result = await post_now(req)
     for i2 in q:
@@ -1046,6 +1134,48 @@ async def post_next_in_queue():
             i2["results"] = result.get("results", {})
     save_queue(q)
     return result
+
+# ── Identifiants (trousseau OS) — aucun secret n'est jamais renvoyé ────────────
+@app.get("/api/credentials")
+def list_credentials():
+    platforms = {}
+    for p in CRED_FIELDS:
+        c = get_credential(p)
+        platforms[p] = {"connected": bool(c)}
+        if p == "instagram" and c.get("username"):
+            platforms[p]["account"] = c["username"]
+    for p in SESSION_PLATFORMS:
+        platforms[p] = {"connected": (SESSIONS_DIR / f"{p}_session.json").exists()}
+    return {"keyring": HAS_KEYRING, "platforms": platforms}
+
+@app.put("/api/credentials/{platform}")
+async def put_credential(platform: str, request: Request):
+    if not is_valid_platform(platform):
+        return JSONResponse({"ok": False, "error": "plateforme inconnue"}, status_code=400)
+    try:
+        data = await request.json()
+        clean = set_credential(platform, data)
+    except KeyringUnavailable as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=503)
+    except ValueError as e:  # inclut JSON invalide
+        return JSONResponse({"ok": False, "error": str(e) or "format invalide"}, status_code=400)
+    except Exception as e:
+        print(f"keyring écriture {platform}: {type(e).__name__}")
+        return JSONResponse({"ok": False, "error": "écriture dans le trousseau impossible"}, status_code=500)
+    out = {"ok": True, "connected": True}
+    if platform == "instagram":
+        out["account"] = clean["username"]
+    return out
+
+@app.delete("/api/credentials/{platform}")
+def remove_credential(platform: str):
+    if not is_valid_platform(platform):
+        return JSONResponse({"ok": False, "error": "plateforme inconnue"}, status_code=400)
+    try:
+        delete_credential(platform)
+    except KeyringUnavailable as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=503)
+    return {"ok": True}
 
 # ── Scheduler (vérifie la file toutes les minutes) ────────────────────────────
 def run_scheduler():
@@ -1150,8 +1280,11 @@ async def generate_video_hd(req: VideoGenRequest):
             bg_frames = _extract_bg_frames(wan_bytes, 300)
             print(f"✓ Wan2.1 : {len(bg_frames)} frames extraites")
 
-    # 2. Pexels (si pas de Wan2.1 ou échec)
-    if not bg_frames and req.pexels_key:
+    # 2. Pexels (si pas de Wan2.1 ou échec) — clé lue dans le trousseau
+    if req.pexels_key:
+        adopt_legacy_credentials({"pexels_key": req.pexels_key})  # compat ancien client
+    pexels_key = get_credential("pexels").get("api_key")
+    if not bg_frames and pexels_key:
         try:
             import requests as rq
             cat = (req.book_category or "").lower()
@@ -1160,7 +1293,7 @@ async def generate_video_hd(req: VideoGenRequest):
             orient = "portrait" if req.format == "portrait" else "landscape"
             pex = rq.get(
                 f"https://api.pexels.com/videos/search?query={query}&per_page=5&orientation={orient}",
-                headers={"Authorization": req.pexels_key}, timeout=10
+                headers={"Authorization": pexels_key}, timeout=10
             ).json()
             if pex.get("videos"):
                 files = pex["videos"][0]["video_files"]

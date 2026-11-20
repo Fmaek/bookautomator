@@ -1,6 +1,6 @@
-﻿"use client";
+"use client";
 import { useState, useEffect } from "react";
-import { Palette, Save, CheckCircle, RefreshCw } from "lucide-react";
+import { Palette, Save, CheckCircle } from "lucide-react";
 
 interface BrandKit {
   primaryColor: string; secondaryColor: string; accentColor: string;
@@ -29,6 +29,7 @@ export default function BrandKitPage() {
 
   useEffect(() => {
     const stored = localStorage.getItem("bookautomator_brandkit");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- lecture initiale après montage (localStorage, URL ou serveur local, absents au rendu serveur)
     if (stored) { try { setKit(JSON.parse(stored)); } catch { } }
   }, []);
 
@@ -55,7 +56,7 @@ export default function BrandKitPage() {
           </div>
           <h1 className="text-2xl md:text-3xl font-bold text-white">Brand Kit</h1>
         </div>
-        <p className="text-white/50">Définis tes couleurs, polices et identité visuelle — appliqués à toutes tes couvertures</p>
+        <p className="text-white/50">Définis tes couleurs et ton nom d&apos;auteur : ils deviennent le modèle « Mon Brand Kit » et l&apos;auteur par défaut dans Couvertures (la police reste indicative)</p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-8">
@@ -107,7 +108,7 @@ export default function BrandKitPage() {
               </select>
             </div>
             <div>
-              <label className="text-white/60 text-xs mb-1.5 block">Nom d'auteur</label>
+              <label className="text-white/60 text-xs mb-1.5 block">Nom d&apos;auteur</label>
               <input value={kit.authorName} onChange={e => update("authorName", e.target.value)} placeholder="Ton nom d'auteur" className={ic} />
             </div>
             <div>

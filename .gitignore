@@ -51,3 +51,7 @@ __pycache__/
 
 # Journaux du lanceur
 logs/
+
+# Voix off générées en arrière-plan (MP3 + état des tâches)
+/data/
+!.env.example

@@ -1,8 +1,9 @@
-﻿"use client";
-import { useState } from "react";
-import { Calendar, Loader2, Copy, Download, Sparkles, ChevronRight, CheckCircle } from "lucide-react";
-import { getBooks } from "@/lib/books";
+"use client";
+import { useState, useEffect } from "react";
+import { Loader2, Copy, Download, Sparkles, ChevronRight, CheckCircle } from "lucide-react";
 import { callWrite, errorMessage } from "@/lib/api";
+import RichText from "@/components/RichText";
+import { useBooks } from "@/lib/useBooks";
 
 const PLATFORMS = ["Instagram", "Facebook", "TikTok", "LinkedIn", "Twitter/X", "Pinterest"];
 const CONTENT_TYPES = [
@@ -27,9 +28,11 @@ function parseCalendarText(text: string, launchDay: number): CalendarDay[] {
   const days: CalendarDay[] = [];
   const lines = text.split("\n").filter(l => l.trim());
   for (const line of lines) {
-    const parts = line.split("|").map(p => p.trim());
-    if (parts.length >= 4) {
-      const dayNum = parseInt(parts[0].replace(/[^\d-]/g, "")) || days.length + 1;
+    // Tableau markdown : on retire les « | » de bord, puis on ignore l'en-tête et la ligne « --- ».
+    const parts = line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(p => p.trim());
+    if (parts.length >= 4 && /\d/.test(parts[0])) {
+      const parsed = parseInt(parts[0].replace(/[^\d-]/g, ""), 10);
+      const dayNum = Number.isNaN(parsed) ? days.length + 1 : parsed; // « J0 » vaut 0, pas « absent »
       days.push({
         day: dayNum,
         phase: dayNum < 0 ? "pre" : dayNum === 0 ? "launch" : dayNum <= 7 ? "post" : "long",
@@ -56,8 +59,10 @@ const phaseLabels: Record<string, string> = {
   long: "Long terme",
 };
 
-export default function CalendarPage() {
-  const books = getBooks();
+const storeKey = (bookId: string) => `bookautomator_calendar_${bookId || "sans-livre"}`;
+
+export default function CalendarTool() {
+  const books = useBooks();
   const [selectedBook, setSelectedBook] = useState("");
   const [launchDate, setLaunchDate] = useState("");
   const [platforms, setPlatforms] = useState<string[]>(["Instagram", "Facebook", "TikTok"]);
@@ -69,6 +74,22 @@ export default function CalendarPage() {
   const [doneDays, setDoneDays] = useState<Set<number>>(new Set());
 
   const selectedBookData = books.find(b => b.id === selectedBook);
+
+
+  // Le calendrier généré et les jours cochés sont gardés par livre (localStorage).
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(storeKey(selectedBook)) || "null") as { raw: string; done: number[] } | null;
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- lecture initiale après montage (localStorage, URL ou serveur local, absents au rendu serveur)
+      setRawCalendar(saved?.raw || "");
+      setParsedDays(parseCalendarText(saved?.raw || "", 14));
+      setDoneDays(new Set(saved?.done || []));
+    } catch { /* stockage illisible : calendrier vide */ }
+  }, [selectedBook]);
+
+  const persist = (raw: string, done: Set<number>) => {
+    try { localStorage.setItem(storeKey(selectedBook), JSON.stringify({ raw, done: [...done] })); } catch { /* quota plein : non bloquant */ }
+  };
 
   const generate = async () => {
     if (!selectedBook && !launchDate) return;
@@ -84,6 +105,8 @@ export default function CalendarPage() {
       });
       setRawCalendar(data.calendar || "");
       setParsedDays(parseCalendarText(data.calendar || "", 14));
+      setDoneDays(new Set());
+      persist(data.calendar || "", new Set());
     } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };
@@ -191,14 +214,28 @@ export default function CalendarPage() {
             </div>
           </div>
 
-          {parsedDays.length > 0 ? (
-            <div className="grid grid-cols-5 gap-2">
+          {parsedDays.length > 0 && view === "table" ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-left">
+                <thead className="text-white/40 text-xs"><tr><th className="py-2 pr-3">Jour</th><th className="pr-3">Phase</th><th className="pr-3">Plateforme</th><th className="pr-3">Type</th><th>Idée</th></tr></thead>
+                <tbody>
+                  {parsedDays.map((d, i) => (
+                    <tr key={i} className={`border-t border-white/5 ${doneDays.has(i) ? "text-white/30 line-through" : "text-white/70"}`}>
+                      <td className="py-2 pr-3">J{d.day >= 0 ? "+" : ""}{d.day}</td><td className="pr-3">{phaseLabels[d.phase]}</td><td className="pr-3">{d.platform}</td><td className="pr-3">{d.type}</td><td>{d.idea}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : parsedDays.length > 0 ? (
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
               {parsedDays.map((day, i) => (
-                <button key={i} onClick={() => setDoneDays(prev => {
-                  const next = new Set(prev);
+                <button key={i} onClick={() => {
+                  const next = new Set(doneDays);
                   if (next.has(i)) next.delete(i); else next.add(i);
-                  return next;
-                })}
+                  setDoneDays(next);
+                  persist(rawCalendar, next);
+                }}
                   className={`p-3 rounded-xl border text-left transition-all relative ${doneDays.has(i) ? "bg-emerald-500/10 border-emerald-500/30" : phaseColors[day.phase]}`}>
                   {doneDays.has(i) && <CheckCircle size={10} className="absolute top-2 right-2 text-emerald-400" />}
                   <div className="text-xs font-bold mb-1 opacity-70">J{day.day >= 0 ? "+" : ""}{day.day}</div>
@@ -208,7 +245,7 @@ export default function CalendarPage() {
               ))}
             </div>
           ) : (
-            <pre className="text-white/70 text-sm leading-relaxed whitespace-pre-wrap font-sans">{rawCalendar}</pre>
+            <RichText text={rawCalendar} />
           )}
         </div>
       )}

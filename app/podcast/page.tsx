@@ -5,17 +5,19 @@ import {
   Mic, Play, Square, Copy, FileDown, Loader2, BookOpen,
   ChevronRight, Radio, Headphones, Sparkles, RefreshCw,
 } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
+import { type Book } from "@/lib/books";
 import { callWrite, errorMessage } from "@/lib/api";
+import RichText from "@/components/RichText";
+import { useBooks } from "@/lib/useBooks";
 
 type Tab = "plan" | "script";
 type PodMode = "chapter" | "full";
 
 function PodcastInner() {
   const searchParams = useSearchParams();
-  const [books, setBooks] = useState<Book[]>([]);
+  const books = useBooks();
   const [selectedId, setSelectedId] = useState(searchParams.get("bookId") || "");
-  const [chapterIdx, setChapterIdx] = useState(0);
+  const [chapterIdx, setChapterIdx] = useState(() => Math.max(0, Number(searchParams.get("chapter")) || 0)); // ?chapter= depuis le Studio
   const [mode, setMode] = useState<PodMode>("chapter");
 
   const [generating, setGenerating] = useState(false);
@@ -35,7 +37,6 @@ function PodcastInner() {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    setBooks(getBooks());
     const load = () => setVoices(window.speechSynthesis.getVoices());
     load();
     window.speechSynthesis.onvoiceschanged = load;
@@ -71,6 +72,7 @@ function PodcastInner() {
     if (voice) utter.voice = voice;
     const wordCount = text.split(/\s+/).length;
     const duration = (wordCount / (rate * 150)) * 1000;
+    // eslint-disable-next-line react-hooks/purity -- appelé dans un gestionnaire d'événement, pas pendant le rendu
     const start = Date.now();
     utter.onend = () => { setPlaying(false); setProgress(100); if (intervalRef.current) clearInterval(intervalRef.current); };
     utter.onerror = () => { setPlaying(false); if (intervalRef.current) clearInterval(intervalRef.current); };
@@ -290,7 +292,7 @@ function PodcastInner() {
               {/* Content */}
               <div className="p-5 max-h-[420px] overflow-y-auto">
                 {tab === "plan" ? (
-                  <pre className="text-white/80 text-sm leading-relaxed whitespace-pre-wrap font-sans">{plan}</pre>
+                  <RichText text={plan} />
                 ) : (
                   <pre className="text-white/80 text-sm leading-relaxed whitespace-pre-wrap font-sans">{script}</pre>
                 )}

@@ -1,8 +1,9 @@
 ﻿"use client";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Zap, Sparkles, Loader2, Copy, CheckCircle } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
 import { callWrite, errorMessage } from "@/lib/api";
+import RichText from "@/components/RichText";
+import { useBooks } from "@/lib/useBooks";
 
 const HOOK_TYPES = ["CURIOSITÉ", "CHOC / CONTRE-INTUITIF", "BÉNÉFICE DIRECT", "SOCIAL PROOF", "PEUR / URGENCE"];
 const TYPE_COLORS: Record<string, string> = {
@@ -13,8 +14,8 @@ const TYPE_COLORS: Record<string, string> = {
   "PEUR / URGENCE": "text-orange-400 border-orange-500/20 bg-orange-500/5",
 };
 
-export default function HooksPage() {
-  const [books, setBooks] = useState<Book[]>([]);
+export default function HooksTool() {
+  const books = useBooks();
   const [selectedId, setSelectedId] = useState("");
   const [customTitle, setCustomTitle] = useState("");
   const [promise, setPromise] = useState("");
@@ -23,7 +24,6 @@ export default function HooksPage() {
   const [rawHooks, setRawHooks] = useState("");
   const [copiedIdx, setCopiedIdx] = useState(-1);
 
-  useEffect(() => { setBooks(getBooks()); }, []);
 
   const book = books.find(b => b.id === selectedId);
   const title = book?.title || customTitle;
@@ -111,7 +111,7 @@ export default function HooksPage() {
           </div>
 
           <div className="bg-white/[0.02] border border-white/[0.05] rounded-2xl p-4">
-            <p className="text-white/40 text-xs font-medium mb-2">Types d'accroches</p>
+            <p className="text-white/40 text-xs font-medium mb-2">Types d&apos;accroches</p>
             {HOOK_TYPES.map(t => (
               <div key={t} className={`text-xs px-2 py-1 rounded-lg mb-1 border ${TYPE_COLORS[t]}`}>{t}</div>
             ))}
@@ -157,7 +157,7 @@ export default function HooksPage() {
                 <h3 className="text-white font-semibold text-sm">Accroches générées</h3>
                 <button onClick={() => navigator.clipboard.writeText(rawHooks)} className="text-white/30 hover:text-white text-xs"><Copy size={12} /></button>
               </div>
-              <pre className="text-white/70 text-sm leading-relaxed whitespace-pre-wrap font-sans">{rawHooks}</pre>
+              <RichText text={rawHooks} />
             </div>
           ) : (
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-20 text-center">

@@ -1,8 +1,8 @@
 ﻿"use client";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { BookMarked, Sparkles, Loader2, Copy, ArrowRight } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
 import { callWrite, errorMessage } from "@/lib/api";
+import { useBooks } from "@/lib/useBooks";
 
 const LEVELS = [
   { id: "enfant",         label: "Enfant",       desc: "CE2-CM2 (8-11 ans)",        color: "text-green-400",  bg: "bg-green-500/15  border-green-500/25" },
@@ -12,7 +12,7 @@ const LEVELS = [
 ];
 
 export default function ReadAgePage() {
-  const [books, setBooks] = useState<Book[]>([]);
+  const books = useBooks();
   const [selectedId, setSelectedId] = useState("");
   const [chapterIdx, setChapterIdx] = useState(0);
   const [targetLevel, setTargetLevel] = useState("adulte_general");
@@ -22,7 +22,6 @@ export default function ReadAgePage() {
   const [error, setError] = useState("");
   const [result, setResult] = useState("");
 
-  useEffect(() => { setBooks(getBooks()); }, []);
 
   const book = books.find(b => b.id === selectedId);
   const chapter = book?.chapters[chapterIdx];

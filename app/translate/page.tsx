@@ -1,13 +1,13 @@
 ﻿"use client";
-import { useState, useEffect } from "react";
-import { Languages, Sparkles, Loader2, Download, Copy, CheckCircle } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
+import { useState } from "react";
+import { Languages, Sparkles, Loader2, Download, Copy } from "lucide-react";
 import { callWrite, errorMessage } from "@/lib/api";
+import { useBooks } from "@/lib/useBooks";
 
 const LANGUAGES = ["Anglais", "Espagnol", "Portugais", "Allemand", "Italien", "Arabe", "Mandarin", "Japonais", "Néerlandais", "Polonais"];
 
 export default function TranslatePage() {
-  const [books, setBooks] = useState<Book[]>([]);
+  const books = useBooks();
   const [selectedId, setSelectedId] = useState("");
   const [chapterIdx, setChapterIdx] = useState<number | "all">(0);
   const [targetLang, setTargetLang] = useState("Anglais");
@@ -16,7 +16,6 @@ export default function TranslatePage() {
   const [translations, setTranslations] = useState<Record<number, string>>({});
   const [currentlyTranslating, setCurrentlyTranslating] = useState(-1);
 
-  useEffect(() => { setBooks(getBooks()); }, []);
 
   const book = books.find(b => b.id === selectedId);
 
@@ -141,7 +140,7 @@ export default function TranslatePage() {
             <div className="bg-blue-500/8 border border-blue-500/15 rounded-2xl p-4">
               <p className="text-blue-300 text-sm">
                 <Loader2 size={13} className="inline animate-spin mr-2" />
-                Traduction: "{book.chapters[currentlyTranslating]?.title}"
+                Traduction: &quot;{book.chapters[currentlyTranslating]?.title}&quot;
               </p>
               <p className="text-white/30 text-xs mt-1">{currentlyTranslating + 1}/{book?.chapters.length}</p>
             </div>

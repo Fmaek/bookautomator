@@ -1,8 +1,8 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { UserCircle, Sparkles, Loader2, Copy, RefreshCw, Heart, AlertTriangle, TrendingUp, Target, MessageSquare, ThumbsUp, ThumbsDown, Zap, Eye, ShoppingCart } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
 import { callWrite, errorMessage } from "@/lib/api";
+import { useBooks } from "@/lib/useBooks";
 
 interface Avatar {
   segment: string;
@@ -60,7 +60,7 @@ const SECTIONS: { key: SectionKey; label: string; icon: string }[] = [
 ];
 
 export default function AvatarPage() {
-  const [books, setBooks] = useState<Book[]>([]);
+  const books = useBooks();
   const [selectedId, setSelectedId] = useState("");
   const [targetDesc, setTargetDesc] = useState("");
   const [loading, setLoading] = useState(false);
@@ -70,7 +70,6 @@ export default function AvatarPage() {
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
 
-  useEffect(() => { setBooks(getBooks()); }, []);
 
   const book = books.find(b => b.id === selectedId);
 

@@ -40,17 +40,17 @@ const PRACTICAL = C("prose", "Chapitre", "arabic", true, "start", ["introduction
 
 /** Ce que font les éditeurs pour chaque type d'œuvre. */
 export const CONVENTIONS: Record<string, Conventions> = {
-  "Roman / Fiction":            C("prose", "", "arabic", true, "end", [], "Fin"),
-  "Nouvelles / Recueil":        C("prose", "", "none", true, "end", ["preface"]),
-  "Contes & fables":            C("prose", "", "none", true, "end", ["preface"]),
-  "Théâtre":                    C("theatre", "Scène", "arabic", false, "end", ["personnages"], "Rideau"),
+  "Roman / Fiction":            C("prose", "", "arabic", true, "start", ["personnages"], "Fin"),
+  "Nouvelles / Recueil":        C("prose", "", "none", true, "start", ["preface", "personnages"]),
+  "Contes & fables":            C("prose", "", "none", true, "start", ["preface"]),
+  "Théâtre":                    C("theatre", "Scène", "arabic", false, "start", ["personnages"], "Rideau"),
   "Scénario (film / série)":    C("screenplay", "", "none", false, "none", [], "FIN"),
   "BD / Roman graphique":       C("comic", "Planche", "arabic", true, "none", ["personnages"]),
-  "Roman jeunesse (8-12 ans)":  C("prose", "Chapitre", "arabic", true, "end", [], "Fin"),
-  "Young Adult (ados)":         C("prose", "", "arabic", true, "end", [], "Fin"),
-  "Biographie / Mémoires":      C("prose", "", "arabic", true, "end", ["avant-propos"]),
-  "Essai":                      C("prose", "", "roman", true, "end", ["introduction"]),
-  "Poésie / Recueil":           C("poetry", "", "none", true, "end", ["preface"]),
+  "Roman jeunesse (8-12 ans)":  C("prose", "Chapitre", "arabic", true, "start", ["personnages"], "Fin"),
+  "Young Adult (ados)":         C("prose", "", "arabic", true, "start", ["personnages"], "Fin"),
+  "Biographie / Mémoires":      C("prose", "", "arabic", true, "start", ["avant-propos"]),
+  "Essai":                      C("prose", "", "roman", true, "start", ["introduction"]),
+  "Poésie / Recueil":           C("poetry", "", "none", true, "start", ["preface"]),
   "Spiritualité":               C("prose", "", "roman", true, "start", ["preface"]),
   "Cuisine":                    C("prose", "", "none", true, "start", ["introduction"]),
   "Livre enfant (3-8 ans)":     C("kids", "", "none", true, "none", [], "Fin"),
@@ -262,9 +262,9 @@ section.section:not(.new-page) .opener { margin-top: 2.2em; }
 p { margin: 0; text-align: justify; text-indent: 1.4em; orphans: 2; widows: 2; }
 p.first { text-indent: 0; }
 p.first::first-letter { float: left; font-size: 3.3em; line-height: .82; padding: .04em .08em 0 0; font-weight: 500; }
-p.first::first-line { font-variant: small-caps; letter-spacing: .03em; }
 p.scene-break { text-align: center; text-indent: 0; margin: .9em 0; color: #777; }
 .illus { text-align: center; margin: 0 0 1.4em; } .illus img { max-width: 100%; max-height: 60%; }
+${conv.kind === "kids" ? ".illus { margin: .4em 0 1.2em; break-inside: avoid; } .illus img { width: 100%; max-height: 110mm; object-fit: contain; } /* album : grande image, tient même en format poche */" : ""}
 .poem { margin: 0 auto; width: fit-content; max-width: 100%; }
 .poem .stanza { text-align: left; text-indent: 0; margin-bottom: 1em; hyphens: manual; }
 .act { text-align: center; text-indent: 0; font-variant: small-caps; letter-spacing: .12em; margin: 1.4em 0 .8em; }

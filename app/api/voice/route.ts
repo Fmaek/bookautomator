@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Agent, fetch as undiciFetch } from "undici";
+import { VOICESTUDIO, VOICE_ID, activeEngine, engineFor } from "@/lib/voiceStudio";
 
 // VoiceStudio tourne en local ; sur CPU un morceau de texte peut prendre plusieurs minutes.
 export const maxDuration = 900;
@@ -7,9 +8,7 @@ export const maxDuration = 900;
 // Le fetch de Node abandonne au bout de 5 min sans en-têtes de réponse : trop court pour une synthèse sur CPU.
 const SLOW_SYNTHESIS = new Agent({ headersTimeout: 15 * 60_000, bodyTimeout: 15 * 60_000 });
 
-const VOICESTUDIO = process.env.VOICESTUDIO_URL || "http://localhost:3900";
 const MAX_CHARS = 4000; // l'API accepte 4096 caractères par appel
-const VOICE_ID = /^[\w-]{1,64}$/;
 const LANGUAGE = /^[a-z]{2}$/;
 
 const unreachable = () => NextResponse.json(
@@ -17,12 +16,31 @@ const unreachable = () => NextResponse.json(
   { status: 503 },
 );
 
-/** Voix disponibles : tes voix (profils clonés) d'abord, puis les voix génériques du moteur. */
+/** « M1 » → « Homme 1 », « F3 » → « Femme 3 » (noms des voix prêtes de Supertonic). */
+function presetName(id: string): string {
+  const m = /^([MF])(\d+)$/.exec(id);
+  return m ? `${m[1] === "M" ? "Homme" : "Femme"} ${m[2]}` : id;
+}
+
+/**
+ * Voix disponibles : tes voix (profils clonés) d'abord — lues par le moteur de clonage si le moteur actif ne sait pas
+ * cloner —, puis les voix prêtes du moteur actif ; à défaut, les voix génériques (alias OpenAI).
+ */
 export async function GET() {
   try {
-    const res = await fetch(`${VOICESTUDIO}/v1/audio/voices`, { signal: AbortSignal.timeout(10_000) });
+    const [res, engine] = await Promise.all([
+      fetch(`${VOICESTUDIO}/v1/audio/voices`, { signal: AbortSignal.timeout(10_000) }),
+      activeEngine(),
+    ]);
     if (!res.ok) return NextResponse.json({ ok: false, error: `VoiceStudio a répondu HTTP ${res.status}` }, { status: 502 });
     const data = await res.json();
+    if (engine?.presets.length) {
+      const profiles = (Array.isArray(data.voices) ? data.voices : [])
+        .filter((v: { type?: string; id?: string }) => v.type === "profile" && VOICE_ID.test(String(v.id || "")))
+        .map((v: { id: string; name?: string }) => ({ id: v.id, name: String(v.name || v.id), custom: true }));
+      const presets = engine.presets.map(id => ({ id, name: presetName(id), custom: false }));
+      return NextResponse.json({ ok: true, voices: [...profiles, ...presets] });
+    }
     const voices = (Array.isArray(data.voices) ? data.voices : [])
       .map((v: { id?: string; voice_id?: string; name?: string; type?: string }) => ({
         id: String(v.id || v.voice_id || ""),
@@ -56,13 +74,14 @@ export async function POST(req: NextRequest) {
     const res = await undiciFetch(`${VOICESTUDIO}/v1/audio/speech`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ input: text, voice, speed, language, response_format: "mp3" }),
+      body: JSON.stringify({ model: await engineFor(voice), input: text, voice, speed, language, response_format: "mp3" }),
       signal: req.signal, // arrêter la génération si l'utilisateur annule
       dispatcher: SLOW_SYNTHESIS,
     });
     if (!res.ok || !res.body) {
       const detail = (await res.text().catch(() => "")).slice(0, 300);
-      return NextResponse.json({ ok: false, error: `Synthèse refusée par VoiceStudio (HTTP ${res.status}) ${detail}` }, { status: 502 });
+      // 429 = VoiceStudio occupé (une synthèse à la fois) : on le transmet pour que le client réessaie.
+      return NextResponse.json({ ok: false, error: `Synthèse refusée par VoiceStudio (HTTP ${res.status}) ${detail}` }, { status: res.status === 429 ? 429 : 502 });
     }
     const audio = await res.arrayBuffer();
     return new NextResponse(audio, { headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" } });

@@ -1,11 +1,12 @@
-﻿"use client";
+"use client";
 import { useState, useEffect } from "react";
 import {
   ExternalLink, CheckCircle, Circle, Copy, Check,
   BookOpen, ChevronDown, ChevronUp, Wallet,
   TrendingUp, FileText, ArrowRight, Sparkles, Info
 } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
+import { getBooks, saveBook, type Book } from "@/lib/books";
+import { useBooks } from "@/lib/useBooks";
 
 // ─── Platform definitions ─────────────────────────────────────────────────────
 const PLATFORMS = [
@@ -122,15 +123,28 @@ function CopyBtn({ text }: { text: string }) {
 
 // ─── Platform card ────────────────────────────────────────────────────────────
 function PlatformCard({
-  p, bookData, open, onToggle,
+  p, bookData, open, onToggle, bookId, onPublished,
 }: {
   p: typeof PLATFORMS[0];
   bookData: Record<string, string>;
   open: boolean;
   onToggle: () => void;
+  bookId: string;
+  onPublished: (platformName: string) => void;
 }) {
+  // Étapes cochées gardées par livre et par plateforme ; toutes cochées = livre marqué publié sur cette plateforme.
+  const key = `bookautomator_publish_${bookId}_${p.id}`;
   const [done, setDone] = useState<Record<number, boolean>>({});
-  const toggle = (i: number) => setDone(prev => ({ ...prev, [i]: !prev[i] }));
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- lecture initiale après montage (localStorage, URL ou serveur local, absents au rendu serveur)
+    try { setDone(JSON.parse(localStorage.getItem(key) || "{}")); } catch { setDone({}); }
+  }, [key]);
+  const toggle = (i: number) => {
+    const next = { ...done, [i]: !done[i] };
+    setDone(next);
+    try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* non bloquant */ }
+    if (bookId && p.steps.every((_, j) => next[j])) onPublished(p.name);
+  };
   const doneCount = Object.values(done).filter(Boolean).length;
   const pct = Math.round((doneCount / p.steps.length) * 100);
 
@@ -217,7 +231,7 @@ function PlatformCard({
               <p className="text-white/60 text-xs leading-relaxed">{p.payInfo}</p>
             </div>
             <div className="bg-black/20 rounded-xl p-3">
-              <p className="text-white/40 text-xs font-semibold mb-1 flex items-center gap-1"><CheckCircle size={11} /> Comment savoir si c'est live ?</p>
+              <p className="text-white/40 text-xs font-semibold mb-1 flex items-center gap-1"><CheckCircle size={11} /> Comment savoir si c&apos;est live ?</p>
               <p className="text-white/60 text-xs leading-relaxed">{p.liveInfo}</p>
             </div>
           </div>
@@ -229,7 +243,7 @@ function PlatformCard({
 
 // ─── Main page ────────────────────────────────────────────────────────────────
 export default function PublishPage() {
-  const [books, setBooks] = useState<Book[]>([]);
+  const books = useBooks();
   const [selectedId, setSelectedId] = useState("");
   const [price, setPrice] = useState("4.99");
   const [authorName, setAuthorName] = useState("");
@@ -238,17 +252,37 @@ export default function PublishPage() {
 
   useEffect(() => {
     const all = getBooks();
-    setBooks(all);
-    if (all.length > 0) setSelectedId(all[0].id);
+    const wanted = new URLSearchParams(window.location.search).get("bookId"); // lien depuis la Bibliothèque
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- lecture initiale après montage (localStorage, URL ou serveur local, absents au rendu serveur)
+    setSelectedId(all.find(b => b.id === wanted)?.id ?? all[0]?.id ?? "");
   }, []);
 
   const book = books.find(b => b.id === selectedId);
+
+  // Pré-remplit avec ce qui est déjà enregistré dans le livre (auteur, prix, description du Studio).
+  useEffect(() => {
+    if (!book) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- synchronise le formulaire quand l'élément choisi change
+    setAuthorName(book.authorName || "");
+    setPrice(book.price ? String(book.price) : "4.99");
+    setCustomDesc(book.description || "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- seulement au changement de livre
+  }, [book?.id]);
+
+  const markPublished = (platformName: string) => {
+    if (!book) return;
+    saveBook({
+      ...book, status: "publié", platforms: [...new Set([...book.platforms, platformName])],
+      authorName: authorName.trim() || book.authorName, price: parseFloat(price) || book.price,
+      description: customDesc.trim() || book.description, updatedAt: new Date().toISOString(),
+    });
+  };
 
   // Build the data object that gets pre-filled into each platform field
   const bookData: Record<string, string> = {
     title: book?.title || "",
     author: authorName,
-    description: customDesc || (book?.chapters?.slice(0, 2).map(c => c.title).join(", ") || ""),
+    description: customDesc,
     price: price,
     category: book?.category || "",
   };
@@ -299,7 +333,7 @@ export default function PublishPage() {
                 {book && (
                   <div className="p-3 bg-white/[0.03] rounded-xl">
                     <p className="text-white/60 text-xs mb-0.5">{book.category} · {book.pages} pages</p>
-                    <p className="text-white/30 text-xs">{book.chapters?.length || 0} chapitres · statut: {book.status}</p>
+                    <p className="text-white/30 text-xs">{book.chapters?.length || 0} chapitres · statut: {book.status}{book.platforms.length > 0 && ` · publié sur ${book.platforms.join(", ")}`}</p>
                   </div>
                 )}
               </div>
@@ -322,7 +356,7 @@ export default function PublishPage() {
             <div>
               <label className="text-white/50 text-xs mb-1.5 block">Description de vente</label>
               <textarea value={customDesc} onChange={e => setCustomDesc(e.target.value)} rows={5}
-                placeholder="Colle ici la description générée dans le Studio (bouton 'Générer description')..."
+                placeholder="Reprise automatiquement si tu l'as générée dans le Studio (bouton « Générer description »)…"
                 className={`${ic} resize-none text-xs leading-relaxed`} />
               <p className="text-white/25 text-xs mt-1">
                 💡 Va dans le Studio → génère ton livre → clique &quot;Générer description&quot; → copie la version Medium ici
@@ -350,7 +384,7 @@ export default function PublishPage() {
         {/* Right: platforms */}
         <div className="col-span-2 space-y-4">
           <p className="text-white/40 text-sm">
-            Ouvre chaque plateforme, copie-colle les champs, coche les étapes. C&apos;est tout.
+            Ouvre chaque plateforme, copie-colle les champs, coche les étapes : quand toutes sont cochées, le livre est marqué « publié » sur cette plateforme dans ta bibliothèque.
           </p>
           {PLATFORMS.map(p => (
             <PlatformCard
@@ -359,6 +393,8 @@ export default function PublishPage() {
               bookData={bookData}
               open={open === p.id}
               onToggle={() => setOpen(open === p.id ? "" : p.id)}
+              bookId={selectedId}
+              onPublished={markPublished}
             />
           ))}
         </div>

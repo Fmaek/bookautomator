@@ -34,14 +34,16 @@ test("tout le texte est échappé (pas d'injection HTML)", () => {
 
 const three = [{ title: "Un", content: "Texte.", part: "Le départ" }, { title: "Deux", content: "Suite.", part: "Le départ" }, { title: "Trois", content: "Fin.", part: "L'arrivée" }];
 
-test("roman : numéro seul, parties, table en fin (usage français), « Fin »", () => {
+test("roman : numéro seul, parties, sommaire au début, personnages prévus, « Fin »", () => {
+  assert.deepEqual(conventionsFor("Roman / Fiction").front, ["personnages"]);
   const html = renderBookHtml({ title: "Le train", category: "Roman / Fiction", authorName: "Awa Ndiaye", chapters: three }, { year: 2026, paged: false });
   assert.ok(html.includes("© 2026 Awa Ndiaye"));
   assert.ok(!html.includes("Chapitre 3"));
   assert.ok(html.includes('class="num">3<'));
   assert.equal((html.match(/class="part-page/g) || []).length, 2);
   assert.ok(html.includes("Deuxième partie"));
-  assert.ok(html.indexOf("<h2>Table</h2>") > html.indexOf('id="s3"'));
+  assert.ok(html.indexOf("<h2>Sommaire</h2>") < html.indexOf('id="s1"'));
+  assert.ok(!html.includes("first-line"));
   assert.equal((html.match(/class="the-end">Fin/g) || []).length, 1);
 });
 

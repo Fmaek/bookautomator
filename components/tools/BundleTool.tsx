@@ -1,12 +1,13 @@
 ﻿"use client";
-import { useState, useEffect } from "react";
-import { Package, Plus, Trash2, Download, Loader2, Sparkles, CheckCircle, GripVertical } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
+import { useState } from "react";
+import { Package, Trash2, Download, Loader2, Sparkles, CheckCircle, GripVertical } from "lucide-react";
+import { type Book } from "@/lib/books";
 import { callWrite, errorMessage } from "@/lib/api";
 import { generateEpub, downloadEpub } from "@/lib/epub";
+import { useBooks } from "@/lib/useBooks";
 
-export default function BundlePage() {
-  const [allBooks, setAllBooks] = useState<Book[]>([]);
+export default function BundleTool() {
+  const allBooks = useBooks();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bundleTitle, setBundleTitle] = useState("");
   const [bundleAuthor, setBundleAuthor] = useState("");
@@ -16,7 +17,6 @@ export default function BundlePage() {
   const [generatingEpub, setGeneratingEpub] = useState(false);
   const [generated, setGenerated] = useState(false);
 
-  useEffect(() => { setAllBooks(getBooks()); }, []);
 
   const selectedBooks = selectedIds.map(id => allBooks.find(b => b.id === id)).filter(Boolean) as Book[];
 

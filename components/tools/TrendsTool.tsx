@@ -1,6 +1,6 @@
-﻿"use client";
+"use client";
 import { useState } from "react";
-import { TrendingUp, RefreshCw, Flame, BookOpen, ArrowRight, Search, Sparkles } from "lucide-react";
+import { RefreshCw, Flame, BookOpen, ArrowRight, Search, Sparkles } from "lucide-react";
 
 interface Trend {
   topic: string;
@@ -25,20 +25,24 @@ const potentialColors: Record<string, string> = {
   "Moyen": "bg-yellow-500/20 text-yellow-300 border-yellow-500/30",
 };
 
-export default function TrendsPage() {
+export default function TrendsTool() {
   const [loading, setLoading] = useState(false);
   const [trends, setTrends] = useState<Trend[]>(MOCK_TRENDS);
   const [selected, setSelected] = useState<Trend | null>(null);
   const [search, setSearch] = useState("");
+  const [focus, setFocus] = useState("");
+  const [error, setError] = useState("");
 
   const refresh = async () => {
     setLoading(true);
+    setError("");
     try {
-      const res = await fetch("/api/trends");
-      const data = await res.json();
-      if (data.trends?.length) setTrends(data.trends);
+      const res = await fetch(`/api/trends${focus.trim() ? `?category=${encodeURIComponent(focus.trim())}` : ""}`);
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.trends?.length) setTrends(data.trends);
+      else setError(data.error || (res.status === 503 ? "Clé GROQ_API_KEY absente : l'IA n'est pas disponible." : "L'IA n'a pas renvoyé de pistes, réessaie dans une minute."));
     } catch {
-      setTrends([...MOCK_TRENDS].sort(() => Math.random() - 0.5));
+      setError("Impossible de joindre le serveur de l'app.");
     }
     setLoading(false);
   };
@@ -54,13 +58,16 @@ export default function TrendsPage() {
         <div className="flex items-center justify-between">
           <div>
             <div className="flex items-center gap-2 mb-2">
-              <div className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-              <span className="text-red-400 text-sm font-medium">LIVE — Analyse en temps réel</span>
+              <Sparkles size={13} className="text-orange-400" />
+              <span className="text-orange-300 text-sm font-medium">Pistes suggérées par l&apos;IA</span>
             </div>
-            <h1 className="text-2xl md:text-3xl font-bold text-white mb-1">Tendances Meta</h1>
+            <h1 className="text-2xl md:text-3xl font-bold text-white mb-1">Tendances & idées de livres</h1>
             <p className="text-white/50">Sujets porteurs Facebook & Instagram → idées de livres qui se vendent</p>
             <p className="text-white/30 text-xs mt-1">Pistes proposées par l&apos;IA à partir de tendances connues — ce ne sont pas des statistiques mesurées.</p>
           </div>
+          <div className="flex flex-col sm:flex-row gap-2">
+          <input value={focus} onChange={e => setFocus(e.target.value)} placeholder="Catégorie ciblée (optionnel)"
+            className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-white placeholder-white/30 text-sm focus:outline-none focus:border-orange-500/50" />
           <button
             onClick={refresh}
             disabled={loading}
@@ -69,7 +76,9 @@ export default function TrendsPage() {
             <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
             {loading ? "Analyse IA..." : "Actualiser avec IA"}
           </button>
+          </div>
         </div>
+        {error && <p className="text-red-300 text-sm mt-3">{error}</p>}
       </div>
 
       <div className="relative mb-6">

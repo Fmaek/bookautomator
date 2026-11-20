@@ -92,7 +92,7 @@ async function callQwen(
 // ── Extraction JSON robuste ────────────────────────────────────────────────────
 function extractJson(raw: string): string {
   // Retire les blocs markdown
-  let clean = raw.replace(/```json\s*/gi, "").replace(/```\s*/g, "").trim();
+  const clean = raw.replace(/```json\s*/gi, "").replace(/```\s*/g, "").trim();
   // Essaie tableau d'abord, puis objet
   const arr = clean.match(/\[[\s\S]*\]/);
   if (arr) { try { JSON.parse(arr[0]); return arr[0]; } catch { /* continue */ } }
