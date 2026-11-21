@@ -4,6 +4,7 @@ import { MODEL } from "@/lib/llm";
 import { findStructure, pickBetween } from "@/lib/structures";
 import { isFictionCategory, formatFor, genreGuide } from "@/lib/genres";
 import { type ActionHandler, cleanText, extractJson, SYSTEM_AUTHOR } from "../shared";
+import { applyParagraphEdits, splitChapter, type ParagraphEdit } from "@/lib/paragraphEdits";
 
 export const writingActions: Record<string, ActionHandler> = {
     // ── PLAN ──────────────────────────────────────────────────────────────────
@@ -48,11 +49,16 @@ export const writingActions: Record<string, ActionHandler> = {
           ? twistsList.map((t: string, i: number) => `Plot Twist ${i + 1}: ${t}`).join("\n")
           : "";
 
+        // Conte, nouvelle, théâtre, scénario, BD : découpage propre au genre au lieu de la structure de roman et des plot twists.
+        const planRule = formatFor(category)?.planRule;
+        const twistsBlock = planRule
+          ? `DÉCOUPAGE PROPRE À CE TYPE D'ŒUVRE (prime sur tout le reste) : ${planRule}`
+          : `PLOT TWISTS À PLACER:\n${twistsLine || (twistTarget === 0 ? "Aucun plot twist : la force du récit vient des personnages et de l'atmosphère" : `Invente ${twistTarget} plot twist(s) puissant(s) et de natures différentes, adaptés au genre`)}`;
         const novelCompletion = await groq.chat.completions.create({
           model: MODEL,
           messages: [
             { role: "system", content: "Tu es un romancier expert (prix littéraire, best-seller international). Tu réponds UNIQUEMENT en JSON valide, sans markdown." },
-            { role: "user", content: `Crée le plan complet de cette œuvre de fiction:\n\nTYPE D'ŒUVRE: ${category}${formatFor(category)?.guide ? ` — ${formatFor(category)?.guide}` : ""}\nTITRE: "${title}"\nGENRE: ${novelGenre || "Drame"}${genreGuide(novelGenre) ? ` — conventions: ${genreGuide(novelGenre)}` : ""}\nUNIVERS / LIEU / ÉPOQUE: ${novelUniverse || "contemporain"}\nTHÈME CENTRAL: ${description || "à définir"}${scenarioBlock ? `\n\n${scenarioBlock}` : ""}\n\nPERSONNAGES:\n${charLines || "À développer selon le genre"}\n\nPLOT TWISTS À PLACER:\n${twistsLine || (twistTarget === 0 ? "Aucun plot twist : la force du récit vient des personnages et de l'atmosphère" : `Invente ${twistTarget} plot twist(s) puissant(s) et de natures différentes, adaptés au genre`)}\n\nINSTRUCTIONS:\n- EXACTEMENT ${chapterTarget} chapitres\n- STRUCTURE NARRATIVE: ${structure.guide}\n${partsRule}\n${varietyRule}\n- Place les plot twists aux moments narrativement les plus forts — ÉVITE le milieu exact et l'avant-dernier chapitre (trop prévisibles). Choisis des positions inattendues qui maximisent l'impact
+            { role: "user", content: `Crée le plan complet de cette œuvre de fiction:\n\nTYPE D'ŒUVRE: ${category}${formatFor(category)?.guide ? ` — ${formatFor(category)?.guide}` : ""}\nTITRE: "${title}"\nGENRE: ${novelGenre || "Drame"}${genreGuide(novelGenre) ? ` — conventions: ${genreGuide(novelGenre)}` : ""}\nUNIVERS / LIEU / ÉPOQUE: ${novelUniverse || "contemporain"}\nTHÈME CENTRAL: ${description || "à définir"}${scenarioBlock ? `\n\n${scenarioBlock}` : ""}\n\nPERSONNAGES:\n${charLines || "À développer selon le genre"}\n\n${twistsBlock}\n\nINSTRUCTIONS:\n- EXACTEMENT ${chapterTarget} chapitres\n- STRUCTURE NARRATIVE: ${planRule || structure.guide}\n${planRule ? "- Ignore toute consigne de plot twist ci-dessous : ce type d'œuvre suit son propre découpage\n" : ""}${partsRule}\n${varietyRule}\n- Place les plot twists aux moments narrativement les plus forts — ÉVITE le milieu exact et l'avant-dernier chapitre (trop prévisibles). Choisis des positions inattendues qui maximisent l'impact
 - Si les noms, prénoms ou genres des personnages ne sont pas fournis ou incomplets, invente-les intégralement (physique précis, psychologie profonde, secret caché, arc narratif complet) en parfaite cohérence avec le genre et l'univers du roman
 - Si aucun plot twist n'est spécifié, crée un retournement narratif INATTENDU et PROFONDÉMENT ancré dans les thèmes et personnages — quelque chose que le lecteur n'aurait jamais anticipé mais qui paraît évident a posteriori. Le twist doit changer la lecture de tout ce qui précède.
 - Indique dans la bible à quels chapitres tu as placé chaque plot twist et pourquoi ce choix\n- Titres de chapitres évocateurs, cinématographiques, jamais "Chapitre 1"\n- La bible doit inclure pour chaque personnage: nom complet, âge, physique, psychologie, secret, arc narratif\n- Réponds UNIQUEMENT avec ce JSON valide:\n{\n  "chapters": ["Titre ch.1", "Titre ch.2", ...],\n  "beats": ["Ch.1 — ce qui s'y passe concrètement en 2-3 phrases (scène, enjeu, révélation, fin du chapitre)", ...],\n  ${partsJson}\n  "bible": "BIBLE DES PERSONNAGES:\n\n[contenu complet]\n\nSTRUCTURE NARRATIVE:\n[résumé acte par acte]"\n}` },
@@ -228,6 +234,9 @@ JSON : {"pieces": [{"kind": "${wanted[0]}", "content": "…"}]}` },
   consistency: async ({ body, groq }) => {
       const { bookTitle, chapters } = body;
       const list = (Array.isArray(chapters) ? chapters : []) as { title: string; content: string }[];
+      // Problèmes déjà corrigés par l'auteur : ne pas les signaler de nouveau.
+      const resolved = (Array.isArray(body.resolved) ? body.resolved : [])
+        .filter((r: unknown): r is string => typeof r === "string").slice(-40).map((r: string) => `- ${r.slice(0, 300)}`).join("\n");
       // Assez de texte par chapitre pour voir les contradictions (noms, faits, chronologie), budget total borné.
       const perChapter = Math.max(400, Math.floor(14000 / Math.max(list.length, 1)));
       const chapterTexts = list
@@ -244,7 +253,7 @@ ${chapterTexts}
 
 Repère les problèmes concrets : contradictions (noms, âges, lieux, faits, chronologie), personnages qui changent sans raison, répétitions d'idées ou de scènes, changements de ton injustifiés, chapitres hors sujet ou sous-développés, enchaînements illogiques.
 Pour chaque problème, donne un correctif précis et applicable en réécrivant le chapitre concerné.
-
+${resolved ? `\nDÉJÀ CORRIGÉS PAR L'AUTEUR — NE LES SIGNALE PLUS, même reformulés :\n${resolved}\n` : ""}
 JSON :
 {"score": 7, "summary": "bilan en 2 phrases", "issues": [{"chapter": 3, "type": "contradiction|personnage|répétition|ton|structure", "problem": "ce qui ne va pas, avec la citation courte", "fix": "la correction précise à appliquer"}]}
 "chapter" = numéro du chapitre à corriger (null si le problème concerne tout le livre). 10 problèmes maximum, les plus importants d'abord.` },
@@ -273,28 +282,44 @@ JSON :
       const list = (Array.isArray(fixes) ? fixes : []).filter((f: unknown): f is string => typeof f === "string" && f.trim().length > 0).slice(0, 10);
       if (typeof content !== "string" || !content.trim() || !list.length)
         return NextResponse.json({ error: "Rien à corriger : chapitre vide ou aucun correctif choisi." }, { status: 400 });
-      const words = content.split(/\s+/).length;
-      const completion = await groq.chat.completions.create({
-        model: MODEL,
-        messages: [
-          { role: "system", content: `${SYSTEM_AUTHOR} Tu es aussi correcteur : tu modifies uniquement ce qui est demandé.` },
-          { role: "user", content: `Chapitre « ${String(chapterTitle || "").slice(0, 200)} » du livre « ${String(bookTitle || "").slice(0, 200)} ».
+      // Paragraphes numérotés → l'IA ne renvoie que ceux qu'elle change : le reste du chapitre ne peut pas être abîmé
+      // (avant, en réécrivant tout, elle coupait des mots et ignorait souvent le correctif sur un long chapitre).
+      const paras = splitChapter(content);
+      // Budget d'envoi borné, mais les modifications s'appliquent au chapitre entier (rien n'est tronqué).
+      let budget = 24000;
+      const shown = paras.filter(p => (budget -= p.length) >= 0);
+      const ask = async (insist: boolean): Promise<ParagraphEdit[]> => {
+        const completion = await groq.chat.completions.create({
+          model: MODEL,
+          messages: [
+            { role: "system", content: `${SYSTEM_AUTHOR} Tu es aussi correcteur : tu modifies uniquement ce qui est demandé. Réponds uniquement en JSON valide.` },
+            { role: "user", content: `Chapitre « ${String(chapterTitle || "").slice(0, 200)} » du livre « ${String(bookTitle || "").slice(0, 200)} ».
 
 CORRECTIFS À APPLIQUER :
-${list.map((f: string, i: number) => `${i + 1}. ${f.slice(0, 600)}`).join("\n")}
+${list.map((f: string, i: number) => `${i + 1}. ${f.slice(0, 1000)}`).join("\n")}
 
-RÈGLES : applique ces correctifs et rien d'autre. Garde le reste du texte mot pour mot (même style, mêmes paragraphes, même longueur à peu près). Renvoie le chapitre complet corrigé, sans commentaire, sans titre, sans markdown.
+PARAGRAPHES DU CHAPITRE :
+${shown.map((p, i) => `[${i + 1}] ${p}`).join("\n\n")}
 
-CHAPITRE :
-${content.slice(0, 24000)}` },
-        ],
-        temperature: 0.3, max_tokens: Math.min(8000, Math.round(words * 2) + 400),
-      });
-      const corrected = cleanText(completion.choices[0].message.content || "");
-      // Garde-fou : une réponse beaucoup plus courte que l'original serait un chapitre tronqué.
-      if (corrected.split(/\s+/).length < words * 0.6)
-        return NextResponse.json({ error: "Correction incomplète renvoyée par l'IA (texte tronqué) : réessaie." }, { status: 502 });
-      return NextResponse.json({ content: corrected });
+Applique CHAQUE correctif en modifiant les paragraphes concernés (même style, même voix). Ne touche à aucun autre paragraphe.${insist ? "\nATTENTION : ta réponse précédente ne modifiait rien. Chaque correctif DOIT changer au moins un paragraphe." : ""}
+JSON : {"edits":[{"p": 3, "text": "nouveau texte complet du paragraphe 3"}]}  — "text": "" pour supprimer un paragraphe.` },
+          ],
+          temperature: insist ? 0.6 : 0.3, max_tokens: 4000, response_format: { type: "json_object" },
+        });
+        const parsed = JSON.parse(extractJson(completion.choices[0].message.content || "{}"));
+        return (Array.isArray(parsed.edits) ? parsed.edits : [])
+          .filter((e: { p?: unknown; text?: unknown }) => Number.isFinite(Number(e?.p)) && typeof e?.text === "string")
+          .map((e: { p: unknown; text: string }) => ({ p: Number(e.p), text: cleanText(e.text) }));
+      };
+      const original = paras.join("\n\n");
+      try {
+        let result = applyParagraphEdits(original, await ask(false));
+        // Le modèle renvoie parfois une liste vide : un second essai plus insistant suffit en général.
+        if (!result.changed) result = applyParagraphEdits(original, await ask(true));
+        return NextResponse.json({ content: result.content, changed: result.changed });
+      } catch {
+        return NextResponse.json({ error: "Réponse illisible renvoyée par l'IA, réessaie." }, { status: 502 });
+      }
   },
 
     // ── DUPLICATE DETECTOR ────────────────────────────────────────────────────

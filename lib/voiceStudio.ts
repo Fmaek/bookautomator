@@ -3,9 +3,16 @@
 // sont alors envoyées à un moteur de clonage, via le champ `model` de /v1/audio/speech.
 
 export const VOICESTUDIO = process.env.VOICESTUDIO_URL || "http://localhost:3900";
-// shortcut: moteur de clonage fixe (déjà installé) ; le rendre réglable si d'autres moteurs de clonage sont installés.
-export const CLONE_ENGINE = process.env.VOICESTUDIO_CLONE_ENGINE || "moss-tts-nano";
+// OmniVoice : seul moteur testé qui reproduit fidèlement une voix clonée (MOSS-TTS-Nano saute et déforme des mots).
+// Lent sur CPU (~1 min par phrase) : réservé aux MP3 générés en arrière-plan.
+export const CLONE_ENGINE = process.env.VOICESTUDIO_CLONE_ENGINE || "omnivoice";
 export const VOICE_ID = /^[\w-]{1,64}$/;
+
+// Réglages validés à l'écoute pour une voix clonée (OmniVoice sur CPU) : langue forcée, débit naturel, calcul allégé.
+export const CLONE_SETTINGS = { speed: 1.15, num_step: 16, postprocess_output: false } as const;
+const LANGUAGE_NAMES: Record<string, string> = { fr: "French", en: "English", es: "Spanish", de: "German", it: "Italian", pt: "Portuguese" };
+/** « fr » → « French » : OmniVoice prononce mal quand la langue reste en détection automatique. */
+export const languageName = (code: string): string => LANGUAGE_NAMES[code] || code;
 
 export interface ActiveEngine { id: string; presets: string[]; cloning: boolean }
 
@@ -30,7 +37,8 @@ export async function activeEngine(): Promise<ActiveEngine | null> {
       };
     }
   } catch { /* VoiceStudio injoignable : engine reste null */ }
-  cache = { at: Date.now(), engine };
+  // Un échec (VoiceStudio en train de démarrer) n'est pas gardé : sinon une voix clonée passerait pour une voix prête.
+  cache = engine ? { at: Date.now(), engine } : null;
   return engine;
 }
 

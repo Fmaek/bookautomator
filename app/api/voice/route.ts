@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Agent, fetch as undiciFetch } from "undici";
 import { VOICESTUDIO, VOICE_ID, activeEngine, engineFor } from "@/lib/voiceStudio";
+import { synthCloneHF } from "@/lib/hfVoice";
+import { isWav } from "@/lib/wav";
 
 // VoiceStudio tourne en local ; sur CPU un morceau de texte peut prendre plusieurs minutes.
 export const maxDuration = 900;
@@ -69,12 +71,25 @@ export async function POST(req: NextRequest) {
   const voice = typeof body.voice === "string" && VOICE_ID.test(body.voice) ? body.voice : "alloy";
   const speed = Math.min(2, Math.max(0.5, Number(body.speed) || 1));
   const language = typeof body.language === "string" && LANGUAGE.test(body.language) ? body.language : "fr";
+  const engine = await engineFor(voice);
+
+  // Liseuse (live) avec une voix clonée : GPU gratuit Hugging Face (~2 s, WAV lu morceau par morceau).
+  // Pas de secours sur CPU ici : plusieurs minutes par phrase bloqueraient la lecture.
+  if (engine && (body as { live?: unknown }).live === true) {
+    try {
+      const audio = await synthCloneHF(text, voice, language, req.signal);
+      return new NextResponse(new Uint8Array(audio), { headers: { "Content-Type": isWav(audio) ? "audio/wav" : "audio/mpeg", "Cache-Control": "no-store" } });
+    } catch (e) {
+      if (e instanceof Error && e.name === "AbortError") return new NextResponse(null, { status: 499 });
+      return NextResponse.json({ ok: false, error: `${e instanceof Error ? e.message : "GPU gratuit indisponible"}. Réessaie plus tard ou génère le MP3 du chapitre.` }, { status: 503 });
+    }
+  }
 
   try {
     const res = await undiciFetch(`${VOICESTUDIO}/v1/audio/speech`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: await engineFor(voice), input: text, voice, speed, language, response_format: "mp3" }),
+      body: JSON.stringify({ model: engine, input: text, voice, speed, language, response_format: "mp3" }),
       signal: req.signal, // arrêter la génération si l'utilisateur annule
       dispatcher: SLOW_SYNTHESIS,
     });

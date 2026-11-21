@@ -20,6 +20,8 @@ export interface Book {
   targetAudience?: string;
   price?: number;
   salesData?: { date: string; units: number; revenue: number }[];
+  // Problèmes de cohérence déjà corrigés : l'analyse suivante ne les remontre plus.
+  resolvedIssues?: { chapter: number; problem: string; at: string }[];
   createdAt: string;
   updatedAt: string;
 }

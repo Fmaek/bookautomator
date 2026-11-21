@@ -2,7 +2,7 @@
 import { useState, useRef } from "react";
 import {
   Library, BookOpen, Plus, Search, Edit3, Trash2, Send,
-  TrendingUp, Eye, Tag, Upload, X, FileText, Mic, Download, RotateCcw
+  TrendingUp, Eye, Tag, Upload, X, FileText, Mic, Download, RotateCcw, ShieldCheck
 } from "lucide-react";
 import Link from "next/link";
 import { getBooks, deleteBook, saveBook, saveAllBooks, newBook, type Book } from "@/lib/books";
@@ -321,6 +321,9 @@ export default function LibraryPage() {
                       </Link>
                       <Link href={`/read/${book.id}?edit=1`} className="p-1.5 hover:bg-white/10 rounded-lg transition-colors" title="Modifier l'œuvre (chapitres, titre, personnages…)" aria-label={`Modifier ${book.title}`}>
                         <Edit3 size={13} className="text-white/40" />
+                      </Link>
+                      <Link href={`/studio?bookId=${book.id}&check=coherence`} className="p-1.5 hover:bg-white/10 rounded-lg transition-colors" title="Vérifier la cohérence et les doublons" aria-label={`Vérifier ${book.title}`}>
+                        <ShieldCheck size={13} className="text-white/40" />
                       </Link>
                       {book.status !== "publié" && (
                         <Link href={`/publish?bookId=${book.id}`} className="p-1.5 hover:bg-white/10 rounded-lg transition-colors" title="Publier">

@@ -29,6 +29,20 @@ export function cleanText(text: string): string {
     .trim();
 }
 
+// Le raisonnement du modèle consomme aussi des jetons : marge large pour un chapitre complet.
+export const CHAPTER_MAX_TOKENS = 7000;
+
+/**
+ * Texte d'un chapitre sans fin coupée : si le modèle a atteint sa limite (finish_reason « length »),
+ * on s'arrête à la dernière phrase complète au lieu de laisser un mot ou une phrase tronqués.
+ */
+export function completeText(completion: { choices: { message: { content?: string | null }; finish_reason?: string | null }[] }): string {
+  const text = cleanText(completion.choices[0]?.message.content || "");
+  if (completion.choices[0]?.finish_reason !== "length") return text;
+  const end = Math.max(...[".", "!", "?", "…", "»", "”"].map(c => text.lastIndexOf(c)));
+  return end > text.length * 0.5 ? text.slice(0, end + 1).trim() : text;
+}
+
 /** Extrait le premier objet JSON valide d'une chaîne */
 export function extractJson(raw: string): string {
   const clean = raw.replace(/```json\n?/g, "").replace(/```\n?/g, "").trim();

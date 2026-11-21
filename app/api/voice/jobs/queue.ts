@@ -5,7 +5,9 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { Agent, fetch as undiciFetch } from "undici";
 import { chunkText } from "@/lib/tts";
-import { VOICESTUDIO, engineFor } from "@/lib/voiceStudio";
+import { VOICESTUDIO, CLONE_SETTINGS, engineFor } from "@/lib/voiceStudio";
+import { isWav, mergeWav } from "@/lib/wav";
+import { synthCloneHF } from "@/lib/hfVoice";
 import {
   chapterAudioPath, chunkDir, isActive, nextQueued, recoverJobs, safeJoin,
   type JobInput, type VoiceJob,
@@ -65,8 +67,10 @@ export async function createJob(input: JobInput): Promise<VoiceJob> {
   await load();
   const clash = state.jobs.find(j => j.bookId === input.bookId && j.chapterIndex === input.chapterIndex && isActive(j.status));
   if (clash) throw Object.assign(new Error("Ce chapitre est déjà en cours de génération"), { status: 409 });
-  // Morceaux courts : sur CPU, ~1 min de calcul par 100 caractères.
-  const chunks = chunkText(input.text, 600, 600);
+  // Voix clonée (OmniVoice) : 150 caractères, le modèle prononce moins bien les morceaux longs (écoute du 2026-11-21).
+  // Voix prêtes : 300 caractères, sous le délai de 15 min par morceau.
+  const max = (await engineFor(input.voice)) ? 150 : 300;
+  const chunks = chunkText(input.text, max, max);
   const { bookId, bookTitle, chapterIndex, chapterTitle, voice, speed, language } = input;
   const now = Date.now();
   const job: VoiceJob = { bookId, bookTitle, chapterIndex, chapterTitle, voice, speed, language, id: randomUUID(), chunks, done: 0, status: "queued", createdAt: now, updatedAt: now };
@@ -138,11 +142,12 @@ async function runJob(id: string): Promise<void> {
       await save();
     }
     const job = state.jobs.find(j => j.id === id)!;
-    // Les trames MP3 se concatènent directement (même voix, même format).
+    // MP3 (voix prêtes) : les trames se concatènent. WAV (voix clonées) : un seul en-tête pour tous les échantillons.
+    // shortcut: le fichier garde le nom .mp3 même quand il contient du WAV ; la route audio sert le bon type d'après le contenu.
     const parts = await Promise.all(job.chunks.map((_, i) => fs.readFile(safeJoin(dir, `${i}.mp3`))));
     const out = chapterAudioPath(AUDIO_ROOT, job.bookId, job.chapterIndex);
     await fs.mkdir(path.dirname(out), { recursive: true });
-    await fs.writeFile(`${out}.tmp`, Buffer.concat(parts));
+    await fs.writeFile(`${out}.tmp`, isWav(parts[0]) ? mergeWav(parts) : Buffer.concat(parts));
     await fs.rename(`${out}.tmp`, out);
     update(id, { status: "done" });
     await save();
@@ -153,12 +158,25 @@ async function runJob(id: string): Promise<void> {
 }
 
 async function synthesize(job: VoiceJob, text: string, signal: AbortSignal): Promise<Buffer> {
+  const engine = await engineFor(job.voice);
+  if (engine) {
+    // Voix clonée : VoxCPM en ligne (MP3, sans quota GPU) d'abord, VoiceStudio sur CPU en secours.
+    // Tout reste en MP3 pour que les morceaux d'un même chapitre s'assemblent toujours.
+    try {
+      return await synthCloneHF(text, job.voice, job.language, signal, ["VoxCPM"]);
+    } catch (e) {
+      if (signal.aborted) throw e;
+    }
+  }
   let res;
   try {
     res = await undiciFetch(`${VOICESTUDIO}/v1/audio/speech`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: await engineFor(job.voice), input: text, voice: job.voice, speed: job.speed, language: job.language, response_format: "mp3" }),
+      body: JSON.stringify({
+        model: engine, input: text, voice: job.voice, language: job.language, response_format: "mp3",
+        speed: engine ? CLONE_SETTINGS.speed : job.speed,
+      }),
       signal,
       dispatcher: SLOW_SYNTHESIS,
     });

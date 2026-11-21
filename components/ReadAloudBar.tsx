@@ -152,7 +152,7 @@ export default function ReadAloudBar({ reader, voices, paragraphs, lang, book, c
           </select>
           {controls}
           {studioVoices.find(v => v.id === studioVoice)?.custom && (
-            <span className="text-amber-300/70">Voix perso : synthèse plus lente sur ce PC, pauses possibles entre les phrases.</span>
+            <span className="text-white/35">Voix perso : lue via le GPU gratuit Hugging Face (ta voix de référence y est envoyée).</span>
           )}
           {job?.status === "done" ? (
             <audio ref={audioRef} src={jobAudioUrl(job.id)} controls className="h-8 min-w-64" aria-label="MP3 du chapitre"

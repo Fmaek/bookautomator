@@ -12,6 +12,7 @@ import { saveBook, newBook, getBook, saveChapterVersion, getChapterVersions, typ
 import { saveIllustration } from "@/lib/illustrations";
 import { getSavedStyles, type SavedStyle } from "@/lib/styles";
 import { CATEGORIES } from "@/lib/categories";
+import { sameIssue } from "@/lib/issues";
 import { FICTION_STRUCTURES, NONFICTION_STRUCTURES } from "@/lib/structures";
 import { isFictionCategory, formatFor, NOVEL_GENRE_FAMILIES, POEM_FORMS } from "@/lib/genres";
 import { repeatedOpenings, chapterOpening } from "@/lib/repetition";
@@ -108,6 +109,7 @@ function StudioContent() {
   const [consistencyIssues, setConsistencyIssues] = useState<ConsistencyIssue[]>([]);
   const [selectedFixes, setSelectedFixes] = useState<number[]>([]);
   const [applyingFixes, setApplyingFixes] = useState(false);
+  const autoCheckDone = useRef(false);
   const [fixReport, setFixReport] = useState("");
   const [duplicatesResult, setDuplicatesResult] = useState("");
   const [duplicatesLoading, setDuplicatesLoading] = useState(false);
@@ -340,23 +342,6 @@ function StudioContent() {
     setStep("done");
   };
 
-  // ?bookId=… (Bibliothèque, Tableau de bord) : rouvre le livre enregistré pour le modifier.
-  // shortcut: les illustrations déjà sauvegardées ne sont pas rechargées ici (la liseuse les affiche) ; à ajouter si besoin.
-  useEffect(() => {
-    const id = params.get("bookId");
-    const b = id ? getBook(id) : null;
-    if (!b) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- synchronise le formulaire quand l'élément choisi change
-    setCurrentBookId(b.id);
-    setTitle(b.title);
-    setCategory(b.category);
-    setAuthorName(b.authorName || "");
-    setBookDescription(b.description || "");
-    setChapters(b.chapters.map(c => ({ title: c.title, content: c.content, part: c.part, status: c.content.trim() ? "done" : "pending" })));
-    setStep("done");
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- chargement unique à l'ouverture
-  }, []);
-
   const saveCurrentBook = useCallback((): string | null => {
     if (!title || chapters.length === 0) return null;
     const id = currentBookId || Date.now().toString();
@@ -508,19 +493,25 @@ function StudioContent() {
     setVersionIdx(null);
   };
 
-  const checkConsistency = async () => {
-    if (chapters.length < 2) return;
+  // `list`/`bookTitle` : permettent de lancer l'analyse juste après le chargement d'un livre existant (?check=).
+  const checkConsistency = async (list: Chapter[] = chapters, bookTitle = title, bookId = currentBookId) => {
+    if (list.length < 2) return;
     setConsistencyLoading(true);
     setShowConsistency(true);
     setConsistencyIssues([]);
     setSelectedFixes([]);
     setFixReport("");
     try {
+      // Problèmes déjà corrigés : l'IA est prévenue, et ce qu'elle remonterait quand même (reformulé) est écarté.
+      const resolved = (bookId ? getBook(bookId)?.resolvedIssues : undefined) || [];
       const data = await callWrite<{ score: number | null; summary: string; issues: ConsistencyIssue[] }>(
-        { action: "consistency", bookTitle: title, chapters: chapters.map(c => ({ title: c.title, content: c.content })) });
-      setConsistencyResult(`${data.score !== null ? `Cohérence : ${data.score}/10. ` : ""}${data.summary || ""}${data.issues.length ? "" : "\nAucun problème détecté."}`);
-      setConsistencyIssues(data.issues);
-      setSelectedFixes(data.issues.filter(i => i.chapter !== null).map(i => i.id));
+        { action: "consistency", bookTitle, chapters: list.map(c => ({ title: c.title, content: c.content })),
+          resolved: resolved.map(r => `Chapitre ${r.chapter} : ${r.problem}`) });
+      const issues = data.issues.filter(i => !resolved.some(r => sameIssue(r, i)));
+      const hidden = data.issues.length - issues.length;
+      setConsistencyResult(`${data.score !== null ? `Cohérence : ${data.score}/10. ` : ""}${data.summary || ""}${issues.length ? "" : "\nAucun problème détecté."}${hidden ? `\n${hidden} problème(s) déjà corrigé(s) masqué(s).` : ""}`);
+      setConsistencyIssues(issues);
+      setSelectedFixes(issues.filter(i => i.chapter !== null).map(i => i.id));
     } catch (e) { setConsistencyResult(`Analyse impossible : ${errorMessage(e)}`); }
     setConsistencyLoading(false);
   };
@@ -529,45 +520,85 @@ function StudioContent() {
   const applySelectedFixes = async () => {
     const chosen = consistencyIssues.filter(i => selectedFixes.includes(i.id) && i.chapter !== null);
     const byChapter = new Map<number, string[]>();
-    chosen.forEach(i => byChapter.set(i.chapter! - 1, [...(byChapter.get(i.chapter! - 1) || []), i.fix]));
+    // Le problème constaté accompagne le correctif : seul, le correctif était souvent ignoré sur un long chapitre.
+    chosen.forEach(i => byChapter.set(i.chapter! - 1, [...(byChapter.get(i.chapter! - 1) || []), `Problème : ${i.problem} → Correction : ${i.fix}`]));
     setApplyingFixes(true);
     setFixReport("");
-    let done = 0;
+    const changed: string[] = [];
+    const unchanged: number[] = [];
     const failures: string[] = [];
     for (const [idx, fixes] of byChapter) {
       const ch = chapters[idx];
       if (!ch?.content) continue;
       try {
         const data = await callWrite<{ content: string }>({ action: "apply_fixes", bookTitle: title, chapterTitle: ch.title, content: ch.content, fixes });
+        const before = new Set(ch.content.split(/\n\s*\n/).map(p => p.trim()));
+        const modified = data.content.split(/\n\s*\n/).filter(p => !before.has(p.trim())).length;
+        if (!modified) { unchanged.push(idx + 1); continue; }
         if (currentBookId) saveChapterVersion(currentBookId, idx, ch.content, "Avant correction de cohérence");
         setChapters(prev => prev.map((c, i) => i === idx ? { ...c, content: data.content } : c));
         const saved = currentBookId ? getBook(currentBookId) : null;
         if (saved?.chapters[idx]) saveBook({ ...saved, chapters: saved.chapters.map((c, i) => i === idx ? { ...c, content: data.content } : c), updatedAt: new Date().toISOString() });
-        done++;
+        changed.push(`chapitre ${idx + 1} : ${modified} paragraphe${modified > 1 ? "s" : ""} modifié${modified > 1 ? "s" : ""}`);
       } catch (e) {
         failures.push(`chapitre ${idx + 1} (${errorMessage(e)})`);
       }
     }
     setApplyingFixes(false);
-    const fixedIds = chosen.filter(i => !failures.some(f => f.startsWith(`chapitre ${i.chapter} `))).map(i => i.id);
+    // Seuls les correctifs réellement appliqués quittent la liste ; les autres restent cochables pour réessayer.
+    const okChapters = new Set(changed.map(c => Number(/\d+/.exec(c)![0])));
+    const fixedIds = chosen.filter(i => okChapters.has(i.chapter!)).map(i => i.id);
+    // Mémorisés dans le livre : la prochaine analyse ne les remontrera plus.
+    const saved = currentBookId ? getBook(currentBookId) : null;
+    if (saved && fixedIds.length) {
+      const at = new Date().toISOString();
+      const done = chosen.filter(i => fixedIds.includes(i.id)).map(i => ({ chapter: i.chapter!, problem: i.problem, at }));
+      saveBook({ ...saved, resolvedIssues: [...(saved.resolvedIssues || []), ...done].slice(-100) });
+    }
     setConsistencyIssues(prev => prev.filter(i => !fixedIds.includes(i.id)));
-    setSelectedFixes([]);
-    setFixReport(failures.length
-      ? `${done} chapitre(s) corrigé(s). Échec : ${failures.join(", ")}.`
-      : `✓ ${done} chapitre(s) corrigé(s). Les anciennes versions sont dans l'historique de chaque chapitre.`);
+    setSelectedFixes(prev => prev.filter(id => !fixedIds.includes(id)));
+    setFixReport([
+      changed.length ? `✓ ${changed.join(" · ")}. Ancienne version dans l'historique du chapitre.` : "",
+      unchanged.length ? `Aucun changement fait par l'IA pour le chapitre ${unchanged.join(", ")} : réessaie.` : "",
+      failures.length ? `Échec : ${failures.join(", ")}.` : "",
+    ].filter(Boolean).join(" "));
   };
 
-  const checkDuplicates = async () => {
-    const fullText = chapters.map(c => c.content).join("\n\n");
+  const checkDuplicates = async (list: Chapter[] = chapters, bookTitle = title) => {
+    const fullText = list.map(c => c.content).join("\n\n");
     if (!fullText.trim()) return;
     setDuplicatesLoading(true);
     setShowDuplicates(true);
     try {
-      const data = await callWrite<Record<string, string | undefined>>({ action: "duplicates", bookTitle: title, content: fullText });
+      const data = await callWrite<Record<string, string | undefined>>({ action: "duplicates", bookTitle, content: fullText });
       setDuplicatesResult(data.duplicates || "");
     } catch (e) { setDuplicatesResult(`Erreur lors de l'analyse : ${errorMessage(e)}`); }
     setDuplicatesLoading(false);
   };
+
+  // ?bookId=… (Bibliothèque, Tableau de bord) : rouvre le livre enregistré pour le modifier.
+  // shortcut: les illustrations déjà sauvegardées ne sont pas rechargées ici (la liseuse les affiche) ; à ajouter si besoin.
+  useEffect(() => {
+    const id = params.get("bookId");
+    const b = id ? getBook(id) : null;
+    if (!b) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- synchronise le formulaire quand l'élément choisi change
+    setCurrentBookId(b.id);
+    setTitle(b.title);
+    setCategory(b.category);
+    setAuthorName(b.authorName || "");
+    setBookDescription(b.description || "");
+    const loaded: Chapter[] = b.chapters.map(c => ({ title: c.title, content: c.content, part: c.part, status: c.content.trim() ? "done" : "pending" }));
+    setChapters(loaded);
+    setStep("done");
+    // Lien « Vérifier » de la liseuse ou de la Bibliothèque : l'analyse démarre seule sur le livre déjà créé.
+    // Une seule fois : en développement React lance les effets deux fois, et la seconde analyse effaçait les cases cochées.
+    const check = autoCheckDone.current ? null : params.get("check");
+    autoCheckDone.current = true;
+    if (check === "coherence") void checkConsistency(loaded, b.title, b.id);
+    if (check === "doublons") void checkDuplicates(loaded, b.title);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chargement unique à l'ouverture
+  }, []);
 
   const generateBooktok = async () => {
     setBooktokLoading(true);
@@ -1527,11 +1558,11 @@ function StudioContent() {
                   }} className="flex items-center gap-2 px-4 py-2 bg-white/5 hover:bg-white/10 text-white/70 rounded-xl text-sm transition-colors">
                     <Copy size={14} /> Copier tout
                   </button>
-                  <button onClick={checkConsistency} disabled={consistencyLoading}
+                  <button onClick={() => checkConsistency()} disabled={consistencyLoading}
                     className="flex items-center gap-2 px-4 py-2 bg-violet-500/20 border border-violet-500/30 hover:bg-violet-500/30 text-violet-300 rounded-xl text-sm transition-colors disabled:opacity-50">
                     {consistencyLoading ? <Loader2 size={14} className="animate-spin" /> : <AlertTriangle size={14} />} Cohérence
                   </button>
-                  <button onClick={checkDuplicates} disabled={duplicatesLoading}
+                  <button onClick={() => checkDuplicates()} disabled={duplicatesLoading}
                     className="flex items-center gap-2 px-4 py-2 bg-orange-500/20 border border-orange-500/30 hover:bg-orange-500/30 text-orange-300 rounded-xl text-sm transition-colors disabled:opacity-50">
                     {duplicatesLoading ? <Loader2 size={14} className="animate-spin" /> : <Repeat2 size={14} />} Doublons
                   </button>

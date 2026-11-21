@@ -5,7 +5,7 @@ import {
   ArrowLeft, BookOpen, Edit3, Save, CheckCircle,
   ChevronLeft, ChevronRight, Maximize2, Minimize2,
   Image as ImageIcon, Send, Loader2, FileDown, Download, Mic,
-  X, Headphones, Undo2, UserPen, Info, Plus, Trash2, ChevronUp, ChevronDown, ListOrdered,
+  X, Headphones, ShieldCheck, CopyCheck, Undo2, UserPen, Info, Plus, Trash2, ChevronUp, ChevronDown, ListOrdered,
 } from "lucide-react";
 import {
   getBook, saveBook, saveChapterVersion, saveBookSnapshot, popBookSnapshot, getBookSnapshots, remapChapterVersions, type Book,
@@ -289,6 +289,17 @@ export default function ReadPage({ params }: { params: Promise<{ id: string }> }
               <button onClick={() => setShowRename(true)} title="Renommer un personnage partout"
                 className="flex flex-col items-center gap-1 px-1 py-2 bg-white/5 hover:bg-white/10 text-white/50 rounded-xl text-[11px] transition-colors">
                 <UserPen size={13} /> Renommer
+              </button>
+            </div>
+            {/* Vérifications : toujours possibles sur un livre déjà créé (analyse lancée dans le Studio) */}
+            <div className="grid grid-cols-2 gap-1">
+              <button onClick={() => router.push(`/studio?bookId=${encodeURIComponent(id)}&check=coherence`)} title="Incohérences entre chapitres, avec correctifs à appliquer"
+                className="flex items-center justify-center gap-1.5 px-1 py-2 bg-white/5 hover:bg-white/10 text-white/50 rounded-xl text-[11px] transition-colors">
+                <ShieldCheck size={13} /> Cohérence
+              </button>
+              <button onClick={() => router.push(`/studio?bookId=${encodeURIComponent(id)}&check=doublons`)} title="Répétitions et passages en double"
+                className="flex items-center justify-center gap-1.5 px-1 py-2 bg-white/5 hover:bg-white/10 text-white/50 rounded-xl text-[11px] transition-colors">
+                <CopyCheck size={13} /> Doublons
               </button>
             </div>
             {/* Podcast button — prominent */}

@@ -102,20 +102,67 @@ export interface WorkFormat {
   category: string;
   unit: string;   // nom d'une « section » pour ce type d'œuvre
   guide: string;  // forme du texte, prime sur les consignes de prose
+  // Canevas tiré des œuvres classiques du genre : quand il existe, il remplace les règles du roman.
+  persona?: string;   // rôle de l'auteur pour ce type d'œuvre
+  canevas?: string;   // déroulé à suivre dans chaque section
+  planRule?: string;  // comment découper l'œuvre en sections (remplace structure narrative et plot twists)
 }
 
 export const FICTION_FORMATS: WorkFormat[] = [
   { category: "Roman / Fiction", unit: "Chapitres", guide: "" },
   { category: "Nouvelles / Recueil", unit: "Nouvelles",
-    guide: "Recueil de nouvelles : chaque section est une nouvelle complète et autonome (début, tension, chute), avec ses propres personnages si besoin ; un fil commun (thème, lieu ou motif) relie le recueil. Varie les narrateurs, les tons et les chutes." },
+    guide: "Recueil de nouvelles : chaque section est une nouvelle complète et autonome (début, tension, chute), avec ses propres personnages si besoin ; un fil commun (thème, lieu ou motif) relie le recueil. Varie les narrateurs, les tons et les chutes.",
+    persona: "Tu es un nouvelliste dans la lignée de Maupassant, Tchekhov, Borges et Annie Saumont : textes brefs, denses, tendus vers la chute.",
+    canevas: `CANEVAS DE LA NOUVELLE (chaque section est UNE nouvelle complète et autonome) :
+1. Entrée directe dans une situation précise (un lieu, un moment, un ou deux personnages) — pas de longue présentation.
+2. Un seul fil d'action resserré sur peu de temps et peu de personnages.
+3. Montée de la tension par des détails choisis qui préparent la fin sans la révéler.
+4. Une chute (retournement, révélation, ironie ou image finale) qui éclaire autrement tout ce qui précède.
+STYLE : économie de moyens, chaque phrase compte ; 1 500 à 3 500 mots.`,
+    planRule: "Chaque section est une nouvelle complète et autonome avec ses propres personnages ; un fil commun (thème, lieu ou motif) relie le recueil. Pas d'arc narratif global ni de plot twist imposé : chaque nouvelle a sa propre chute, toutes différentes. Varie narrateurs, époques, tons et longueurs." },
   { category: "Contes & fables", unit: "Contes",
-    guide: "Recueil de contes et fables : formules d'ouverture et de clôture variées, personnages types (animaux, rois, enfants, esprits), épreuves en trois temps, merveilleux assumé, morale implicite ou explicite à la fin de chaque conte." },
+    guide: "Recueil de contes et fables : formules d'ouverture et de clôture variées, personnages types (animaux, rois, enfants, esprits), épreuves en trois temps, merveilleux assumé, morale implicite ou explicite à la fin de chaque conte.",
+    persona: "Tu es un conteur traditionnel, héritier de Perrault, des frères Grimm, d'Andersen, de La Fontaine, de Birago Diop et d'Amadou Hampâté Bâ. Tu écris des contes à dire à voix haute, à la veillée.",
+    canevas: `CANEVAS DU CONTE (schéma des contes traditionnels — chaque section est UN conte complet et autonome) :
+1. Formule d'ouverture traditionnelle, différente à chaque conte (« Il était une fois… », « Il y a bien longtemps, au temps où les bêtes parlaient… », « Écoutez, enfants, l'histoire de… », formule de veillée africaine…).
+2. Situation initiale : un lieu (village, royaume, forêt, savane, fleuve), un héros type (cadet, orpheline, enfant, animal rusé) et un manque ou un interdit.
+3. Élément déclencheur : l'interdit est transgressé, un malheur arrive, ou le héros part en quête.
+4. Trois épreuves de difficulté croissante (règle de trois), avec une formule, un chant ou une phrase qui revient à chaque épreuve.
+5. Un adjuvant merveilleux (animal reconnaissant, vieille femme, objet magique) et un opposant (ogre, sorcière, génie, roi injuste, hyène).
+6. Dénouement : la ruse, la bonté ou le courage l'emportent ; les bons sont récompensés, les méchants punis.
+7. Situation finale et formule de clôture (« Ils vécurent heureux… », « Et mon conte s'arrête là, au pied du baobab… »).
+8. Pour une fable : une morale courte, en une phrase, à la fin.
+STYLE : phrases simples et rythmées comme à l'oral ; passé simple et imparfait ; dialogues brefs ; peu de description ; pas de psychologie intérieure ; merveilleux présenté comme naturel ; 500 à 1 500 mots.`,
+    planRule: "Chaque section est un conte (ou une fable) complet et autonome, avec ses propres personnages et son titre de conte (ex. « Le lièvre et la calebasse »). Pas d'arc narratif global ni de plot twist. Varie héros, animaux, lieux, épreuves et morales d'un conte à l'autre ; dans beats, résume pour chaque conte : héros, manque ou interdit, trois épreuves, dénouement, morale." },
   { category: "Théâtre", unit: "Scènes",
-    guide: "Pièce de théâtre : le texte est uniquement dialogué. Nom du personnage en MAJUSCULES suivi de sa réplique ; didascalies entre parenthèses (lieu, gestes, ton). Indique ACTE et SCÈNE en tête de section. Pas de narration." },
+    guide: "Pièce de théâtre : le texte est uniquement dialogué. Nom du personnage en MAJUSCULES suivi de sa réplique ; didascalies entre parenthèses (lieu, gestes, ton). Indique ACTE et SCÈNE en tête de section. Pas de narration.",
+    persona: "Tu es un dramaturge dans la tradition de Molière, Racine, Tchekhov, Ionesco et Koffi Kwahulé : tout passe par la parole et l'action sur scène.",
+    canevas: `CANEVAS DE LA SCÈNE DE THÉÂTRE (chaque section est une scène) :
+1. En tête : « ACTE … — SCÈNE … », puis la liste des personnages présents, puis une didascalie de décor courte.
+2. Une scène = un enjeu : une entrée ou une sortie de personnage la déclenche ou la termine.
+3. Répliques : NOM EN MAJUSCULES, puis la réplique ; didascalies entre parenthèses pour gestes et tons ; monologue ou aparté seulement s'ils servent l'enjeu.
+4. La pièce suit exposition (premières scènes) → nœud (conflit qui monte) → péripétie → dénouement (dernières scènes).
+STYLE : aucune narration, aucune pensée non dite ; la parole révèle les personnages ; rythme vif, alternance répliques courtes et tirades.`,
+    planRule: "Chaque section est une scène, regroupée en actes (indique l'acte dans le titre, ex. « Acte I, scène 2 — L'arrivée du père »). La pièce suit exposition → nœud → péripétie → dénouement ; un retournement est permis mais sans formule de roman." },
   { category: "Scénario (film / série)", unit: "Séquences",
-    guide: "Scénario : chaque section est une séquence (ou un épisode pour une série). Format : en-tête de scène « INT. » ou « EXT. », lieu et moment ; action décrite au présent, brève et visuelle ; nom du personnage en MAJUSCULES au-dessus de chaque réplique. Pas de pensées non filmables." },
+    guide: "Scénario : chaque section est une séquence (ou un épisode pour une série). Format : en-tête de scène « INT. » ou « EXT. », lieu et moment ; action décrite au présent, brève et visuelle ; nom du personnage en MAJUSCULES au-dessus de chaque réplique. Pas de pensées non filmables.",
+    persona: "Tu es scénariste professionnel (cinéma et séries) : tu écris ce qui se voit et s'entend, au format standard.",
+    canevas: `CANEVAS DE LA SÉQUENCE (format scénario standard) :
+1. En-tête de scène : INT. ou EXT. — LIEU — JOUR/NUIT.
+2. Action au présent, en paragraphes courts et visuels (ce que la caméra montre).
+3. Dialogue : NOM DU PERSONNAGE en majuscules sur sa ligne, éventuellement (indication de jeu) entre parenthèses, puis la réplique.
+4. Plusieurs scènes peuvent se suivre dans une séquence ; chaque séquence fait avancer l'histoire et se termine sur une image ou une tension.
+STYLE : rien qui ne puisse être filmé ou entendu ; pas de pensées ni de commentaires d'auteur.`,
+    planRule: "Chaque section est une séquence (ou un épisode pour une série) avec un titre court ; structure en trois actes (mise en place, confrontation, résolution)." },
   { category: "BD / Roman graphique", unit: "Planches",
-    guide: "Script de bande dessinée : chaque section est une planche découpée en cases numérotées ; pour chaque case, description visuelle précise (cadrage, décor, action) puis bulles de dialogue et récitatifs, courts." },
+    guide: "Script de bande dessinée : chaque section est une planche découpée en cases numérotées ; pour chaque case, description visuelle précise (cadrage, décor, action) puis bulles de dialogue et récitatifs, courts.",
+    persona: "Tu es scénariste de bande dessinée (école franco-belge et roman graphique) : tu écris des scripts que le dessinateur peut suivre case par case.",
+    canevas: `CANEVAS DE LA PLANCHE (script de BD) :
+1. En tête : « PLANCHE n ».
+2. De 5 à 9 cases numérotées (CASE 1, CASE 2…). Pour chaque case : cadrage (plan large, moyen, gros plan), décor, action ; puis les BULLES (NOM : texte) et les RÉCITATIFS.
+3. Bulles courtes (moins de 25 mots) ; une idée par case.
+4. La dernière case donne envie de tourner la page (suspense, chute ou gag).`,
+    planRule: "Chaque section est une planche avec un titre court ; l'histoire avance de planche en planche, la dernière case de chaque planche relance la suivante." },
   { category: "Roman jeunesse (8-12 ans)", unit: "Chapitres",
     guide: "Roman jeunesse 8-12 ans : héros de l'âge du lecteur, chapitres courts, vocabulaire riche mais accessible, humour, aventure et amitié, émotions vraies sans violence graphique." },
   { category: "Young Adult (ados)", unit: "Chapitres",

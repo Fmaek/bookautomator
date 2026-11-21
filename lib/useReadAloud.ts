@@ -23,7 +23,7 @@ async function synthChunk(part: string, voice: string, lang: string, signal: Abo
     res = await fetch("/api/voice", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: part, voice, language: lang.split("-")[0] }),
+      body: JSON.stringify({ text: part, voice, language: lang.split("-")[0], live: true }), // live : voix clonée via le GPU gratuit
       signal,
     });
     if (res.status !== 429 || tries >= BUSY_MAX_TRIES) break;

@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { MODEL } from "@/lib/llm";
 import { findStructure, phaseAt } from "@/lib/structures";
 import { isFictionCategory, formatFor, genreGuide, POEM_FORMS, EXTRA_NONFICTION_GUIDES } from "@/lib/genres";
-import { type ActionHandler, cleanText, SYSTEM_AUTHOR } from "../shared";
+import { type ActionHandler, cleanText, completeText, CHAPTER_MAX_TOKENS, SYSTEM_AUTHOR } from "../shared";
 
 export const writingChapterActions: Record<string, ActionHandler> = {
     // ── CHAPTER ───────────────────────────────────────────────────────────────
@@ -18,8 +18,10 @@ export const writingChapterActions: Record<string, ActionHandler> = {
       const { storySoFar, previousEnding, styleExcerpts, beat, scenario, part, previousOpenings, avoidOpenings } = body;
       const asWords = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim().length > 0).slice(0, 30).map(x => `« ${x.slice(0, 40)}… »`).join(", ") : "");
       const chStructure = findStructure(body.structure, !!isNovel);
+      // Conte ou nouvelle : chaque section est une histoire autonome, sans structure de roman ni enchaînement avec la précédente.
+      const standalone = ["Contes", "Nouvelles"].includes(formatFor(category)?.unit || "");
       const continuityBlock = [
-        body.structure && body.structure !== "auto"
+        !standalone && body.structure && body.structure !== "auto"
           ? `STRUCTURE DU LIVRE: ${chStructure.label} — ${chStructure.guide}\nPHASE ACTUELLE: ${phaseAt(chStructure, Number(chapterIndex) || 1, Number(totalChapters) || 1)}` : "",
         typeof part === "string" && part.trim() ? `PARTIE / SAISON EN COURS: ${part.slice(0, 120)}` : "",
         asWords(previousOpenings) ? `OUVERTURES DES CHAPITRES PRÉCÉDENTS (n'ouvre PAS ce chapitre de la même façon, ni avec les mêmes mots): ${asWords(previousOpenings)}` : "",
@@ -29,8 +31,10 @@ export const writingChapterActions: Record<string, ActionHandler> = {
         typeof scenario === "string" && scenario.trim()
           ? `SCÉNARIO GLOBAL DU LIVRE (repère pour la cohérence ; ne raconte ici que la partie de ce chapitre):\n${scenario.slice(0, 2500)}` : "",
         typeof storySoFar === "string" && storySoFar.trim()
-          ? `CE QUI S'EST PASSÉ DANS LES CHAPITRES PRÉCÉDENTS (rester strictement cohérent — noms, faits, chronologie ; ne pas répéter ce qui a déjà été dit):\n${storySoFar.slice(-3000)}` : "",
-        typeof previousEnding === "string" && previousEnding.trim()
+          ? (standalone
+            ? `HISTOIRES DÉJÀ ÉCRITES DANS CE RECUEIL (n'en reprends ni les héros, ni l'intrigue, ni la morale — invente une histoire nouvelle):\n${storySoFar.slice(-3000)}`
+            : `CE QUI S'EST PASSÉ DANS LES CHAPITRES PRÉCÉDENTS (rester strictement cohérent — noms, faits, chronologie ; ne pas répéter ce qui a déjà été dit):\n${storySoFar.slice(-3000)}`) : "",
+        !standalone && typeof previousEnding === "string" && previousEnding.trim()
           ? `FIN EXACTE DU CHAPITRE PRÉCÉDENT (enchaîner naturellement à partir d'ici):\n« ${previousEnding.slice(-1200)} »` : "",
       ].filter(Boolean).join("\n\n");
       const excerpts = Array.isArray(styleExcerpts)
@@ -54,6 +58,32 @@ export const writingChapterActions: Record<string, ActionHandler> = {
           "Haletant & tendu": "Rythme effréné, phrases courtes, action constante, révélations successives. Le lecteur ne peut pas poser le livre. Chaque fin de paragraphe crée une nouvelle tension ou question.",
         };
         const narrativeStyle = novelStylePrompts[style || ""] || novelStylePrompts["Cinématographique"];
+
+        // Contes, nouvelles, théâtre, scénario, BD : le canevas des œuvres du genre remplace les règles du roman.
+        const fmt = formatFor(category);
+        if (fmt?.canevas) {
+          const completion = await groq.chat.completions.create({
+            model: MODEL,
+            messages: [
+              { role: "system", content: `${fmt.persona || SYSTEM_AUTHOR} Tu écris en français. Jamais d'astérisques, de dièses, de listes à puces ni de markdown.` },
+              { role: "user", content: `Écris la section ${chapterIndex} sur ${totalChapters} de l'œuvre « ${title} » (${category}${novelGenre ? `, genre : ${novelGenre}` : ""}).
+TITRE DE CETTE SECTION : « ${chapterTitle} »
+THÈME DE L'ŒUVRE : ${description || ""}
+
+${fmt.canevas}
+
+${novelBible ? `REPÈRES DE L'ŒUVRE (personnages, plan) :\n${novelBible}\n\n` : ""}${novelContext}
+
+RÈGLES :
+- Suis le canevas ci-dessus pas à pas : c'est la forme des œuvres reconnues de ce genre, elle prime sur tout le reste.
+- Reste strictement sur le titre de la section et sa feuille de route ; ne raconte pas les autres sections.
+- Varie l'attaque de chaque paragraphe (jamais deux paragraphes qui commencent par le même mot).
+- Termine par une phrase complète.` },
+            ],
+            temperature: 0.85, max_tokens: CHAPTER_MAX_TOKENS,
+          });
+          return NextResponse.json({ content: completeText(completion) });
+        }
 
         const completion = await groq.chat.completions.create({
           model: MODEL,
@@ -83,9 +113,9 @@ RÈGLES ABSOLUES:
 - Varie l'attaque de chaque paragraphe : jamais deux paragraphes qui commencent par le même mot ou la même tournure (alterne dialogue, action, détail sensoriel, pensée, ellipse de temps, nom d'un autre personnage)
 - Zéro astérisque, zéro dièse, zéro liste, zéro markdown ; prose continue sauf si le FORMAT DE L'ŒUVRE impose une mise en page (théâtre, scénario, BD)` },
           ],
-          temperature: 0.9, max_tokens: 3500,
+          temperature: 0.9, max_tokens: CHAPTER_MAX_TOKENS,
         });
-        return NextResponse.json({ content: cleanText(completion.choices[0].message.content || "") });
+        return NextResponse.json({ content: completeText(completion) });
       }
 
 
@@ -110,7 +140,7 @@ Utilise un langage ultra simple et joyeux.` },
           ],
           temperature: 0.8, max_tokens: 600,
         });
-        return NextResponse.json({ content: cleanText(completion.choices[0].message.content || "") });
+        return NextResponse.json({ content: completeText(completion) });
       }
 
       if (isRiddle) {
@@ -126,7 +156,7 @@ Niveau de difficulté varié: facile à difficile.` },
           ],
           temperature: 0.8, max_tokens: 1500,
         });
-        return NextResponse.json({ content: cleanText(completion.choices[0].message.content || "") });
+        return NextResponse.json({ content: completeText(completion) });
       }
 
       if (isKids) {
@@ -144,7 +174,7 @@ Titre: "${chapterTitle}"
           ],
           temperature: 0.85, max_tokens: 800,
         });
-        return NextResponse.json({ content: cleanText(completion.choices[0].message.content || "") });
+        return NextResponse.json({ content: completeText(completion) });
       }
 
       if (isPoem) {
@@ -343,7 +373,7 @@ Aucun astérisque (*gras* ou **titre**). Aucun dièse (# ou ##). Aucun tiret de 
             { role: "system", content: `${SYSTEM_AUTHOR} Tu maîtrises les conventions de ces genres : ${categorySubStyleArr.join(", ")}. Tu les fusionne en une voix cohérente et originale.` },
             { role: "user", content: fusedInstruction + (themeContext ? `\n\n${themeContext}` : "") + (categoryFocus ? `\n\nFOCUS: ${categoryFocus}` : "") + noMarkdownReminder },
           ],
-          temperature: 0.88, max_tokens: 2800,
+          temperature: 0.88, max_tokens: CHAPTER_MAX_TOKENS,
         });
         return NextResponse.json({ content: cleanText(subStyleCompletion.choices[0].message.content || "") });
       }
@@ -424,7 +454,7 @@ Prose fluide, paragraphes de 3-5 lignes, rythme naturel. Longueur adaptée au co
         ],
         temperature: 0.88, max_tokens: 2048,
       });
-      return NextResponse.json({ content: cleanText(completion.choices[0].message.content || "") });
+      return NextResponse.json({ content: completeText(completion) });
   },
 
     // ── REGENERATE SINGLE CHAPTER ─────────────────────────────────────────────
@@ -510,9 +540,9 @@ RÈGLES ABSOLUES:
 - Dialogue naturel révélateur de caractère + monologue intérieur
 - Zéro markdown, zéro titre, zéro liste, zéro astérisque` },
           ],
-          temperature: 0.9, max_tokens: 3500,
+          temperature: 0.9, max_tokens: CHAPTER_MAX_TOKENS,
         });
-        return NextResponse.json({ content: cleanText(completion.choices[0].message.content || "") });
+        return NextResponse.json({ content: completeText(completion) });
       }
 
       if (isPoem) {
@@ -546,8 +576,8 @@ CRUCIAL: Cette version doit être RADICALEMENT DIFFÉRENTE — nouvelle accroche
 
 Aucun astérisque, aucun sous-titre, aucune liste.${regenCategoryGuide ? `\n\n${regenCategoryGuide}` : ""}` },
         ],
-        temperature: 0.88, max_tokens: 2800,
+        temperature: 0.88, max_tokens: CHAPTER_MAX_TOKENS,
       });
-      return NextResponse.json({ content: cleanText(completion.choices[0].message.content || "") });
+      return NextResponse.json({ content: completeText(completion) });
   },
 };

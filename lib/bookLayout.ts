@@ -228,7 +228,7 @@ function css(conv: Conventions, title: string): string {
 @page section:first { @top-center { content: none; } }
 * { box-sizing: border-box; }
 html { background: #e9e6df; }
-body { margin: 0; font-family: ${font}; font-size: ${size}; line-height: ${screenplay ? 1.2 : 1.45}; color: #1b1b1b; hyphens: auto; -webkit-hyphens: auto; }
+body { margin: 0; font-family: ${font}; font-size: ${size}; line-height: ${screenplay ? 1.2 : 1.45}; color: #1b1b1b; hyphens: manual; -webkit-hyphens: manual; } /* pas de mots coupés en fin de ligne (demande de l'auteur) */
 .front { page: front; break-after: page; }
 .half-title { padding-top: 30%; text-align: center; }
 .half-title h1 { font-size: 15pt; font-weight: 500; letter-spacing: .08em; }
