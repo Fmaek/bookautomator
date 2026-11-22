@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1920px; height: 1080px; overflow: hidden; background: #07060a; }
+      #root { position: relative; width: 100%; height: 100%; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="40.564" data-width="1920" data-height="1080">
+      <div id="title" class="clip" data-composition-id="title" data-composition-src="compositions/title.html" data-start="0" data-duration="4.5" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:1"></div>
+      <div id="hw-write-title" class="clip" data-composition-id="hw-write-title" data-composition-src="compositions/hw-write-title.html" data-start="0.6" data-duration="3.9" data-track-index="2" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:2"></div>
+      <div id="scene-0" class="clip" data-composition-id="scene-0" data-composition-src="compositions/scene-0.html" data-start="3.9" data-duration="12.88" data-track-index="3" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:3"></div>
+      <div id="scene-1" class="clip" data-composition-id="scene-1" data-composition-src="compositions/scene-1.html" data-start="16.18" data-duration="10.792" data-track-index="4" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:4"></div>
+      <div id="scene-2" class="clip" data-composition-id="scene-2" data-composition-src="compositions/scene-2.html" data-start="26.372" data-duration="10.792" data-track-index="3" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:5"></div>
+      <div id="organic-light-leak-overlay" class="clip" data-composition-id="organic-light-leak-overlay" data-composition-src="compositions/organic-light-leak-overlay.html" data-start="25.572" data-duration="2" data-track-index="6" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:20"></div>
+      <div id="end" class="clip" data-composition-id="end" data-composition-src="compositions/end.html" data-start="36.564" data-duration="4" data-track-index="5" data-track-kind="graphics" data-width="1920" data-height="1080" style="z-index:10"></div>
+      <audio id="vo-0" src="assets/s0.mp3" data-start="3.9" data-track-index="8" data-volume="1"></audio>
+      <audio id="vo-1" src="assets/s1.mp3" data-start="16.48" data-track-index="9" data-volume="1"></audio>
+      <audio id="vo-2" src="assets/s2.mp3" data-start="26.672" data-track-index="10" data-volume="1"></audio>
+    </div>
+    <script>
+      window.__timelines = window.__timelines || {};
+      window.__timelines["main"] = gsap.timeline({ paused: true });
+    </script>
+  </body>
+</html>
