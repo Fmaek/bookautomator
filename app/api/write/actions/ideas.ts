@@ -2,6 +2,9 @@
 import { NextResponse } from "next/server";
 import { MODEL } from "@/lib/llm";
 import { CATEGORIES } from "@/lib/categories";
+import { isFictionCategory, NOVEL_GENRES } from "@/lib/genres";
+import { FICTION_STRUCTURES, NONFICTION_STRUCTURES } from "@/lib/structures";
+import { parseStudioPrefill, subStylesFor } from "@/lib/studioOptions";
 import { type ActionHandler, cleanText, extractJson, SYSTEM_AUTHOR } from "../shared";
 
 function closestCategory(label: string): string {
@@ -11,7 +14,166 @@ function closestCategory(label: string): string {
   return score(best) > 0 ? best : "Roman / Fiction";
 }
 
+const IDEA_COUNT = 10; // idées proposées par la page Inspiration
+
+/** Choix possibles du Studio pour une catégorie, écrits dans la consigne de l'IA (elle doit choisir parmi eux). */
+function studioChoices(category: string): string {
+  const fiction = isFictionCategory(category);
+  return [
+    `"subStyles" : 1 à 3 parmi ${subStylesFor(category).join(" | ")}`,
+    `"structureId" : un id parmi ${(fiction ? FICTION_STRUCTURES : NONFICTION_STRUCTURES).map(s => `${s.id} (${s.label})`).join(" | ")}`,
+    fiction ? `"genre" : un parmi ${NOVEL_GENRES.map(g => g.name).join(" | ")}` : "",
+  ].filter(Boolean).join("\n");
+}
+
+type Writer = { name: string; works: string[]; why: string };
+
+/** Vrai / faux selon Open Library ; null si le catalogue ne répond pas (on ne peut alors rien conclure). */
+async function workExists(author: string, title: string): Promise<boolean | null> {
+  const url = `https://openlibrary.org/search.json?title=${encodeURIComponent(title)}&author=${encodeURIComponent(author)}&limit=1&fields=key`;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return Number(data.numFound) > 0;
+  } catch { return null; }
+}
+
+/**
+ * L'IA invente parfois des titres ou les attribue au mauvais écrivain : chaque œuvre est cherchée dans Open Library.
+ * Les œuvres introuvables sont retirées, puis les écrivains sans aucune œuvre confirmée.
+ * Si le catalogue est injoignable, la liste est gardée telle quelle et signalée comme non vérifiée.
+ */
+async function verifyWriters(writers: Writer[]): Promise<{ writers: Writer[]; verified: boolean }> {
+  const checks = await Promise.all(writers.map(w => Promise.all(w.works.map(t => workExists(w.name, t)))));
+  if (checks.flat().every(c => c === null)) return { writers, verified: false };
+  const kept = writers
+    .map((w, i) => ({ ...w, works: w.works.filter((_, j) => checks[i][j] !== false) }))
+    .filter(w => w.works.length > 0);
+  return { writers: kept, verified: true };
+}
+
+/** Méthodes d'auteurs et idées renvoyées par l'IA, nettoyées et bornées (pages Inspiration). */
+function parseMethodsIdeas(parsed: Record<string, unknown>) {
+    const str = (v: unknown, max = 600) => cleanText(String(v ?? "")).slice(0, max);
+    const list = (v: unknown, n: number) => (Array.isArray(v) ? v : []).slice(0, n).map(x => str(x, 200)).filter(Boolean);
+    const methods = (Array.isArray(parsed.methods) ? parsed.methods : []).slice(0, 5).map((m: Record<string, unknown>) => ({
+      source: str(m.source, 200), author: str(m.author, 120), structure: str(m.structure), narration: str(m.narration),
+      voice: str(m.voice), signature: list(m.signature, 6), confidence: str(m.confidence, 20),
+    }));
+    const ideas = (Array.isArray(parsed.ideas) ? parsed.ideas : []).slice(0, IDEA_COUNT).map((x: Record<string, unknown>) => ({
+      title: str(x.title, 160),
+      // Catégorie connue du Studio, sinon la plus proche par mots communs, sinon « Roman / Fiction ».
+      category: CATEGORIES.includes(str(x.category, 80)) ? str(x.category, 80) : closestCategory(str(x.category, 80)), concept: str(x.concept), methodApplied: str(x.methodApplied),
+      inspiredBy: list(x.inspiredBy, 5), twist: str(x.twist, 400), chapters: list(x.chapters, 10),
+      audience: str(x.audience, 200), potential: str(x.potential, 300),
+    })).filter((x: { title: string }) => x.title);
+  return { methods, ideas };
+}
+
 export const ideasActions: Record<string, ActionHandler> = {
+    // ── MON IDÉE : styles d'écriture, écrivains et œuvres dans cette veine, puis idées de livres ──
+  idea_inspiration: async ({ body, groq }) => {
+      const userIdea = String(body.idea || "").trim().slice(0, 4000);
+      if (userIdea.length < 15) return NextResponse.json({ error: "Écris ton idée en quelques phrases." }, { status: 400 });
+      const { newCategory, newAudience } = body;
+      const completion = await groq.chat.completions.create({
+        model: MODEL,
+        messages: [
+          { role: "system", content: "Tu es éditeur, critique littéraire et professeur d'écriture. Tu connais très bien les écrivains, leurs œuvres et leurs méthodes. Tu ne cites QUE des écrivains et des titres qui existent réellement et dont tu es sûr ; dans le doute, tu t'abstiens. Réponds uniquement en JSON valide, en français." },
+          { role: "user", content: `IDÉE DE L'AUTEUR :
+${userIdea}
+${newCategory ? `\nCatégorie souhaitée : ${String(newCategory).slice(0, 80)}` : ""}${newAudience ? `\nAudience cible : ${String(newAudience).slice(0, 200)}` : ""}
+
+1. "styles" : 4 à 6 styles d'écriture qui serviraient le mieux cette idée ; pour chacun, "name", "how" (comment écrire concrètement : narration, phrases, rythme, procédés) et "why" (pourquoi il convient à cette idée).
+2. "authors" : 5 à 8 écrivains réels dont l'œuvre suit cette veine (thème, forme ou ton) ; pour chacun, "name", "works" (2 à 4 titres réels écrits par CET auteur, dans leur langue de publication d'origine, les plus proches de l'idée ; chaque titre sera vérifié dans un catalogue de bibliothèque) et "why" (le lien précis avec l'idée).
+3. "methods" : pour chacun de ces écrivains, sa MÉTHODE D'ÉCRITURE (structure, narration, voix, procédés signature), "confidence" = "connue" ou "déduite".
+4. "ideas" : EXACTEMENT ${IDEA_COUNT} idées de livres variées (pas moins) qui développent l'idée de l'auteur sous des angles, formes et publics différents, en appliquant les méthodes ci-dessus ; "methodApplied" dit précisément quels procédés de quels auteurs et comment ; "inspiredBy" = les auteurs mobilisés.
+"category" doit être EXACTEMENT l'une de ces catégories : ${CATEGORIES.join(" | ")}.
+
+JSON :
+{"styles":[{"name":"…","how":"…","why":"…"}],
+ "authors":[{"name":"…","works":["…"],"why":"…"}],
+ "methods":[{"source":"œuvre de référence","author":"…","structure":"…","narration":"…","voice":"…","signature":["…"],"confidence":"connue|déduite"}],
+ "ideas":[{"title":"…","category":"…","concept":"2-3 phrases","methodApplied":"2-3 phrases","inspiredBy":["auteur"],"twist":"…","chapters":["5 à 8 titres courts"],"audience":"…","potential":"1 phrase"}]}` },
+        ],
+        temperature: 0.8, max_tokens: 14000, response_format: { type: "json_object" },
+      });
+      try {
+        const parsed = JSON.parse(extractJson(completion.choices[0].message.content || "{}"));
+        const str = (v: unknown, max = 600) => cleanText(String(v ?? "")).slice(0, max);
+        const styles = (Array.isArray(parsed.styles) ? parsed.styles : []).slice(0, 6)
+          .map((x: Record<string, unknown>) => ({ name: str(x.name, 80), how: str(x.how), why: str(x.why, 400) }))
+          .filter((x: { name: string }) => x.name);
+        const proposed: Writer[] = (Array.isArray(parsed.authors) ? parsed.authors : []).slice(0, 8)
+          .map((x: Record<string, unknown>) => ({ name: str(x.name, 120), works: (Array.isArray(x.works) ? x.works : []).slice(0, 4).map(w => str(w, 160)).filter(Boolean), why: str(x.why, 400) }))
+          .filter((x: { name: string }) => x.name);
+        const parsedAll = parseMethodsIdeas(parsed);
+        if (!parsedAll.ideas.length) throw new Error("vide");
+        const { writers: authors, verified } = await verifyWriters(proposed);
+        // Les méthodes d'écrivains écartés (œuvres introuvables) ne doivent pas inspirer la suite.
+        const known = new Set(authors.map(a => a.name.toLowerCase()));
+        const methods = verified ? parsedAll.methods.filter(m => known.has(m.author.toLowerCase())) : parsedAll.methods;
+        return NextResponse.json({ styles, authors, authorsVerified: verified, methods, ideas: parsedAll.ideas });
+      } catch {
+        return NextResponse.json({ error: "Réponse illisible renvoyée par l'IA, réessaie." }, { status: 502 });
+      }
+  },
+
+    // ── INSPIRATION → STUDIO : configuration complète du Studio pour une idée choisie ──
+  inspire_studio: async ({ body, groq }) => {
+      const idea = (body.idea || {}) as Record<string, unknown>;
+      const methods = (Array.isArray(body.methods) ? body.methods : []).slice(0, 5) as Record<string, unknown>[];
+      const text = (v: unknown, max: number) => String(v ?? "").slice(0, max);
+      const category = CATEGORIES.includes(text(idea.category, 80)) ? text(idea.category, 80) : closestCategory(text(idea.category, 80));
+      const fiction = isFictionCategory(category);
+      if (!text(idea.title, 200).trim()) return NextResponse.json({ error: "Idée sans titre." }, { status: 400 });
+      const methodText = methods.map(m => `— ${text(m.author || m.source, 120)} : structure ${text(m.structure, 400)} ; narration ${text(m.narration, 400)} ; voix ${text(m.voice, 400)} ; procédés : ${(Array.isArray(m.signature) ? m.signature : []).map(s => text(s, 120)).join(" ; ")}`).join("\n");
+      const completion = await groq.chat.completions.create({
+        model: MODEL,
+        messages: [
+          { role: "system", content: "Tu es éditeur et directeur littéraire. Tu prépares la fiche de travail complète d'un livre pour un atelier d'écriture assistée. Réponds uniquement en JSON valide, en français." },
+          { role: "user", content: `IDÉE RETENUE
+Titre : ${text(idea.title, 200)}
+Catégorie : ${category}
+Concept : ${text(idea.concept, 800)}
+Méthode appliquée : ${text(idea.methodApplied, 800)}
+Twist : ${text(idea.twist, 400)}
+Plan envisagé : ${(Array.isArray(idea.chapters) ? idea.chapters : []).map(c => text(c, 150)).join(" ; ")}
+Public : ${text(idea.audience, 200)}
+
+MÉTHODES DES AUTEURS D'INSPIRATION
+${methodText || "(aucune)"}
+${body.userIdea ? `\nIDÉE DE DÉPART DE L'AUTEUR (à respecter) :\n${text(body.userIdea, 3000)}` : ""}${Array.isArray(body.styles) && body.styles.length ? `\nSTYLES D'ÉCRITURE CONSEILLÉS : ${(body.styles as Record<string, unknown>[]).slice(0, 6).map(s => `${text(s.name, 80)} (${text(s.how, 300)})`).join(" ; ")}` : ""}
+
+Remplis TOUTE la fiche du Studio pour ce livre, cohérente avec l'idée et fidèle aux méthodes ci-dessus :
+"description" : ${fiction ? "thème central et ambiance du roman (2-3 phrases)" : "brief : public, ton, message principal, promesse au lecteur (3-4 phrases)"}
+"styleBrief" : consignes d'écriture concrètes qui transposent les méthodes des auteurs (narration, temps, phrases, rythme, dialogues, procédés signature à employer et où) ; 4 à 6 phrases à l'impératif
+${fiction ? `"universe" : époque, lieu, société
+"characters" : 3 à 6 personnages [{"name","role","desc"}] (desc = traits, motivation, secret)
+"twists" : 1 à 3 retournements précis
+"twistCount" : nombre de twists (0-6)` : `"categoryFocus" : public précis, niveau, contexte ou secteur`}
+"themes" : 3 à 6 thèmes séparés par des virgules
+"scenario" : ${fiction ? "la trame complète dans l'ordre : situation initiale, déclencheur, rebondissements, climax, fin" : "le parcours du lecteur : point de départ, étapes, transformation finale"} (8 à 15 phrases)
+"chapterCount" : nombre de chapitres (3-40), "partCount" : nombre de parties (1-8)
+${studioChoices(category)}
+
+JSON :
+{"description":"…","styleBrief":"…",${fiction ? `"genre":"…","universe":"…","characters":[{"name":"…","role":"…","desc":"…"}],"twists":["…"],"twistCount":1,` : `"categoryFocus":"…",`}"subStyles":["…"],"structureId":"…","chapterCount":12,"partCount":1,"themes":"…","scenario":"…"}` },
+        ],
+        temperature: 0.7, max_tokens: 5000, response_format: { type: "json_object" },
+      });
+      try {
+        const parsed = JSON.parse(extractJson(completion.choices[0].message.content || "{}"));
+        const prefill = parseStudioPrefill({ ...parsed, title: text(idea.title, 200), category, styleId: body.styleId });
+        if (!prefill) throw new Error("vide");
+        return NextResponse.json({ prefill });
+      } catch {
+        return NextResponse.json({ error: "Fiche illisible renvoyée par l'IA, réessaie." }, { status: 502 });
+      }
+  },
+
+
     // ── NICHE RESEARCH ────────────────────────────────────────────────────────
   niche: async ({ body, groq }) => {
       const { niche, category } = body;
@@ -232,30 +394,18 @@ ${newCategory ? `Catégorie souhaitée : ${newCategory}` : ""}
 ${newAudience ? `Audience cible : ${newAudience}` : ""}
 
 1. Pour CHAQUE source, décris la MÉTHODE D'ÉCRITURE de son auteur (pas l'histoire) : comment il construit ses livres (structure, plan, découpage), sa narration (personne, temps, point de vue), sa voix et son rythme, ses procédés signature. Si un profil stylistique mesuré est fourni, appuie-toi dessus ; sinon, utilise ce que l'on sait de l'auteur. Si tu ne connais pas l'auteur, déduis prudemment du genre et dis-le dans "confidence".
-2. Puis propose 3 idées de livres originaux qui APPLIQUENT concrètement ces méthodes (sans copier les histoires).
+2. Puis propose EXACTEMENT ${IDEA_COUNT} idées (pas moins) de livres originaux et variées entre elles (sujets, publics, formes différents) qui APPLIQUENT concrètement ces méthodes, sans copier les histoires. Chaque idée doit reprendre au moins deux procédés signature nommés ci-dessus, et "methodApplied" dit précisément lesquels et comment (structure, narration, voix, procédé : où et pourquoi dans ce livre). Une idée qui pourrait exister sans ces auteurs ne compte pas.
 "category" doit être EXACTEMENT l'une de ces catégories : ${CATEGORIES.join(" | ")}.
 
 JSON :
 {"methods":[{"source":"titre","author":"auteur","structure":"…","narration":"…","voice":"…","signature":["procédé 1","procédé 2","procédé 3"],"confidence":"mesurée|connue|déduite"}],
- "ideas":[{"title":"…","category":"…","concept":"2-3 phrases","methodApplied":"comment le livre applique les méthodes ci-dessus (2-3 phrases)","inspiredBy":["titre source"],"twist":"…","chapters":["5 à 8 titres de chapitres"],"audience":"…","potential":"1 phrase"}]}` },
+ "ideas":[{"title":"…","category":"…","concept":"2-3 phrases","methodApplied":"comment le livre applique les méthodes ci-dessus (2-3 phrases)","inspiredBy":["titre source"],"twist":"…","chapters":["5 à 8 titres de chapitres courts"],"audience":"…","potential":"1 phrase"}]}` },
         ],
-        temperature: 0.8, max_tokens: 4000, response_format: { type: "json_object" },
+        temperature: 0.8, max_tokens: 12000, response_format: { type: "json_object" },
       });
       try {
         const parsed = JSON.parse(extractJson(completion.choices[0].message.content || "{}"));
-        const str = (v: unknown, max = 600) => cleanText(String(v ?? "")).slice(0, max);
-        const list = (v: unknown, n: number) => (Array.isArray(v) ? v : []).slice(0, n).map(x => str(x, 200)).filter(Boolean);
-        const methods = (Array.isArray(parsed.methods) ? parsed.methods : []).slice(0, 5).map((m: Record<string, unknown>) => ({
-          source: str(m.source, 200), author: str(m.author, 120), structure: str(m.structure), narration: str(m.narration),
-          voice: str(m.voice), signature: list(m.signature, 6), confidence: str(m.confidence, 20),
-        }));
-        const ideas = (Array.isArray(parsed.ideas) ? parsed.ideas : []).slice(0, 3).map((x: Record<string, unknown>) => ({
-          title: str(x.title, 160),
-          // Catégorie connue du Studio, sinon la plus proche par mots communs, sinon « Roman / Fiction ».
-          category: CATEGORIES.includes(str(x.category, 80)) ? str(x.category, 80) : closestCategory(str(x.category, 80)), concept: str(x.concept), methodApplied: str(x.methodApplied),
-          inspiredBy: list(x.inspiredBy, 5), twist: str(x.twist, 400), chapters: list(x.chapters, 10),
-          audience: str(x.audience, 200), potential: str(x.potential, 300),
-        })).filter((x: { title: string }) => x.title);
+        const { methods, ideas } = parseMethodsIdeas(parsed);
         if (!ideas.length) throw new Error("vide");
         return NextResponse.json({ methods, ideas });
       } catch {

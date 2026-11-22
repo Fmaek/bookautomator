@@ -9,12 +9,13 @@ import { absorbStyle } from "@/lib/styles";
 import { CATEGORIES } from "@/lib/categories";
 import { callWrite, errorMessage } from "@/lib/api";
 import { useRouter } from "next/navigation";
+import { PREFILL_KEY } from "@/lib/studioOptions";
 import type { BookResult } from "@/app/api/search-books/route";
 
 const MAX_SOURCES = 5;
 const STORE_KEY = "bookautomator_inspire"; // sélection, options et derniers résultats, gardés entre les visites
 
-type SourceTab = "mine" | "world";
+type SourceTab = "idea" | "world" | "mine";
 /** measured = style mesuré sur le texte réel ; known = méthode décrite à partir de ce qu'on sait de l'auteur. */
 type StyleState = "loading" | "measured" | "known" | "error";
 
@@ -37,8 +38,10 @@ interface Idea {
   title: string; category: string; concept: string; methodApplied: string; inspiredBy: string[];
   twist: string; chapters: string[]; audience: string; potential: string;
 }
-interface InspireResult { methods: Method[]; ideas: Idea[] }
-interface Stored { selected: SelectedSource[]; result: InspireResult | null; newCategory: string; newAudience: string }
+interface WritingStyle { name: string; how: string; why: string }
+interface Writer { name: string; works: string[]; why: string }
+interface InspireResult { methods: Method[]; ideas: Idea[]; styles?: WritingStyle[]; authors?: Writer[]; authorsVerified?: boolean; fromIdea?: string }
+interface Stored { selected: SelectedSource[]; result: InspireResult | null; newCategory: string; newAudience: string; myIdea?: string }
 
 function loadStored(): Stored | null {
   try {
@@ -60,7 +63,7 @@ export default function InspirePage() {
   const router = useRouter();
   const [myBooks, setMyBooks] = useState<Book[]>([]);
 
-  const [sourceTab, setSourceTab] = useState<SourceTab>("world");
+  const [sourceTab, setSourceTab] = useState<SourceTab>("idea");
   const [searchQuery, setSearchQuery] = useState("");
   const [searchType, setSearchType] = useState<"author" | "title" | "subject">("author");
   const [searchLoading, setSearchLoading] = useState(false);
@@ -75,6 +78,8 @@ export default function InspirePage() {
   const [result, setResult] = useState<InspireResult | null>(null);
   const [copied, setCopied] = useState(false);
   const [restored, setRestored] = useState(false);
+  const [myIdea, setMyIdea] = useState("");
+  const [writingIdx, setWritingIdx] = useState<number | null>(null);
 
   // Chargement unique depuis le navigateur (après le rendu serveur).
   useEffect(() => {
@@ -87,6 +92,7 @@ export default function InspirePage() {
       setResult(s.result || null);
       setNewCategory(s.newCategory || "");
       setNewAudience(s.newAudience || "");
+      setMyIdea(s.myIdea || "");
     }
     setRestored(true);
     /* eslint-enable react-hooks/set-state-in-effect */
@@ -95,9 +101,9 @@ export default function InspirePage() {
   useEffect(() => {
     if (!restored) return;
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify({ selected, result, newCategory, newAudience } satisfies Stored));
+      localStorage.setItem(STORE_KEY, JSON.stringify({ selected, result, newCategory, newAudience, myIdea } satisfies Stored));
     } catch { /* stockage plein : la page marche, sans mémoire */ }
-  }, [restored, selected, result, newCategory, newAudience]);
+  }, [restored, selected, result, newCategory, newAudience, myIdea]);
 
   const searchWorld = async () => {
     if (!searchQuery.trim()) return;
@@ -155,30 +161,43 @@ export default function InspirePage() {
 
   const analysing = selected.some(s => s.styleState === "loading");
 
+  const ideaMode = sourceTab === "idea";
+  const canRun = ideaMode ? myIdea.trim().length >= 15 : selected.length > 0 && !analysing;
+
   const run = async () => {
-    if (!selected.length || analysing) return;
+    if (!canRun || loading) return;
     setLoading(true);
     setError("");
     try {
-      const data = await callWrite<InspireResult>({
-        action: "book_inspiration",
-        books: selected.map(s => ({ title: s.title, author: s.author, category: s.category, summary: s.summary, style: s.style })),
-        newCategory,
-        newAudience,
-      });
-      setResult({ methods: data.methods || [], ideas: data.ideas || [] });
+      const data = ideaMode
+        ? await callWrite<InspireResult>({ action: "idea_inspiration", idea: myIdea, newCategory, newAudience })
+        : await callWrite<InspireResult>({
+          action: "book_inspiration",
+          books: selected.map(s => ({ title: s.title, author: s.author, category: s.category, summary: s.summary, style: s.style })),
+          newCategory,
+          newAudience,
+        });
+      setResult({ methods: data.methods || [], ideas: data.ideas || [], styles: data.styles, authors: data.authors, authorsVerified: data.authorsVerified, fromIdea: ideaMode ? myIdea : undefined });
     } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };
 
-  const writeIdea = (idea: Idea) => {
-    const styleId = selected.find(s => s.styleId)?.styleId;
-    const description = [idea.concept, `Méthode d'écriture : ${idea.methodApplied}`, idea.chapters.length ? `Plan envisagé : ${idea.chapters.join(" ; ")}` : ""]
-      .filter(Boolean).join("\n\n");
-    const params = new URLSearchParams({ idea: idea.title, description });
-    if (idea.category) params.set("category", idea.category);
-    if (styleId) params.set("styleId", styleId);
-    router.push(`/studio?${params}`);
+  // « Écrire ce livre » : l'IA remplit toute la fiche du Studio pour cette idée, puis le Studio s'ouvre pré-rempli.
+  const writeIdea = async (idea: Idea, index: number) => {
+    if (!result || writingIdx !== null) return;
+    setWritingIdx(index);
+    setError("");
+    try {
+      const styleId = result.fromIdea ? undefined : selected.find(s => s.styleId)?.styleId;
+      const { prefill } = await callWrite<{ prefill: unknown }>({
+        action: "inspire_studio", idea, methods: result.methods, styles: result.styles, userIdea: result.fromIdea, styleId,
+      });
+      sessionStorage.setItem(PREFILL_KEY, JSON.stringify(prefill));
+      router.push("/studio?prefill=1");
+    } catch (e) {
+      setError(errorMessage(e));
+      setWritingIdx(null);
+    }
   };
 
   const copy = () => {
@@ -200,7 +219,7 @@ export default function InspirePage() {
           <h1 className="text-2xl md:text-3xl font-bold text-white">Mode Inspiration</h1>
         </div>
         <p className="text-white/50">
-          Choisis jusqu&apos;à 5 livres · l&apos;IA dégage la méthode d&apos;écriture de chaque auteur, puis 3 idées qui l&apos;appliquent
+          Décris ton idée ou choisis jusqu&apos;à 5 livres · l&apos;IA dégage les styles et les méthodes des écrivains, puis 10 idées qui remplissent le Studio
         </p>
       </div>
 
@@ -208,13 +227,23 @@ export default function InspirePage() {
         {/* ── Sources ── */}
         <div className="space-y-4">
           <div className="flex gap-2 p-1 bg-white/[0.03] border border-white/[0.06] rounded-xl w-fit" role="tablist">
-            {([["world", Globe, "Livres du monde"], ["mine", Library, "Mes livres"]] as const).map(([tab, Icon, label]) => (
+            {([["idea", PenTool, "Mon idée"], ["world", Globe, "Livres du monde"], ["mine", Library, "Mes livres"]] as const).map(([tab, Icon, label]) => (
               <button key={tab} role="tab" aria-selected={sourceTab === tab} onClick={() => setSourceTab(tab)}
                 className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${sourceTab === tab ? "bg-amber-500 text-white" : "text-white/40 hover:text-white"}`}>
                 <Icon size={14} /> {label}
               </button>
             ))}
           </div>
+
+          {ideaMode && (
+            <div className={`${card} p-4 space-y-2`}>
+              <label htmlFor="my-idea" className="text-white/60 text-sm block">Ton idée, écrite clairement</label>
+              <textarea id="my-idea" value={myIdea} onChange={e => setMyIdea(e.target.value)} rows={8}
+                placeholder="Ex : une famille de pêcheurs de Saint-Louis du Sénégal voit la mer avaler son quartier ; la fille aînée décide de raconter l'histoire de chaque maison avant qu'elle disparaisse…"
+                className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-3 text-white text-sm placeholder-white/25 focus:outline-none focus:border-amber-500/50 resize-y" />
+              <p className="text-white/30 text-xs">L&apos;IA propose les styles d&apos;écriture qui la servent, les écrivains et les œuvres dans cette veine, puis 10 idées de livres prêtes pour le Studio.</p>
+            </div>
+          )}
 
           {sourceTab === "world" && (
             <div className={`${card} p-4 space-y-3`}>
@@ -309,7 +338,7 @@ export default function InspirePage() {
             </div>
           )}
 
-          {selected.length > 0 && (
+          {!ideaMode && selected.length > 0 && (
             <div className="bg-amber-500/[0.06] border border-amber-500/15 rounded-2xl p-4 space-y-2">
               <div className="flex items-center justify-between">
                 <p className="text-amber-300 text-xs font-medium">{selected.length}/{MAX_SOURCES} sources · gardées même si tu quittes la page</p>
@@ -343,10 +372,10 @@ export default function InspirePage() {
               className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-2.5 text-white placeholder-white/25 text-sm focus:outline-none focus:border-amber-500/50" />
           </div>
 
-          <button onClick={run} disabled={loading || analysing || !selected.length}
+          <button onClick={run} disabled={loading || !canRun}
             className="w-full flex items-center justify-center gap-2 py-3.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 disabled:opacity-40 text-white rounded-xl font-semibold">
             {loading || analysing ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
-            {loading ? "Analyse des méthodes…" : analysing ? "Lecture des textes en cours…" : `Analyser et proposer 3 idées (${selected.length})`}
+            {loading ? (ideaMode ? "Recherche des styles et des écrivains…" : "Analyse des méthodes…") : !ideaMode && analysing ? "Lecture des textes en cours…" : ideaMode ? "Trouver styles, écrivains et 10 idées" : `Analyser et proposer 10 idées (${selected.length})`}
           </button>
           {error && <p className="text-red-300 text-sm">{error}</p>}
         </div>
@@ -356,10 +385,39 @@ export default function InspirePage() {
           {!result ? (
             <div className={`${card} flex flex-col items-center justify-center py-20 px-6 text-center`}>
               <Lightbulb size={52} className="text-white/10 mb-4" />
-              <p className="text-white/30 text-sm">Les méthodes des auteurs et les idées apparaîtront ici</p>
+              <p className="text-white/30 text-sm">Les styles, les écrivains, leurs méthodes et les idées apparaîtront ici</p>
             </div>
           ) : (
             <>
+              {!!result.styles?.length && (
+                <section className="space-y-2">
+                  <h2 className="text-white font-semibold flex items-center gap-2"><Feather size={15} className="text-amber-400" /> Styles d&apos;écriture pour ton idée</h2>
+                  <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+                    {result.styles.map((st, i) => (
+                      <article key={i} className={`${card} p-4 space-y-1.5`}>
+                        <p className="text-amber-200 font-medium text-sm">{st.name}</p>
+                        <p className="text-white/65 text-xs leading-relaxed">{st.how}</p>
+                        {st.why && <p className="text-white/40 text-xs leading-relaxed">↳ {st.why}</p>}
+                      </article>
+                    ))}
+                  </div>
+                </section>
+              )}
+              {!!result.authors?.length && (
+                <section className="space-y-2">
+                  <h2 className="text-white font-semibold flex items-center gap-2"><User size={15} className="text-amber-400" /> Écrivains dans cette veine</h2>
+                  <p className="text-white/35 text-xs">{result.authorsVerified === false ? "Catalogue Open Library injoignable : œuvres non vérifiées, à contrôler." : "Chaque œuvre a été retrouvée dans le catalogue Open Library ; les titres introuvables ont été retirés."}</p>
+                  <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+                    {result.authors.map((au, i) => (
+                      <article key={i} className={`${card} p-4 space-y-1.5`}>
+                        <p className="text-white font-medium text-sm">{au.name}</p>
+                        {au.works.length > 0 && <p className="text-amber-200/80 text-xs italic">{au.works.join(" · ")}</p>}
+                        {au.why && <p className="text-white/55 text-xs leading-relaxed">{au.why}</p>}
+                      </article>
+                    ))}
+                  </div>
+                </section>
+              )}
               <div className="flex items-center justify-between">
                 <h2 className="text-white font-semibold flex items-center gap-2"><PenTool size={15} className="text-amber-400" /> Méthodes d&apos;écriture</h2>
                 <div className="flex gap-2">
@@ -397,7 +455,7 @@ export default function InspirePage() {
                 ))}
               </div>
 
-              <h2 className="text-white font-semibold flex items-center gap-2 pt-2"><Lightbulb size={15} className="text-amber-400" /> 3 idées qui appliquent ces méthodes</h2>
+              <h2 className="text-white font-semibold flex items-center gap-2 pt-2"><Lightbulb size={15} className="text-amber-400" /> {result.ideas.length} idées qui appliquent ces méthodes</h2>
               {result.ideas.map((idea, i) => (
                 <article key={i} className={`${card} p-5 space-y-3`}>
                   <div className="flex flex-wrap items-start justify-between gap-3">
@@ -405,9 +463,9 @@ export default function InspirePage() {
                       <p className="text-white/30 text-xs">Idée {i + 1}{idea.category ? ` · ${idea.category}` : ""}</p>
                       <h3 className="text-white text-lg font-bold leading-snug">{idea.title}</h3>
                     </div>
-                    <button onClick={() => writeIdea(idea)}
-                      className="flex items-center gap-1.5 px-3 py-2 bg-purple-500/20 border border-purple-500/30 hover:bg-purple-500/30 text-purple-200 rounded-xl text-xs font-medium shrink-0">
-                      <BookOpen size={12} /> Écrire ce livre <ChevronRight size={12} />
+                    <button onClick={() => writeIdea(idea, i)} disabled={writingIdx !== null}
+                      className="flex items-center gap-1.5 px-3 py-2 bg-purple-500/20 border border-purple-500/30 hover:bg-purple-500/30 disabled:opacity-50 text-purple-200 rounded-xl text-xs font-medium shrink-0">
+                      {writingIdx === i ? <><Loader2 size={12} className="animate-spin" /> Remplissage du Studio…</> : <><BookOpen size={12} /> Écrire ce livre <ChevronRight size={12} /></>}
                     </button>
                   </div>
                   <p className="text-white/70 text-sm leading-relaxed">{idea.concept}</p>

@@ -3,11 +3,10 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { Agent, fetch as undiciFetch } from "undici";
 import { chunkText } from "@/lib/tts";
-import { VOICESTUDIO, CLONE_SETTINGS, engineFor } from "@/lib/voiceStudio";
+import { engineFor } from "@/lib/voiceStudio";
 import { isWav, mergeWav } from "@/lib/wav";
-import { synthCloneHF } from "@/lib/hfVoice";
+import { speakMp3 } from "@/lib/speech";
 import {
   chapterAudioPath, chunkDir, isActive, nextQueued, recoverJobs, safeJoin,
   type JobInput, type VoiceJob,
@@ -15,8 +14,6 @@ import {
 
 export const AUDIO_ROOT = path.join(process.cwd(), "data", "audio");
 const STATE_FILE = path.join(AUDIO_ROOT, "jobs.json");
-// Sur CPU, un morceau peut prendre plusieurs minutes avant les premiers octets.
-const SLOW_SYNTHESIS = new Agent({ headersTimeout: 15 * 60_000, bodyTimeout: 15 * 60_000 });
 const MAX_FINISHED_KEPT = 200;
 
 interface QueueState {
@@ -157,40 +154,8 @@ async function runJob(id: string): Promise<void> {
   }
 }
 
-async function synthesize(job: VoiceJob, text: string, signal: AbortSignal): Promise<Buffer> {
-  const engine = await engineFor(job.voice);
-  if (engine) {
-    // Voix clonée : VoxCPM en ligne (MP3, sans quota GPU) d'abord, VoiceStudio sur CPU en secours.
-    // Tout reste en MP3 pour que les morceaux d'un même chapitre s'assemblent toujours.
-    try {
-      return await synthCloneHF(text, job.voice, job.language, signal, ["VoxCPM"]);
-    } catch (e) {
-      if (signal.aborted) throw e;
-    }
-  }
-  let res;
-  try {
-    res = await undiciFetch(`${VOICESTUDIO}/v1/audio/speech`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: engine, input: text, voice: job.voice, language: job.language, response_format: "mp3",
-        speed: engine ? CLONE_SETTINGS.speed : job.speed,
-      }),
-      signal,
-      dispatcher: SLOW_SYNTHESIS,
-    });
-  } catch (e) {
-    if (signal.aborted) throw e;
-    throw new Error(`VoiceStudio injoignable (${VOICESTUDIO}) ou trop lent : relance la tâche quand il tourne.`);
-  }
-  if (!res.ok) {
-    const detail = (await res.text().catch(() => "")).slice(0, 200);
-    throw new Error(`Synthèse refusée par VoiceStudio (HTTP ${res.status}) ${detail}`);
-  }
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length < 100) throw new Error("VoiceStudio a renvoyé un audio vide");
-  return buf;
+function synthesize(job: VoiceJob, text: string, signal: AbortSignal): Promise<Buffer> {
+  return speakMp3(text, job.voice, job.language, job.speed, signal);
 }
 
 /** Relance une tâche en erreur ou annulée là où elle s'était arrêtée (morceaux déjà faits conservés si présents). */

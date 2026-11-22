@@ -6,7 +6,7 @@ import {
   LayoutDashboard, BookOpen, Image, CheckSquare, Send, Library, Zap,
   Megaphone, Video, DollarSign, Ghost, Fingerprint, Search, Headphones,
   Languages, GraduationCap, UserCircle, Palette, Drama, Network, Mic,
-  Activity, BookMarked, Menu, X, Lightbulb, LibraryBig
+  Activity, BookMarked, Menu, X, Lightbulb, LibraryBig, Clapperboard
 } from "lucide-react";
 
 // Menu regroupé : une entrée par besoin. Les outils voisins sont des onglets dans leur page
@@ -61,6 +61,7 @@ const SECTIONS = [
     label: "Contenu dérivé",
     items: [
       { href: "/audiobook", icon: Headphones,   label: "Livre audio" },
+      { href: "/animate",   icon: Clapperboard, label: "Livre animé" },
       { href: "/podcast",   icon: Mic,          label: "Podcast" },
       { href: "/course",    icon: GraduationCap, label: "Livre → formation" },
       { href: "/ip",        icon: Network,      label: "Déclinaisons (IP)" },

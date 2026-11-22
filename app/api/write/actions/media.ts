@@ -1,9 +1,63 @@
 /** Médias : podcast, résumé, traduction. */
 import { NextResponse } from "next/server";
 import { MODEL } from "@/lib/llm";
-import { type ActionHandler, cleanText } from "../shared";
+import { type ActionHandler, cleanText, extractJson } from "../shared";
+import { CAMERAS, groupPassages, MAX_ANIMATE_SCENES, MAX_CHAPTER_CHARS, segmentChapter, type Camera } from "@/lib/animation";
 
 export const mediaActions: Record<string, ActionHandler> = {
+    // ── LIVRE ANIMÉ : storyboard d'un chapitre (tout le texte lu, une image d'ambiance par scène) ──
+  video_scenes: async ({ body, groq }) => {
+      const content = typeof body.content === "string" ? body.content.slice(0, MAX_CHAPTER_CHARS) : "";
+      if (!content.trim()) return NextResponse.json({ error: "Chapitre vide : rien à animer." }, { status: 400 });
+      // Tout le chapitre est lu, mot pour mot : l'IA ne fait que placer les changements de scène et décrire les images.
+      const segments = segmentChapter(content, 450);
+      const completion = await groq.chat.completions.create({
+        model: MODEL,
+        messages: [
+          { role: "system", content: "Tu es réalisateur de films d'animation et storyboarder. Tu traduis un texte en plans visuels cohérents. Réponds uniquement en JSON valide." },
+          { role: "user", content: `Livre « ${String(body.bookTitle || "").slice(0, 200)} »${body.category ? ` (${String(body.category).slice(0, 80)})` : ""}, chapitre « ${String(body.chapterTitle || "").slice(0, 200)} ».
+
+PASSAGES DU CHAPITRE (lus tels quels, mot pour mot) :
+${segments.map((s, i) => `[${i + 1}] ${s}`).join("\n\n")}
+
+Tous les passages seront lus à la suite. Découpe-les en SCÈNES D'AMBIANCE : une nouvelle scène commence quand le lieu, le moment, l'action ou l'atmosphère change (en général tous les 2 à 6 passages ; ${MAX_ANIMATE_SCENES} scènes au plus). "start" = numéro du passage où la scène commence ; la première commence au passage 1 ; ordre croissant.
+
+Pour chaque scène : "image" = description EN ANGLAIS d'une illustration fixe qui pose le décor et l'ambiance de ce moment de l'histoire (lieu, heure, lumière, temps qu'il fait, émotion ; personnages présents par leur nom et ce qu'ils font) ; "camera" = un mouvement lent parmi ${CAMERAS.join(", ")}.
+"style" = le style visuel commun à tout le film, en anglais (ex. « cinematic painterly illustration, warm night lighting »).
+"characters" = chaque personnage qui apparaît, avec "look" = apparence physique précise et fixe en anglais (âge, peau, cheveux, vêtements), pour qu'il reste identique d'une image à l'autre.
+
+JSON :
+{"style":"…","characters":[{"name":"…","look":"…"}],"scenes":[{"start":1,"image":"…","camera":"zoom-in"}]}` },
+        ],
+        temperature: 0.7, max_tokens: 6000, response_format: { type: "json_object" },
+      });
+      try {
+        const parsed = JSON.parse(extractJson(completion.choices[0].message.content || "{}"));
+        const style = String(parsed.style || "cinematic painterly illustration").slice(0, 200);
+        const characters = (Array.isArray(parsed.characters) ? parsed.characters : []).slice(0, 8)
+          .map((c: { name?: unknown; look?: unknown }) => ({ name: String(c.name || "").slice(0, 60), look: String(c.look || "").slice(0, 300) }))
+          .filter((c: { name: string; look: string }) => c.name && c.look);
+        const sceneList = (Array.isArray(parsed.scenes) ? parsed.scenes : []) as { start?: unknown; image?: unknown; camera?: unknown }[];
+        // Les plages couvrent tous les passages : rien n'est sauté, même si l'IA oublie ou répète un numéro.
+        const ranges = groupPassages(segments.length, sceneList.map(r => r.start), MAX_ANIMATE_SCENES);
+        const scenes = ranges.map(([from, to], i) => {
+          // L'image de la scène est celle que l'IA a prévue pour ce passage, sinon la dernière prévue avant.
+          const r = [...sceneList].reverse().find(s => Number(s.start) - 1 <= from) || sceneList[0] || {};
+          const narration = segments.slice(from, to).join("\n\n");
+          const image = String(r.image || "").slice(0, 500);
+          // L'apparence de chaque personnage nommé est recopiée dans la description : mêmes visages d'une scène à l'autre.
+          const looks = characters.filter((c: { name: string }) => image.toLowerCase().includes(c.name.toLowerCase().split(" ")[0]))
+            .map((c: { name: string; look: string }) => `${c.name}: ${c.look}`).join("; ");
+          const camera = CAMERAS.includes(r.camera as Camera) ? r.camera as Camera : CAMERAS[i % CAMERAS.length];
+          return { narration, image: [image, looks, style].filter(Boolean).join(". "), camera };
+        }).filter(s => s.narration && s.image);
+        if (!scenes.length) throw new Error("vide");
+        return NextResponse.json({ style, characters, scenes });
+      } catch {
+        return NextResponse.json({ error: "Storyboard illisible renvoyé par l'IA, réessaie." }, { status: 502 });
+      }
+  },
+
     // ── PODCAST EPISODE (plan + script lisible) ──────────────────────────────
   podcast: async ({ body, groq }) => {
       const { chapterTitle, content, bookTitle, chapterIndex, chapters: allChapters, mode: podMode } = body as {

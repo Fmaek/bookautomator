@@ -14,7 +14,8 @@ import { getSavedStyles, type SavedStyle } from "@/lib/styles";
 import { CATEGORIES } from "@/lib/categories";
 import { sameIssue } from "@/lib/issues";
 import { FICTION_STRUCTURES, NONFICTION_STRUCTURES } from "@/lib/structures";
-import { isFictionCategory, formatFor, NOVEL_GENRE_FAMILIES, POEM_FORMS } from "@/lib/genres";
+import { parseStudioPrefill, PREFILL_KEY, subStylesFor, type StudioPrefill } from "@/lib/studioOptions";
+import { isFictionCategory, formatFor, NOVEL_GENRE_FAMILIES } from "@/lib/genres";
 import { repeatedOpenings, chapterOpening } from "@/lib/repetition";
 import { conventionsFor } from "@/lib/bookLayout";
 import { callWrite, errorMessage } from "@/lib/api";
@@ -600,6 +601,39 @@ function StudioContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- chargement unique à l'ouverture
   }, []);
 
+  // ?prefill=1 (bouton « Écrire ce livre » de la page Inspiration) : toutes les cases du formulaire sont remplies.
+  useEffect(() => {
+    if (!params.get("prefill")) return;
+    let p: StudioPrefill | null = null;
+    try { p = parseStudioPrefill(JSON.parse(sessionStorage.getItem(PREFILL_KEY) || "null")); } catch { p = null; }
+    if (!p) return;
+    const fiction = isFictionCategory(p.category);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- lecture unique du sessionStorage, absent au rendu serveur
+    setTitle(p.title);
+    setCategory(p.category);
+    setDescription(p.description);
+    setCategorySubStyles(p.subStyles);
+    if (!fiction && !p.category.includes("Poési") && p.subStyles[0]) setWritingStyle(p.subStyles[0]);
+    setStyleBrief(p.styleBrief);
+    setCategoryFocus(p.categoryFocus);
+    if (p.genre) setNovelGenre(p.genre);
+    setNovelUniverse(p.universe);
+    if (p.characters.length) setNovelCharacters(p.characters);
+    setNovelTwists(p.twists);
+    setStructureId(p.structureId);
+    setChapterCount(p.chapterCount);
+    setPartCount(p.partCount);
+    setTwistCount(p.twistCount);
+    setThemes(p.themes);
+    setScenario(p.scenario);
+    if (p.styleId) setSelectedStyleId(p.styleId);
+    const kids = p.category.includes("enfant") && !p.category.includes("coloriage");
+    setWithImages(p.category.includes("coloriage") || kids);
+    setImageStyle(p.category.includes("coloriage") ? "traits-epais" : kids ? "aquarelle" : "enigme-simple");
+    setShowAdvanced(true); // tout ce qui a été rempli est visible
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chargement unique à l'ouverture
+  }, []);
+
   const generateBooktok = async () => {
     setBooktokLoading(true);
     setShowBooktok(true);
@@ -925,27 +959,7 @@ function StudioContent() {
                   {categorySubStyles.length > 0 && <span className="ml-2 text-purple-400 text-xs">({categorySubStyles.length} sélectionné{categorySubStyles.length > 1 ? "s" : ""} — fusion créative)</span>}
                 </label>
                 <div className="flex flex-wrap gap-2">
-                  {(isPoem
-                    ? POEM_FORMS.map(f => f.name).slice(0, showAdvanced ? undefined : 8)
-                    : isNovel
-                    ? ["Immersif & sensoriel","Psychologique","Cinématographique","Poétique","Haletant & tendu","1ère personne","3ème omniscient","Multi-POV","Non-linéaire","Flash-backs","Gothique","Dark Academia","Cozy","Épistolaire"]
-                    : category.includes("Business") || category.includes("Entrepren")
-                    ? ["Guide pratique","Storytelling entrepreneur","Leadership & vision","Étude de cas","Manifeste","Pour débutants","Basé sur des données","Anti-manuel","Méthode & framework","Biographie d'entrepreneur"]
-                    : category.includes("inance") || category.includes("nvestiss")
-                    ? ["Épargne & budget","Bourse & dividendes","Immobilier","Crypto & DeFi","Liberté financière","Trading actif","Revenus passifs","Pour jeunes","Anti-dettes","FIRE method"]
-                    : (category.includes("ant") || category.includes("Bien")) && !category.includes("nfant")
-                    ? ["Nutrition & alimentation","Fitness & performance","Santé mentale","Médecine naturelle","Anti-âge","Santé holistique","Santé féminine","Santé intestinale","Sommeil & récupération","Gestion du stress"]
-                    : category.includes("piritual")
-                    ? ["Sagesse orientale","Foi chrétienne","Islam & soufisme","Éveil intérieur","Stoïcisme","Yoga & Ayurveda","Animisme & traditions","Méditation profonde","Chamanisme","Kabbale & mystique"]
-                    : category.includes("veloppement") && !category.includes("nfant")
-                    ? ["Coach-action","Memoir & récit","Science comportementale","Philosophie pratique","Pour introvertis","Relations & amour","Carrière & ambition","Confiance en soi","Productivité","Trauma & guérison"]
-                    : category.includes("uisine")
-                    ? ["Cuisine traditionnelle","Cuisine fusion","Cuisine santé","Pâtisserie & boulangerie","Végane","Cuisines africaines","Cuisine asiatique","Méditerranéenne","Street food","Cuisine rapide"]
-                    : category.includes("echnolog")
-                    ? ["Tutoriel pratique","Architecture & systèmes","IA & futur","Vulgarisation","Cybersécurité","No-code / Low-code","Mobile & Apps","Cloud & DevOps","Gaming & game design","Data & ML"]
-                    : category.includes("veloppement") && category.includes("nfant")
-                    ? ["Montessori","Parentalité positive","Éveil & motricité","Valeurs & émotions","Adolescents","École & apprentissage","Dys & TSA","Discipline bienveillante","Langage des signes bébé","Jeux éducatifs"]
-                    : ["Motivant","Storytelling","Académique","Humoristique","Dramatique"]
+                  {(isPoem ? subStylesFor(category).slice(0, showAdvanced ? undefined : 8) : subStylesFor(category)
                   ).map(s => {
                     const isActive = categorySubStyles.includes(s);
                     return (
