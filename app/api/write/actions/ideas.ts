@@ -5,7 +5,7 @@ import { CATEGORIES } from "@/lib/categories";
 import { isFictionCategory, NOVEL_GENRES } from "@/lib/genres";
 import { FICTION_STRUCTURES, NONFICTION_STRUCTURES } from "@/lib/structures";
 import { parseStudioPrefill, subStylesFor } from "@/lib/studioOptions";
-import { type ActionHandler, cleanText, extractJson, SYSTEM_AUTHOR } from "../shared";
+import { type ActionHandler, cleanText, extractJson } from "../shared";
 
 function closestCategory(label: string): string {
   const words = label.toLowerCase().split(/[^\p{L}]+/u).filter(w => w.length > 3);
@@ -71,12 +71,58 @@ function parseMethodsIdeas(parsed: Record<string, unknown>) {
   return { methods, ideas };
 }
 
+type Idea = ReturnType<typeof parseMethodsIdeas>["ideas"][number];
+type Groq = Parameters<ActionHandler>[0]["groq"];
+
+/** Livres choisis comme sources, avec le profil de style mesuré quand il existe. */
+function bookListText(raw: unknown): string {
+  const books = (Array.isArray(raw) ? raw : []).slice(0, 5) as { title?: string; author?: string; category?: string; summary?: string; style?: string }[];
+  return books.map((b, i) => [
+    `${i + 1}. « ${String(b.title || "").slice(0, 200)} »${b.author ? ` — ${String(b.author).slice(0, 120)}` : ""} (${String(b.category || "").slice(0, 120)})`,
+    b.summary ? `   Repères : ${String(b.summary).slice(0, 400)}` : "",
+    b.style ? `   PROFIL STYLISTIQUE MESURÉ SUR LE TEXTE (fais-lui confiance) :\n   ${String(b.style).slice(0, 1500)}` : "",
+  ].filter(Boolean).join("\n")).join("\n\n");
+}
+
+/**
+ * Le modèle rend parfois moins d'idées que demandé (7 au lieu de 10) : un second appel court complète,
+ * avec d'autres titres. En cas d'échec, on garde celles qu'on a.
+ */
+async function topUpIdeas(groq: Groq, ideas: Idea[], brief: string): Promise<Idea[]> {
+  const missing = IDEA_COUNT - ideas.length;
+  if (missing <= 0) return ideas;
+  try {
+    const completion = await groq.chat.completions.create({
+      model: MODEL,
+      messages: [
+        { role: "system", content: "Tu es éditeur et professeur d'écriture. Réponds uniquement en JSON valide, en français." },
+        { role: "user", content: `${brief.slice(0, 6000)}
+
+IDÉES DÉJÀ PROPOSÉES (ne pas les reprendre, ni leurs titres) :
+${ideas.map(i => `- ${i.title} (${i.category})`).join("\n")}
+
+Propose EXACTEMENT ${missing} autres idées de livres, différentes des précédentes (angle, forme, public), qui appliquent les mêmes méthodes.
+"category" doit être EXACTEMENT l'une de ces catégories : ${CATEGORIES.join(" | ")}.
+JSON : {"ideas":[{"title":"…","category":"…","concept":"2-3 phrases","methodApplied":"2-3 phrases","inspiredBy":["…"],"twist":"…","chapters":["5 à 8 titres courts"],"audience":"…","potential":"1 phrase"}]}` },
+      ],
+      temperature: 0.9, max_tokens: 5000, response_format: { type: "json_object" },
+    });
+    const extra = parseMethodsIdeas(JSON.parse(extractJson(completion.choices[0].message.content || "{}"))).ideas;
+    const seen = new Set(ideas.map(i => i.title.toLowerCase()));
+    return [...ideas, ...extra.filter(i => !seen.has(i.title.toLowerCase()))].slice(0, IDEA_COUNT);
+  } catch {
+    return ideas;
+  }
+}
+
 export const ideasActions: Record<string, ActionHandler> = {
     // ── MON IDÉE : styles d'écriture, écrivains et œuvres dans cette veine, puis idées de livres ──
   idea_inspiration: async ({ body, groq }) => {
       const userIdea = String(body.idea || "").trim().slice(0, 4000);
       if (userIdea.length < 15) return NextResponse.json({ error: "Écris ton idée en quelques phrases." }, { status: 400 });
       const { newCategory, newAudience } = body;
+      // Livres choisis en plus de l'idée : leurs auteurs font partie des écrivains de référence.
+      const chosen = bookListText(body.books);
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
@@ -84,7 +130,7 @@ export const ideasActions: Record<string, ActionHandler> = {
           { role: "user", content: `IDÉE DE L'AUTEUR :
 ${userIdea}
 ${newCategory ? `\nCatégorie souhaitée : ${String(newCategory).slice(0, 80)}` : ""}${newAudience ? `\nAudience cible : ${String(newAudience).slice(0, 200)}` : ""}
-
+${chosen ? `\nLIVRES CHOISIS PAR L'AUTEUR COMME MODÈLES (leurs auteurs DOIVENT figurer dans "authors" et "methods", avec ces titres) :\n${chosen}\n` : ""}
 1. "styles" : 4 à 6 styles d'écriture qui serviraient le mieux cette idée ; pour chacun, "name", "how" (comment écrire concrètement : narration, phrases, rythme, procédés) et "why" (pourquoi il convient à cette idée).
 2. "authors" : 5 à 8 écrivains réels dont l'œuvre suit cette veine (thème, forme ou ton) ; pour chacun, "name", "works" (2 à 4 titres réels écrits par CET auteur, dans leur langue de publication d'origine, les plus proches de l'idée ; chaque titre sera vérifié dans un catalogue de bibliothèque) et "why" (le lien précis avec l'idée).
 3. "methods" : pour chacun de ces écrivains, sa MÉTHODE D'ÉCRITURE (structure, narration, voix, procédés signature), "confidence" = "connue" ou "déduite".
@@ -114,7 +160,8 @@ JSON :
         // Les méthodes d'écrivains écartés (œuvres introuvables) ne doivent pas inspirer la suite.
         const known = new Set(authors.map(a => a.name.toLowerCase()));
         const methods = verified ? parsedAll.methods.filter(m => known.has(m.author.toLowerCase())) : parsedAll.methods;
-        return NextResponse.json({ styles, authors, authorsVerified: verified, methods, ideas: parsedAll.ideas });
+        const ideas = await topUpIdeas(groq, parsedAll.ideas, `IDÉE DE L'AUTEUR :\n${userIdea}\n\nMÉTHODES : ${methods.map(m => `${m.author} (${m.signature.join(", ")})`).join(" ; ")}`);
+        return NextResponse.json({ styles, authors, authorsVerified: verified, methods, ideas });
       } catch {
         return NextResponse.json({ error: "Réponse illisible renvoyée par l'IA, réessaie." }, { status: 502 });
       }
@@ -200,23 +247,6 @@ Analyse:
   },
 
 
-
-    // ── GHOST BOOK (single chapter, called per chapter) ───────────────────────
-  ghost_book: async ({ body, groq }) => {
-      const { title, category, description, style, chapterTitle, chapterIndex, totalChapters } = body;
-      const completion = await groq.chat.completions.create({
-        model: MODEL,
-        messages: [
-          { role: "system", content: SYSTEM_AUTHOR },
-          { role: "user", content: `Écris le chapitre ${chapterIndex + 1}/${totalChapters} intitulé "${chapterTitle}" du livre "${title}" (${category || "Non-fiction"}).
-Description du livre: ${description || ""}
-Style: ${style || "Motivant et direct"}
-Objectif: 400-600 mots. Prose continue, pas d'astérisques ni de tirets.` },
-        ],
-        temperature: 0.85, max_tokens: 1200,
-      });
-      return NextResponse.json({ content: cleanText(completion.choices[0].message.content || "") });
-  },
 
 
     // ── AUTHOR PERSONA CREATOR ────────────────────────────────────────────────
@@ -377,11 +407,7 @@ Pour chaque produit: revenus estimés, effort (1-5), priorité (Haute/Moyenne/Ba
       const books = (Array.isArray(body.books) ? body.books : []).slice(0, 5) as
         { title?: string; author?: string; category?: string; summary?: string; style?: string }[];
       if (!books.length) return NextResponse.json({ error: "Sélectionne au moins un livre." }, { status: 400 });
-      const bookList = books.map((b, i) => [
-        `${i + 1}. « ${String(b.title || "").slice(0, 200)} »${b.author ? ` — ${String(b.author).slice(0, 120)}` : ""} (${String(b.category || "").slice(0, 120)})`,
-        b.summary ? `   Repères : ${String(b.summary).slice(0, 400)}` : "",
-        b.style ? `   PROFIL STYLISTIQUE MESURÉ SUR LE TEXTE (fais-lui confiance) :\n   ${String(b.style).slice(0, 1500)}` : "",
-      ].filter(Boolean).join("\n")).join("\n\n");
+      const bookList = bookListText(books);
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
@@ -405,8 +431,9 @@ JSON :
       });
       try {
         const parsed = JSON.parse(extractJson(completion.choices[0].message.content || "{}"));
-        const { methods, ideas } = parseMethodsIdeas(parsed);
-        if (!ideas.length) throw new Error("vide");
+        const { methods, ideas: first } = parseMethodsIdeas(parsed);
+        if (!first.length) throw new Error("vide");
+        const ideas = await topUpIdeas(groq, first, `SOURCES :\n${bookList}\n\nMÉTHODES : ${methods.map(m => `${m.author || m.source} (${m.signature.join(", ")})`).join(" ; ")}`);
         return NextResponse.json({ methods, ideas });
       } catch {
         return NextResponse.json({ error: "Réponse illisible renvoyée par l'IA, réessaie." }, { status: 502 });

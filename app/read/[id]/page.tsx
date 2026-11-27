@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, use } from "react";
+import { useState, useEffect, useRef, use } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft, BookOpen, Edit3, Save, CheckCircle,
@@ -65,7 +65,11 @@ export default function ReadPage({ params }: { params: Promise<{ id: string }> }
 
   // Changer de chapitre ou passer en édition arrête la lecture à voix haute.
   const stopReading = reader.stop;
-  useEffect(() => { stopReading(); }, [chapterIdx, editMode, stopReading]);
+  const chainingRef = useRef(false); // fin de chapitre qui enchaîne sur le suivant : la lecture ne doit pas s'arrêter
+  useEffect(() => {
+    if (chainingRef.current) { chainingRef.current = false; return; }
+    stopReading();
+  }, [chapterIdx, editMode, stopReading]);
 
   // Le paragraphe lu reste visible.
   useEffect(() => {
@@ -418,7 +422,9 @@ export default function ReadPage({ params }: { params: Promise<{ id: string }> }
 
         {showListen && chapter && !editMode && (
           <ReadAloudBar reader={reader} voices={voices} paragraphs={paragraphs} lang={readingLang(book.language)}
-            book={book} chapter={chapter} chapterIdx={chapterIdx} onClose={() => setShowListen(false)} />
+            book={book} chapter={chapter} chapterIdx={chapterIdx} onClose={() => setShowListen(false)}
+            nextParagraphs={book.chapters[chapterIdx + 1] ? splitParagraphs(book.chapters[chapterIdx + 1].content) : undefined}
+            onNextChapter={() => { chainingRef.current = true; setChapterIdx(i => Math.min(book.chapters.length - 1, i + 1)); }} />
         )}
         {notice && (
           <div className={`px-6 py-2 text-xs flex items-center justify-between shrink-0 ${notice.startsWith("✓") ? "bg-emerald-500/10 text-emerald-300" : "bg-red-500/10 text-red-300"}`} role="status">

@@ -5,7 +5,7 @@ import {
   Copy, Check, Loader2, RefreshCw, Hash,
   TrendingUp, FileText, BookOpen
 } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
+import { getBooks } from "@/lib/books";
 import { callWrite, errorMessage } from "@/lib/api";
 import RichText from "@/components/RichText";
 import { useBooks } from "@/lib/useBooks";

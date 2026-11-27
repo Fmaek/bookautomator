@@ -5,7 +5,7 @@ import {
   BookOpen, ChevronDown, ChevronUp, Wallet,
   TrendingUp, FileText, ArrowRight, Sparkles, Info
 } from "lucide-react";
-import { getBooks, saveBook, type Book } from "@/lib/books";
+import { getBooks, saveBook } from "@/lib/books";
 import { useBooks } from "@/lib/useBooks";
 
 // ─── Platform definitions ─────────────────────────────────────────────────────

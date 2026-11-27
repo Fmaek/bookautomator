@@ -2,7 +2,7 @@
 import { useState, useEffect } from "react";
 import {
   Lightbulb, Sparkles, Loader2, Copy, BookOpen, Check, X, ChevronRight, Globe, Search, Library, User,
-  PenTool, Feather, ListOrdered, Target, TrendingUp, Shuffle,
+  PenTool, Feather, ListOrdered, Target, TrendingUp, Shuffle, Star,
 } from "lucide-react";
 import { getBooks, type Book } from "@/lib/books";
 import { absorbStyle } from "@/lib/styles";
@@ -14,6 +14,8 @@ import type { BookResult } from "@/app/api/search-books/route";
 
 const MAX_SOURCES = 5;
 const STORE_KEY = "bookautomator_inspire"; // sélection, options et derniers résultats, gardés entre les visites
+const FAV_KEY = "bookautomator_inspire_favorites"; // idées gardées, avec ce qu'il faut pour remplir le Studio plus tard
+const MAX_FAVS = 100;
 
 type SourceTab = "idea" | "world" | "mine";
 /** measured = style mesuré sur le texte réel ; known = méthode décrite à partir de ce qu'on sait de l'auteur. */
@@ -41,6 +43,19 @@ interface Idea {
 interface WritingStyle { name: string; how: string; why: string }
 interface Writer { name: string; works: string[]; why: string }
 interface InspireResult { methods: Method[]; ideas: Idea[]; styles?: WritingStyle[]; authors?: Writer[]; authorsVerified?: boolean; fromIdea?: string }
+/** Idée gardée : l'idée et son contexte (méthodes, styles, idée de départ) pour « Écrire ce livre » plus tard. */
+interface FavIdea { idea: Idea; methods: Method[]; styles?: WritingStyle[]; fromIdea?: string; styleId?: string; savedAt: number }
+interface WriteContext { methods: Method[]; styles?: WritingStyle[]; fromIdea?: string; styleId?: string }
+
+const makeFav = (idea: Idea, ctx: WriteContext): FavIdea => ({ idea, ...ctx, savedAt: Date.now() });
+
+function loadFavs(): FavIdea[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(FAV_KEY) || "[]");
+    return Array.isArray(raw) ? raw.filter(f => f?.idea?.title) : [];
+  } catch { return []; }
+}
+
 interface Stored { selected: SelectedSource[]; result: InspireResult | null; newCategory: string; newAudience: string; myIdea?: string }
 
 function loadStored(): Stored | null {
@@ -79,7 +94,8 @@ export default function InspirePage() {
   const [copied, setCopied] = useState(false);
   const [restored, setRestored] = useState(false);
   const [myIdea, setMyIdea] = useState("");
-  const [writingIdx, setWritingIdx] = useState<number | null>(null);
+  const [writingIdx, setWritingIdx] = useState<string | null>(null); // "r-3" = idée 3 du résultat, "f-0" = idée gardée 0
+  const [favs, setFavs] = useState<FavIdea[]>([]);
 
   // Chargement unique depuis le navigateur (après le rendu serveur).
   useEffect(() => {
@@ -94,6 +110,7 @@ export default function InspirePage() {
       setNewAudience(s.newAudience || "");
       setMyIdea(s.myIdea || "");
     }
+    setFavs(loadFavs());
     setRestored(true);
     /* eslint-enable react-hooks/set-state-in-effect */
   }, []);
@@ -170,7 +187,8 @@ export default function InspirePage() {
     setError("");
     try {
       const data = ideaMode
-        ? await callWrite<InspireResult>({ action: "idea_inspiration", idea: myIdea, newCategory, newAudience })
+        ? await callWrite<InspireResult>({ action: "idea_inspiration", idea: myIdea, newCategory, newAudience,
+          books: selected.map(s => ({ title: s.title, author: s.author, category: s.category, summary: s.summary, style: s.style })) })
         : await callWrite<InspireResult>({
           action: "book_inspiration",
           books: selected.map(s => ({ title: s.title, author: s.author, category: s.category, summary: s.summary, style: s.style })),
@@ -183,14 +201,18 @@ export default function InspirePage() {
   };
 
   // « Écrire ce livre » : l'IA remplit toute la fiche du Studio pour cette idée, puis le Studio s'ouvre pré-rempli.
-  const writeIdea = async (idea: Idea, index: number) => {
-    if (!result || writingIdx !== null) return;
-    setWritingIdx(index);
+  const currentContext = (): WriteContext | null => result && {
+    methods: result.methods, styles: result.styles, fromIdea: result.fromIdea,
+    styleId: selected.find(s => s.styleId)?.styleId,
+  };
+
+  const writeIdea = async (idea: Idea, key: string, ctx: WriteContext | null) => {
+    if (!ctx || writingIdx !== null) return;
+    setWritingIdx(key);
     setError("");
     try {
-      const styleId = result.fromIdea ? undefined : selected.find(s => s.styleId)?.styleId;
       const { prefill } = await callWrite<{ prefill: unknown }>({
-        action: "inspire_studio", idea, methods: result.methods, styles: result.styles, userIdea: result.fromIdea, styleId,
+        action: "inspire_studio", idea, methods: ctx.methods, styles: ctx.styles, userIdea: ctx.fromIdea, styleId: ctx.styleId,
       });
       sessionStorage.setItem(PREFILL_KEY, JSON.stringify(prefill));
       router.push("/studio?prefill=1");
@@ -198,6 +220,17 @@ export default function InspirePage() {
       setError(errorMessage(e));
       setWritingIdx(null);
     }
+  };
+
+  const saveFavs = (next: FavIdea[]) => {
+    setFavs(next);
+    try { localStorage.setItem(FAV_KEY, JSON.stringify(next)); } catch { setError("Stockage du navigateur plein : idée non gardée."); }
+  };
+  const isFav = (idea: Idea) => favs.some(f => f.idea.title === idea.title);
+  const toggleFav = (idea: Idea) => {
+    const ctx = currentContext();
+    if (isFav(idea)) saveFavs(favs.filter(f => f.idea.title !== idea.title));
+    else if (ctx) saveFavs([makeFav(idea, ctx), ...favs].slice(0, MAX_FAVS));
   };
 
   const copy = () => {
@@ -242,6 +275,9 @@ export default function InspirePage() {
                 placeholder="Ex : une famille de pêcheurs de Saint-Louis du Sénégal voit la mer avaler son quartier ; la fille aînée décide de raconter l'histoire de chaque maison avant qu'elle disparaisse…"
                 className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-3 text-white text-sm placeholder-white/25 focus:outline-none focus:border-amber-500/50 resize-y" />
               <p className="text-white/30 text-xs">L&apos;IA propose les styles d&apos;écriture qui la servent, les écrivains et les œuvres dans cette veine, puis 10 idées de livres prêtes pour le Studio.</p>
+              <p className="text-white/30 text-xs">{selected.length
+                ? `Tes ${selected.length} livre(s) choisi(s) servent aussi de modèles : leurs auteurs font partie des écrivains de référence.`
+                : "Tu peux aussi choisir jusqu'à 5 livres modèles dans « Livres du monde » ou « Mes livres » : ton idée sera écrite à leur manière."}</p>
             </div>
           )}
 
@@ -338,7 +374,7 @@ export default function InspirePage() {
             </div>
           )}
 
-          {!ideaMode && selected.length > 0 && (
+          {selected.length > 0 && (
             <div className="bg-amber-500/[0.06] border border-amber-500/15 rounded-2xl p-4 space-y-2">
               <div className="flex items-center justify-between">
                 <p className="text-amber-300 text-xs font-medium">{selected.length}/{MAX_SOURCES} sources · gardées même si tu quittes la page</p>
@@ -382,6 +418,26 @@ export default function InspirePage() {
 
         {/* ── Résultats ── */}
         <div className="space-y-4 min-w-0">
+          {favs.length > 0 && (
+            <details className={`${card} p-4`} open={!result}>
+              <summary className="text-white font-semibold text-sm cursor-pointer flex items-center gap-2"><Star size={14} className="text-amber-300 fill-amber-300" /> Idées gardées ({favs.length})</summary>
+              <ul className="mt-3 space-y-2">
+                {favs.map((f, k) => (
+                  <li key={`${f.idea.title}-${f.savedAt}`} className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-black/20 px-3 py-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-white text-sm font-medium truncate">{f.idea.title}</p>
+                      <p className="text-white/35 text-xs truncate">{f.idea.category} · gardée le {new Date(f.savedAt).toLocaleDateString("fr-FR")}{f.fromIdea ? " · depuis ton idée" : ""}</p>
+                    </div>
+                    <button onClick={() => writeIdea(f.idea, `f-${k}`, f)} disabled={writingIdx !== null}
+                      className="flex items-center gap-1.5 px-3 py-1.5 bg-purple-500/20 border border-purple-500/30 hover:bg-purple-500/30 disabled:opacity-50 text-purple-200 rounded-lg text-xs">
+                      {writingIdx === `f-${k}` ? <><Loader2 size={12} className="animate-spin" /> Remplissage…</> : <><BookOpen size={12} /> Écrire ce livre</>}
+                    </button>
+                    <button onClick={() => saveFavs(favs.filter((_, j) => j !== k))} aria-label={`Retirer ${f.idea.title} des idées gardées`} className="p-1.5 text-white/30 hover:text-red-300"><X size={12} /></button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {!result ? (
             <div className={`${card} flex flex-col items-center justify-center py-20 px-6 text-center`}>
               <Lightbulb size={52} className="text-white/10 mb-4" />
@@ -463,10 +519,16 @@ export default function InspirePage() {
                       <p className="text-white/30 text-xs">Idée {i + 1}{idea.category ? ` · ${idea.category}` : ""}</p>
                       <h3 className="text-white text-lg font-bold leading-snug">{idea.title}</h3>
                     </div>
-                    <button onClick={() => writeIdea(idea, i)} disabled={writingIdx !== null}
-                      className="flex items-center gap-1.5 px-3 py-2 bg-purple-500/20 border border-purple-500/30 hover:bg-purple-500/30 disabled:opacity-50 text-purple-200 rounded-xl text-xs font-medium shrink-0">
-                      {writingIdx === i ? <><Loader2 size={12} className="animate-spin" /> Remplissage du Studio…</> : <><BookOpen size={12} /> Écrire ce livre <ChevronRight size={12} /></>}
+                    <div className="flex gap-2 shrink-0">
+                    <button onClick={() => toggleFav(idea)} aria-pressed={isFav(idea)} title={isFav(idea) ? "Retirer des idées gardées" : "Garder cette idée pour plus tard"}
+                      className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border ${isFav(idea) ? "bg-amber-500/20 border-amber-500/40 text-amber-200" : "bg-white/5 border-white/10 text-white/60 hover:text-white"}`}>
+                      <Star size={12} className={isFav(idea) ? "fill-amber-300 text-amber-300" : ""} /> {isFav(idea) ? "Gardée" : "Garder"}
                     </button>
+                    <button onClick={() => writeIdea(idea, `r-${i}`, currentContext())} disabled={writingIdx !== null}
+                      className="flex items-center gap-1.5 px-3 py-2 bg-purple-500/20 border border-purple-500/30 hover:bg-purple-500/30 disabled:opacity-50 text-purple-200 rounded-xl text-xs font-medium shrink-0">
+                      {writingIdx === `r-${i}` ? <><Loader2 size={12} className="animate-spin" /> Remplissage du Studio…</> : <><BookOpen size={12} /> Écrire ce livre <ChevronRight size={12} /></>}
+                    </button>
+                    </div>
                   </div>
                   <p className="text-white/70 text-sm leading-relaxed">{idea.concept}</p>
                   {idea.methodApplied && (

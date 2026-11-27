@@ -35,3 +35,15 @@ test("fusion : ajoute les absents, garde la version la plus récente", () => {
   const titles = Object.fromEntries((items as { id: string; title: string }[]).map(x => [x.id, x.title]));
   assert.deepEqual(titles, { a: "local récent", b: "fichier récent", c: "c" });
 });
+
+test("illustrations : gardées seulement si rattachées à un livre et en image valide", () => {
+  const img = "data:image/png;base64,iVBORw0KGgo=";
+  const raw = JSON.stringify(makeBackup([book("a", "2026-01-01")], [], new Date(), [
+    { bookId: "a", index: 0, dataUrl: img },
+    { bookId: "inconnu", index: 0, dataUrl: img },
+    { bookId: "a", index: 1, dataUrl: "javascript:alert(1)" },
+    { bookId: "a", index: -1, dataUrl: img },
+  ]));
+  assert.deepEqual(parseBackup(raw).illustrations, [{ bookId: "a", index: 0, dataUrl: img }]);
+  assert.deepEqual(parseBackup(JSON.stringify(makeBackup([book("a", "x")], []))).illustrations, []);
+});

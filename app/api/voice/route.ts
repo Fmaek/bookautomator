@@ -3,6 +3,7 @@ import { Agent, fetch as undiciFetch } from "undici";
 import { VOICESTUDIO, VOICE_ID, activeEngine, engineFor } from "@/lib/voiceStudio";
 import { synthCloneHF } from "@/lib/hfVoice";
 import { isWav } from "@/lib/wav";
+import { pronounce } from "@/lib/pronunciationStore";
 
 // VoiceStudio tourne en local ; sur CPU un morceau de texte peut prendre plusieurs minutes.
 export const maxDuration = 900;
@@ -65,9 +66,10 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ ok: false, error: "Corps JSON invalide" }, { status: 400 });
   }
-  const text = typeof body.text === "string" ? body.text.trim() : "";
-  if (!text || text.length > MAX_CHARS)
+  const raw = typeof body.text === "string" ? body.text.trim() : "";
+  if (!raw || raw.length > MAX_CHARS)
     return NextResponse.json({ ok: false, error: `Texte vide ou trop long (max ${MAX_CHARS} caractères)` }, { status: 400 });
+  const text = await pronounce(raw); // dictionnaire de prononciation (noms propres…)
   const voice = typeof body.voice === "string" && VOICE_ID.test(body.voice) ? body.voice : "alloy";
   const speed = Math.min(2, Math.max(0.5, Number(body.speed) || 1));
   const language = typeof body.language === "string" && LANGUAGE.test(body.language) ? body.language : "fr";

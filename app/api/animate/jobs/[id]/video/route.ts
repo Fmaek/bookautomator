@@ -1,5 +1,5 @@
-import { createReadStream, promises as fs } from "node:fs";
-import { Readable } from "node:stream";
+import { fileStream } from "@/lib/fileStream";
+import { promises as fs } from "node:fs";
 import { NextRequest, NextResponse } from "next/server";
 import { finalVideo, findAnimateJob } from "../../../queue";
 
@@ -23,12 +23,12 @@ export async function GET(req: NextRequest, ctx: RouteContext<"/api/animate/jobs
     const start = range[1] ? Number(range[1]) : 0;
     const end = range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
     if (start >= size || start > end) return new NextResponse(null, { status: 416, headers: { "Content-Range": `bytes */${size}` } });
-    const stream = Readable.toWeb(createReadStream(file, { start, end })) as ReadableStream;
+    const stream = fileStream(file, { start, end });
     return new NextResponse(stream, { status: 206, headers: { ...headers, "Content-Length": String(end - start + 1), "Content-Range": `bytes ${start}-${end}/${size}` } });
   }
   if (req.nextUrl.searchParams.get("download") === "1") {
     const name = `${job.bookTitle || "livre"} - ${job.chapterIndex + 1}. ${job.chapterTitle}.mp4`;
     headers["Content-Disposition"] = `attachment; filename="livre-anime.mp4"; filename*=UTF-8''${encodeURIComponent(name)}`;
   }
-  return new NextResponse(Readable.toWeb(createReadStream(file)) as ReadableStream, { headers });
+  return new NextResponse(fileStream(file), { headers });
 }

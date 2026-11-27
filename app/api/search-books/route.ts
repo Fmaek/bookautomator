@@ -15,6 +15,7 @@ export interface BookResult {
   downloadLinks: { format: string; url: string; label: string }[];
   readUrl?: string;
   isPublicDomain: boolean;
+  rightsNote?: string; // pourquoi ce statut de droits (date, scan public, licence…)
   language: string;
 }
 
@@ -62,6 +63,7 @@ async function searchOpenLibrary(query: string, type: "author" | "title" | "subj
       readUrl: doc.has_fulltext && doc.ia?.length ? `https://archive.org/details/${doc.ia[0]}` : `https://openlibrary.org${key}`,
       styleSourceId: publicScan ? `ia:${doc.ia[0]}` : undefined,
       isPublicDomain,
+      rightsNote: publicScan ? "Scan public sur Internet Archive" : isPublicDomain ? `Publié en ${year} : domaine public aux États-Unis (avant 1928)` : "Œuvre protégée : lecture ou prêt seulement",
       language: langs.includes("fre") || langs.includes("fra") ? "fr" : langs[0] || "?",
     });
   }
@@ -97,6 +99,7 @@ async function searchGutenberg(query: string, type: "author" | "title" | "subjec
       ],
       readUrl: `https://archive.org/details/${id}`,
       isPublicDomain: true,
+      rightsNote: "Projet Gutenberg : domaine public aux États-Unis",
       language: asList(d.language)[0] || "?",
     };
   });
@@ -136,6 +139,10 @@ async function searchArchive(query: string, type: "author" | "title" | "subject"
       ],
       readUrl: `https://archive.org/details/${id}`,
       isPublicDomain,
+      rightsNote: year !== null && year < PUBLIC_DOMAIN_YEAR ? `Publié en ${year} (avant ${PUBLIC_DOMAIN_YEAR})`
+        : /creativecommons/.test(license) ? "Licence Creative Commons : respecte ses conditions"
+        : /publicdomain/.test(license) ? "Déclaré domaine public par Internet Archive"
+        : "Accès libre sur Internet Archive, droits non vérifiés",
       language: asList(d.language)[0] || "?",
       styleSourceId: isPublicDomain ? `ia:${id}` : undefined,
     };
@@ -171,6 +178,7 @@ async function searchWikisource(query: string, lang: "fr" | "en"): Promise<BookR
         ],
         readUrl: `https://${lang}.wikisource.org/wiki/${page}`,
         isPublicDomain: true,
+        rightsNote: "Wikisource : texte du domaine public ou sous licence libre",
         language: lang,
       };
     });

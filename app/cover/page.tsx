@@ -2,7 +2,7 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import QRCode from "qrcode";
 import { Download, Wand2, Layout, RefreshCw, Palette, Sparkles, BookOpen, Check, Grid3x3, QrCode } from "lucide-react";
-import { getBooks, saveBook, type Book } from "@/lib/books";
+import { getBooks, saveBook } from "@/lib/books";
 import { useBooks } from "@/lib/useBooks";
 
 const TEMPLATES = [

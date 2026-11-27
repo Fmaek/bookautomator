@@ -2,13 +2,13 @@
 import { useState, useRef } from "react";
 import {
   Library, BookOpen, Plus, Search, Edit3, Trash2, Send,
-  TrendingUp, Eye, Tag, Upload, X, FileText, Mic, Download, RotateCcw, ShieldCheck
+  TrendingUp, Eye, Tag, Upload, X, FileText, Mic, Download, RotateCcw, ShieldCheck, PenLine
 } from "lucide-react";
 import Link from "next/link";
-import { getBooks, deleteBook, saveBook, saveAllBooks, newBook, type Book } from "@/lib/books";
+import { getBooks, deleteBook, saveBook, saveAllBooks, newBook } from "@/lib/books";
 import { getSavedStyles, saveAllStyles } from "@/lib/styles";
-import { deleteBookIllustrations } from "@/lib/illustrations";
-import { makeBackup, parseBackup, mergeById } from "@/lib/backup";
+import { blobToDataUrl, deleteBookIllustrations, getBookIllustrations, getIllustration, saveIllustration } from "@/lib/illustrations";
+import { makeBackup, parseBackup, mergeById, type BackupIllustration } from "@/lib/backup";
 import { useBooks } from "@/lib/useBooks";
 
 const STATUS_STYLES: Record<string, string> = {
@@ -41,15 +41,26 @@ export default function LibraryPage() {
 
 
   /** Télécharge toute la bibliothèque (livres + styles) : la seule copie hors du navigateur. */
-  const exportLibrary = () => {
-    const backup = makeBackup(getBooks(), getSavedStyles());
+  const exportLibrary = async () => {
+    setBackupMsg("Préparation de la sauvegarde (illustrations comprises)…");
+    const allBooks = getBooks();
+    // Les illustrations vivent à part (stockage d'images du navigateur) : on les joint en data URL.
+    const illustrations: BackupIllustration[] = [];
+    for (const b of allBooks) {
+      const blobs = await getBookIllustrations(b.id, b.chapters.length).catch(() => []);
+      for (const [index, blob] of blobs.entries()) {
+        const dataUrl = blob ? await blobToDataUrl(blob) : null;
+        if (dataUrl) illustrations.push({ bookId: b.id, index, dataUrl });
+      }
+    }
+    const backup = makeBackup(allBooks, getSavedStyles(), new Date(), illustrations);
     const url = URL.createObjectURL(new Blob([JSON.stringify(backup)], { type: "application/json" }));
     const a = document.createElement("a");
     a.href = url;
     a.download = `bookautomator-sauvegarde-${backup.exportedAt.slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    setBackupMsg(`✓ Sauvegarde téléchargée (${backup.books.length} livre(s), ${backup.styles.length} style(s)).`);
+    setBackupMsg(`✓ Sauvegarde téléchargée (${backup.books.length} livre(s), ${backup.styles.length} style(s), ${illustrations.length} illustration(s)).`);
   };
 
   /** Restaure une sauvegarde en fusionnant : rien n'est perdu, la version la plus récente gagne. */
@@ -63,7 +74,14 @@ export default function LibraryPage() {
       const styles = mergeById(getSavedStyles(), backup.styles, s => s.createdAt || "");
       saveAllBooks(books.items);
       saveAllStyles(styles.items);
-      setBackupMsg(`✓ Restauré : ${books.added} livre(s) ajouté(s), ${books.updated} mis à jour, ${styles.added} style(s) ajouté(s).`);
+      // Illustrations : seulement là où il n'y en a pas déjà (une image existante n'est jamais écrasée).
+      let images = 0;
+      for (const ill of backup.illustrations ?? []) {
+        if (await getIllustration(ill.bookId, ill.index).catch(() => null)) continue;
+        const blob = await fetch(ill.dataUrl).then(r => r.blob()).catch(() => null);
+        if (blob && await saveIllustration(ill.bookId, ill.index, blob)) images++;
+      }
+      setBackupMsg(`✓ Restauré : ${books.added} livre(s) ajouté(s), ${books.updated} mis à jour, ${styles.added} style(s) ajouté(s), ${images} illustration(s).`);
     } catch (err) {
       setBackupMsg(err instanceof Error ? err.message : "Restauration impossible.");
     }
@@ -322,6 +340,12 @@ export default function LibraryPage() {
                       <Link href={`/read/${book.id}?edit=1`} className="p-1.5 hover:bg-white/10 rounded-lg transition-colors" title="Modifier l'œuvre (chapitres, titre, personnages…)" aria-label={`Modifier ${book.title}`}>
                         <Edit3 size={13} className="text-white/40" />
                       </Link>
+                      {book.chapters.some(c => !c.content.trim()) && (
+                        <Link href={`/studio?bookId=${book.id}`} className="p-1.5 hover:bg-purple-500/20 rounded-lg transition-colors"
+                          title={`Écrire les chapitres manquants (${book.chapters.filter(c => !c.content.trim()).length})`} aria-label={`Écrire les chapitres manquants de ${book.title}`}>
+                          <PenLine size={13} className="text-purple-300" />
+                        </Link>
+                      )}
                       <Link href={`/studio?bookId=${book.id}&check=coherence`} className="p-1.5 hover:bg-white/10 rounded-lg transition-colors" title="Vérifier la cohérence et les doublons" aria-label={`Vérifier ${book.title}`}>
                         <ShieldCheck size={13} className="text-white/40" />
                       </Link>

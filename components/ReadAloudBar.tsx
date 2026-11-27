@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Play, Pause, Square, Loader2, X } from "lucide-react";
 import type { useReadAloud } from "@/lib/useReadAloud";
+import type { PronRule } from "@/lib/pronunciation";
 import {
   fetchStudioVoices, fetchJobs, queueChapterJob, jobForChapter, jobAudioUrl, isActiveJob, JOB_POLL_MS,
   type StudioVoice, type BgJob,
@@ -11,9 +12,18 @@ import {
 
 type Reader = ReturnType<typeof useReadAloud>;
 const VOICE_KEY = "bookautomator_reader_voice"; // dernière voix VoiceStudio choisie dans la liseuse
+const PAUSE_KEY = "bookautomator_reader_pause";
+const AUTONEXT_KEY = "bookautomator_reader_autonext";
+const PAUSES = [[0, "aucune"], [400, "courte"], [800, "moyenne"], [1500, "longue"]] as const;
 
 function savedVoice(): string {
   try { return localStorage.getItem(VOICE_KEY) || ""; } catch { return ""; }
+}
+function savedPref(key: string, fallback: string): string {
+  try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
+}
+function savePref(key: string, value: string) {
+  try { localStorage.setItem(key, value); } catch { /* préférence non mémorisée */ }
 }
 type Engine = "browser" | "voicestudio";
 
@@ -26,9 +36,19 @@ interface Props {
   chapter: { title: string; content: string };
   chapterIdx: number;
   onClose: () => void;
+  /** Chapitre suivant : son début est préparé pendant la fin de celui-ci, et la lecture peut enchaîner. */
+  nextParagraphs?: string[];
+  onNextChapter?: () => void;
 }
 
-export default function ReadAloudBar({ reader, voices, paragraphs, lang, book, chapter, chapterIdx, onClose }: Props) {
+export default function ReadAloudBar({ reader, voices, paragraphs, lang, book, chapter, chapterIdx, onClose, nextParagraphs, onNextChapter }: Props) {
+  const [pauseMs, setPauseMs] = useState(() => Number(savedPref(PAUSE_KEY, "400")) || 0);
+  const [autoNext, setAutoNext] = useState(() => savedPref(AUTONEXT_KEY, "1") === "1");
+  const [rules, setRules] = useState<PronRule[]>([]);
+  const [showPron, setShowPron] = useState(false);
+  const [draft, setDraft] = useState<PronRule[]>([]);
+  const [pronMsg, setPronMsg] = useState("");
+  const continueNext = useRef(false); // fin de chapitre atteinte : relancer la lecture sur le suivant
   const [engine, setEngine] = useState<Engine>("voicestudio");
   const [rate, setRate] = useState(1);
   const [voiceName, setVoiceName] = useState("");
@@ -69,8 +89,39 @@ export default function ReadAloudBar({ reader, voices, paragraphs, lang, book, c
 
   useEffect(() => { if (audioRef.current) audioRef.current.playbackRate = rate; }, [rate, job?.id]);
 
+  // Dictionnaire de prononciation (partagé avec la voix off et le livre animé, côté serveur).
+  useEffect(() => {
+    fetch("/api/pronunciations", { cache: "no-store" }).then(r => r.json())
+      .then(d => { if (d.ok) setRules(d.rules); }).catch(() => {});
+  }, []);
+
+  const chain = autoNext && onNextChapter && nextParagraphs?.length;
   const start = (from = 0, r = rate, name = voiceName) =>
-    reader.speak(paragraphs, { lang, voiceName: name, rate: r, startAt: from, studioVoice: engine === "voicestudio" ? studioVoice : undefined });
+    reader.speak(paragraphs, {
+      lang, voiceName: name, rate: r, startAt: from, studioVoice: engine === "voicestudio" ? studioVoice : undefined,
+      pauseMs, rules, next: chain ? nextParagraphs : undefined,
+      onFinish: chain ? () => { continueNext.current = true; onNextChapter!(); } : undefined,
+    });
+
+  // Chapitre suivant affiché après une fin de lecture : on enchaîne (son début est déjà prêt).
+  useEffect(() => {
+    if (!continueNext.current) return;
+    continueNext.current = false;
+    start(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- relance seulement quand le chapitre change
+  }, [chapterIdx]);
+
+  const savePron = async () => {
+    setPronMsg("");
+    try {
+      const res = await fetch("/api/pronunciations", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rules: draft }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.ok) throw new Error(d.error || `HTTP ${res.status}`);
+      setRules(d.rules);
+      setDraft(d.rules);
+      setPronMsg(`✓ ${d.rules.length} mot(s) enregistré(s), pour toutes les voix.`);
+    } catch (e) { setPronMsg(e instanceof Error ? e.message : "Enregistrement impossible"); }
+  };
 
   // Changer la vitesse ou la voix en pleine lecture : on reprend au paragraphe en cours.
   const restartIfPlaying = (r: number, name: string) => {
@@ -174,9 +225,45 @@ export default function ReadAloudBar({ reader, voices, paragraphs, lang, book, c
           onChange={e => { const r = Number(e.target.value); setRate(r); if (engine === "browser") restartIfPlaying(r, voiceName); else reader.setStudioRate(r); }}
           className="w-24 accent-purple-500" />
       </label>
+      <label className="flex items-center gap-1.5 text-white/50">
+        Pause entre paragraphes
+        <select value={pauseMs} onChange={e => { const v = Number(e.target.value); setPauseMs(v); savePref(PAUSE_KEY, String(v)); }} className={field} aria-label="Pause entre paragraphes">
+          {PAUSES.map(([ms, label]) => <option key={ms} value={ms}>{label}</option>)}
+        </select>
+      </label>
+      {onNextChapter && nextParagraphs?.length ? (
+        <label className="flex items-center gap-1.5 text-white/50 cursor-pointer">
+          <input type="checkbox" checked={autoNext} onChange={e => { setAutoNext(e.target.checked); savePref(AUTONEXT_KEY, e.target.checked ? "1" : "0"); }} className="accent-purple-500" />
+          Enchaîner le chapitre suivant
+        </label>
+      ) : null}
+      <button onClick={() => { setDraft(rules.length ? rules : [{ from: "", to: "" }]); setPronMsg(""); setShowPron(v => !v); }} aria-expanded={showPron}
+        className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/60" title="Corriger la façon dont les voix lisent un mot ou un nom">
+        Prononciation{rules.length ? ` (${rules.length})` : ""}
+      </button>
       <button onClick={() => { reader.stop(); onClose(); }} className="p-1 hover:bg-white/10 rounded" aria-label="Fermer la lecture à voix haute">
         <X size={13} className="text-white/40" />
       </button>
+      {showPron && (
+        <div className="w-full p-3 rounded-xl border border-white/10 bg-black/20 space-y-2" role="group" aria-label="Dictionnaire de prononciation">
+          <p className="text-white/45">Écris le mot tel qu&apos;il est dans le livre, puis comme il doit se dire (ex. « Ndèye » → « N-dèye »). Vaut pour toutes les voix, la voix off et le livre animé.</p>
+          {draft.map((r, i) => (
+            <div key={i} className="flex items-center gap-2">
+              <input value={r.from} onChange={e => setDraft(d => d.map((x, j) => (j === i ? { ...x, from: e.target.value } : x)))}
+                placeholder="Mot écrit" aria-label={`Mot écrit ${i + 1}`} className={`${field} flex-1`} />
+              <span className="text-white/30">→</span>
+              <input value={r.to} onChange={e => setDraft(d => d.map((x, j) => (j === i ? { ...x, to: e.target.value } : x)))}
+                placeholder="Se prononce" aria-label={`Prononciation ${i + 1}`} className={`${field} flex-1`} />
+              <button onClick={() => setDraft(d => d.filter((_, j) => j !== i))} aria-label={`Retirer le mot ${i + 1}`} className="p-1 text-white/30 hover:text-red-300"><X size={12} /></button>
+            </div>
+          ))}
+          <div className="flex items-center gap-2">
+            <button onClick={() => setDraft(d => [...d, { from: "", to: "" }])} className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-white/60">+ Ajouter un mot</button>
+            <button onClick={savePron} className="px-3 py-1 rounded-lg bg-purple-500 hover:bg-purple-600 text-white font-medium">Enregistrer</button>
+            {pronMsg && <span className={pronMsg.startsWith("✓") ? "text-emerald-400" : "text-red-300"}>{pronMsg}</span>}
+          </div>
+        </div>
+      )}
       {reader.error && <p className="w-full text-red-300">{reader.error}</p>}
       {msg && <p className={`w-full ${msg.startsWith("✓") ? "text-emerald-400" : "text-red-300"}`}>{msg}</p>}
     </div>

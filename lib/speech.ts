@@ -4,11 +4,13 @@
 import { Agent, fetch as undiciFetch } from "undici";
 import { VOICESTUDIO, CLONE_SETTINGS, engineFor } from "./voiceStudio";
 import { synthCloneHF } from "./hfVoice";
+import { pronounce } from "./pronunciationStore";
 
 // Sur CPU, un morceau peut prendre plusieurs minutes avant les premiers octets.
 const SLOW_SYNTHESIS = new Agent({ headersTimeout: 15 * 60_000, bodyTimeout: 15 * 60_000 });
 
-export async function speakMp3(text: string, voice: string, language: string, speed: number, signal: AbortSignal): Promise<Buffer> {
+export async function speakMp3(raw: string, voice: string, language: string, speed: number, signal: AbortSignal): Promise<Buffer> {
+  const text = await pronounce(raw); // dictionnaire de prononciation (noms propres…)
   const engine = await engineFor(voice);
   if (engine) {
     try {

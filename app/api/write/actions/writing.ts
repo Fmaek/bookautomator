@@ -237,18 +237,21 @@ JSON : {"pieces": [{"kind": "${wanted[0]}", "content": "…"}]}` },
       // Problèmes déjà corrigés par l'auteur : ne pas les signaler de nouveau.
       const resolved = (Array.isArray(body.resolved) ? body.resolved : [])
         .filter((r: unknown): r is string => typeof r === "string").slice(-40).map((r: string) => `- ${r.slice(0, 300)}`).join("\n");
+      // focus = un chapitre qui vient d'être écrit : on le vérifie en entier contre la mémoire des précédents (appel léger).
+      const focus = Number(body.focus);
+      const focused = Number.isInteger(focus) && focus >= 1 && focus <= list.length;
       // Assez de texte par chapitre pour voir les contradictions (noms, faits, chronologie), budget total borné.
       const perChapter = Math.max(400, Math.floor(14000 / Math.max(list.length, 1)));
-      const chapterTexts = list
-        .map((c, i) => `Ch.${i + 1} "${c.title}":\n${String(c.content || "").substring(0, perChapter)}`)
-        .join("\n\n");
+      const chapterTexts = focused
+        ? `CE QUI PRÉCÈDE (mémoire de l'histoire) :\n${String(body.memory || "(début du livre)").slice(0, 6000)}\n\nCHAPITRE ${focus} À VÉRIFIER, "${list[focus - 1].title}" :\n${String(list[focus - 1].content || "").slice(0, 12000)}`
+        : list.map((c, i) => `Ch.${i + 1} "${c.title}":\n${String(c.content || "").substring(0, perChapter)}`).join("\n\n");
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
           { role: "system", content: "Tu es un éditeur professionnel spécialisé dans la cohérence et la continuité des manuscrits. Réponds uniquement en JSON valide." },
           { role: "user", content: `Vérifie la cohérence du livre "${bookTitle}".
 
-TEXTE (début de chaque chapitre) :
+TEXTE :
 ${chapterTexts}
 
 Repère les problèmes concrets : contradictions (noms, âges, lieux, faits, chronologie), personnages qui changent sans raison, répétitions d'idées ou de scènes, changements de ton injustifiés, chapitres hors sujet ou sous-développés, enchaînements illogiques.
@@ -256,7 +259,9 @@ Pour chaque problème, donne un correctif précis et applicable en réécrivant 
 ${resolved ? `\nDÉJÀ CORRIGÉS PAR L'AUTEUR — NE LES SIGNALE PLUS, même reformulés :\n${resolved}\n` : ""}
 JSON :
 {"score": 7, "summary": "bilan en 2 phrases", "issues": [{"chapter": 3, "type": "contradiction|personnage|répétition|ton|structure", "problem": "ce qui ne va pas, avec la citation courte", "fix": "la correction précise à appliquer"}]}
-"chapter" = numéro du chapitre à corriger (null si le problème concerne tout le livre). 10 problèmes maximum, les plus importants d'abord.` },
+${focused
+  ? `Signale SEULEMENT les problèmes du chapitre ${focus} (contradictions avec ce qui précède, répétitions, incohérences internes) ; "chapter" = ${focus}. 5 problèmes maximum, rien d'inventé : si tout est cohérent, "issues" est vide.`
+  : `"chapter" = numéro du chapitre à corriger (null si le problème concerne tout le livre). 10 problèmes maximum, les plus importants d'abord.`}` },
         ],
         temperature: 0.3, max_tokens: 2500, response_format: { type: "json_object" },
       });
@@ -301,7 +306,8 @@ ${list.map((f: string, i: number) => `${i + 1}. ${f.slice(0, 1000)}`).join("\n")
 PARAGRAPHES DU CHAPITRE :
 ${shown.map((p, i) => `[${i + 1}] ${p}`).join("\n\n")}
 
-Applique CHAQUE correctif en modifiant les paragraphes concernés (même style, même voix). Ne touche à aucun autre paragraphe.${insist ? "\nATTENTION : ta réponse précédente ne modifiait rien. Chaque correctif DOIT changer au moins un paragraphe." : ""}
+Applique CHAQUE correctif en modifiant les paragraphes concernés (même style, même voix). Ne touche à aucun autre paragraphe.
+Dans un paragraphe modifié, change le MINIMUM : garde chaque phrase intacte sauf ce que le correctif exige, et n'ajoute aucune phrase, image ou description qui ne sert pas la correction.${insist ? "\nATTENTION : ta réponse précédente ne modifiait rien. Chaque correctif DOIT changer au moins un paragraphe." : ""}
 JSON : {"edits":[{"p": 3, "text": "nouveau texte complet du paragraphe 3"}]}  — "text": "" pour supprimer un paragraphe.` },
           ],
           temperature: insist ? 0.6 : 0.3, max_tokens: 4000, response_format: { type: "json_object" },

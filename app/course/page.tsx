@@ -1,7 +1,6 @@
 ﻿"use client";
 import { useState } from "react";
 import { GraduationCap, Sparkles, Loader2, Copy, Download } from "lucide-react";
-import { type Book } from "@/lib/books";
 import { callWrite, errorMessage } from "@/lib/api";
 import RichText from "@/components/RichText";
 import { useBooks } from "@/lib/useBooks";

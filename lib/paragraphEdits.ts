@@ -20,3 +20,32 @@ export function applyParagraphEdits(content: string, edits: ParagraphEdit[]): { 
   }
   return { content: next.filter((p): p is string => p !== null).join("\n\n"), changed };
 }
+
+export interface ParagraphChange { before: string | null; after: string | null } // null = paragraphe ajouté / supprimé
+
+/**
+ * Paragraphes qui diffèrent entre deux versions d'un chapitre (alignement par plus longue suite commune),
+ * pour afficher un avant/après lisible. Un paragraphe réécrit apparaît comme une paire avant → après.
+ */
+export function paragraphDiff(beforeText: string, afterText: string): ParagraphChange[] {
+  const a = splitChapter(beforeText), b = splitChapter(afterText);
+  const lcs = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--)
+      lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+  const out: ParagraphChange[] = [];
+  let i = 0, j = 0;
+  const removed: string[] = [], added: string[] = [];
+  const flush = () => {
+    // Réécriture = suppression + ajout au même endroit : on les présente par paires.
+    for (let k = 0; k < Math.max(removed.length, added.length); k++) out.push({ before: removed[k] ?? null, after: added[k] ?? null });
+    removed.length = 0; added.length = 0;
+  };
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) { flush(); i++; j++; }
+    else if (j < b.length && (i >= a.length || lcs[i][j + 1] >= lcs[i + 1][j])) added.push(b[j++]);
+    else removed.push(a[i++]);
+  }
+  flush();
+  return out;
+}

@@ -6,12 +6,15 @@ import { Clapperboard, Loader2, Sparkles, Trash2, Download, RotateCcw, X, Film }
 import { useBooks } from "@/lib/useBooks";
 import { callWrite, errorMessage } from "@/lib/api";
 import { fetchStudioVoices, type StudioVoice } from "@/lib/voiceClient";
-import { CAMERAS, type Camera, type Scene, type VideoFormat } from "@/lib/animation";
+import { CAMERAS, MUSICS, type Camera, type Music, type Scene, type VideoFormat } from "@/lib/animation";
 
 interface JobView {
   id: string; bookId: string; chapterIndex: number; chapterTitle: string; format: VideoFormat;
   status: "queued" | "running" | "done" | "error" | "cancelled"; done: number; total: number; step: string; error?: string; createdAt: number;
+  fallbackImages?: number[];
 }
+
+const MUSIC_LABEL: Record<Music, string> = { none: "aucune", calm: "calme", warm: "chaleureuse", tense: "tendue" };
 
 const CAMERA_LABEL: Record<Camera, string> = { "zoom-in": "Zoom avant", "zoom-out": "Zoom arrière", "pan-left": "Travelling gauche", "pan-right": "Travelling droite" };
 const POLL_MS = 4000;
@@ -25,6 +28,8 @@ export default function AnimatePage() {
   const [progress, setProgress] = useState("");
   const [format, setFormat] = useState<VideoFormat>("16:9");
   const [subtitles, setSubtitles] = useState(true);
+  const [music, setMusic] = useState<Music>("calm");
+  const [bookFilm, setBookFilm] = useState<{ state: "idle" | "building" | "ready" | "error"; msg?: string; stamp?: number }>({ state: "idle" });
   const [voices, setVoices] = useState<StudioVoice[] | null>(null);
   const [voice, setVoice] = useState("");
   const [scenes, setScenes] = useState<Scene[]>([]);
@@ -69,7 +74,7 @@ export default function AnimatePage() {
     const res = await fetch("/api/animate/jobs", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ bookId: book.id, bookTitle: book.title, chapterIndex: index, chapterTitle: title,
-        format, voice, language: "fr", subtitles, scenes: list }),
+        format, voice, language: "fr", subtitles, music, scenes: list }),
     });
     const d = await res.json().catch(() => ({}));
     if (!res.ok || !d.ok) throw new Error(d.error || `HTTP ${res.status}`);
@@ -111,6 +116,19 @@ export default function AnimatePage() {
       await refresh();
     } catch (e) { setError(e instanceof Error ? e.message : "Lancement impossible"); }
     setStarting(false);
+  };
+
+  const assembleBook = async () => {
+    if (!book) return;
+    setBookFilm({ state: "building" });
+    try {
+      const res = await fetch("/api/animate/book", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bookId: book.id, format }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.ok) throw new Error(d.error || `HTTP ${res.status}`);
+      const missing = book.chapters.length - d.chapters.length;
+      setBookFilm({ state: "ready", stamp: Date.now(),
+        msg: `${d.chapters.length} chapitre(s) assemblé(s)${missing > 0 ? ` ; ${missing} chapitre(s) sans film terminé dans ce format ne sont pas inclus.` : "."}` });
+    } catch (e) { setBookFilm({ state: "error", msg: e instanceof Error ? e.message : "Assemblage impossible" }); }
   };
 
   const act = async (id: string, method: "DELETE" | "POST") => {
@@ -170,6 +188,11 @@ export default function AnimatePage() {
                   )}
                 </label>
                 <label className="flex items-center gap-2 text-white/70 text-sm pb-2"><input type="checkbox" checked={subtitles} onChange={e => setSubtitles(e.target.checked)} className="accent-fuchsia-500" /> Sous-titres</label>
+                <label className="text-white/50 text-xs">Musique d&apos;ambiance
+                  <select value={music} onChange={e => setMusic(e.target.value as Music)} className={`${field} w-full mt-1`} aria-label="Musique d'ambiance">
+                    {MUSICS.map(m => <option key={m} value={m}>{MUSIC_LABEL[m]}</option>)}
+                  </select>
+                </label>
               </div>
               <button onClick={scope === "book" ? animateBook : plan} disabled={planning || !voice || (scope === "chapter" && !chapter?.content.trim())}
                 className="w-full flex items-center justify-center gap-2 py-3 bg-gradient-to-r from-fuchsia-500 to-violet-600 hover:opacity-90 disabled:opacity-40 text-white rounded-xl font-semibold">
@@ -218,6 +241,27 @@ export default function AnimatePage() {
           {/* ── Films ── */}
           <div className="space-y-4 min-w-0">
             <h2 className="text-white font-semibold flex items-center gap-2"><Film size={15} className="text-fuchsia-300" /> Films de « {book?.title} »</h2>
+            {jobs.some(j => j.status === "done") && (
+              <section className="bg-white/[0.03] border border-fuchsia-500/20 rounded-2xl p-4 space-y-3" aria-label="Film du livre entier">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-white font-medium text-sm">Film du livre entier</p>
+                    <p className="text-white/40 text-xs">Les chapitres terminés au format {format}, dans l&apos;ordre, chacun annoncé par son titre.</p>
+                  </div>
+                  <button onClick={assembleBook} disabled={bookFilm.state === "building"}
+                    className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium bg-fuchsia-500/20 border border-fuchsia-500/30 hover:bg-fuchsia-500/30 disabled:opacity-50 text-fuchsia-100">
+                    {bookFilm.state === "building" ? <><Loader2 size={13} className="animate-spin" /> Assemblage…</> : <><Clapperboard size={13} /> {bookFilm.state === "ready" ? "Réassembler" : "Assembler le film"}</>}
+                  </button>
+                </div>
+                {bookFilm.msg && <p className={`text-xs ${bookFilm.state === "error" ? "text-red-300" : "text-white/50"}`}>{bookFilm.msg}</p>}
+                {bookFilm.state === "ready" && book && (
+                  <>
+                    <video src={`/api/animate/book?bookId=${book.id}&format=${encodeURIComponent(format)}&t=${bookFilm.stamp}`} controls className="w-full rounded-xl bg-black" />
+                    <a href={`/api/animate/book?bookId=${book.id}&format=${encodeURIComponent(format)}&download=1`} className="inline-flex items-center gap-1.5 text-xs text-fuchsia-200 hover:underline"><Download size={12} /> Télécharger le film du livre</a>
+                  </>
+                )}
+              </section>
+            )}
             {!jobs.length && <p className="text-white/30 text-sm">Aucun film pour ce livre.</p>}
             {jobs.map(j => {
               const running = j.status === "queued" || j.status === "running";
@@ -227,6 +271,9 @@ export default function AnimatePage() {
                     <div className="min-w-0">
                       <p className="text-white font-medium text-sm truncate">{j.chapterIndex + 1}. {j.chapterTitle}</p>
                       <p className="text-white/35 text-xs">{j.format} · {j.total} scènes · {new Date(j.createdAt).toLocaleString("fr-FR")}</p>
+                      {!!j.fallbackImages?.length && (
+                        <p className="text-amber-300/80 text-xs">{j.fallbackImages.length} scène(s) avec un fond d&apos;ambiance : le générateur d&apos;images en ligne ne répondait pas.</p>
+                      )}
                     </div>
                     <div className="flex gap-1 shrink-0">
                       {(j.status === "error" || j.status === "cancelled") && (

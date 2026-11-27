@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
-  cameraFilter, frameSize, subtitlesForParts, FPS, SCENE_PAD_S,
+  ambientPad, cameraFilter, frameSize, moodColors, subtitlesForParts, FPS, SCENE_PAD_S,
   type AnimateInput, type AnimateJob, type AnimateStatus,
 } from "@/lib/animation";
 import { speakMp3 } from "@/lib/speech";
@@ -21,7 +21,8 @@ const FFMPEG = process.env.FFMPEG_PATH || "ffmpeg";
 const FFPROBE = process.env.FFPROBE_PATH || "ffprobe";
 const MAX_FINISHED_KEPT = 50;
 const IMAGE_TRIES = 6;
-const VOICE_MASTER = "highpass=f=80,equalizer=f=3000:t=q:w=1:g=4,equalizer=f=250:t=q:w=1:g=-2,loudnorm=I=-16:TP=-1.5:LRA=11";
+const VOICE_EQ = "highpass=f=80,equalizer=f=3000:t=q:w=1:g=4,equalizer=f=250:t=q:w=1:g=-2";
+const LOUDNESS = "loudnorm=I=-16:TP=-1.5:LRA=11";
 
 interface QueueState { jobs: AnimateJob[]; loaded: boolean; working: boolean; current?: { id: string; controller: AbortController }; saving: Promise<void> }
 // Singleton sur globalThis : le rechargement à chaud de Next ne doit pas lancer un second travailleur.
@@ -176,7 +177,17 @@ async function render(id: string): Promise<void> {
       if (await exists(clip)) { update(id, { done: i + 1 }); continue; }
       if (!(await exists(img))) {
         update(id, { step: `${n} : image` }); await save();
-        await fs.writeFile(img, await fetchImage(scene.image, w, h, job.seed, signal));
+        try {
+          await fs.writeFile(img, await fetchImage(scene.image, w, h, job.seed, signal));
+        } catch (e) {
+          if (signal.aborted) throw e;
+          // Générateur d'images indisponible : carte d'ambiance aux couleurs de la scène, le film continue.
+          const [c0, c1] = moodColors(scene.image);
+          await ffmpeg(["-f", "lavfi", "-i", `gradients=s=${w}x${h}:c0=${c0}:c1=${c1}:x0=0:y0=0:x1=${w}:y1=${h}:nb_colors=2`,
+            "-vf", "noise=alls=7:allf=u,vignette=PI/4", "-frames:v", "1", `s${i}.jpg`], dir, signal);
+          const cur = state.jobs.find(j => j.id === id);
+          update(id, { fallbackImages: [...(cur?.fallbackImages ?? []), i] });
+        }
       }
       // Une scène lit plusieurs paragraphes : voix par morceaux (même découpe que la file de voix off),
       // chaque morceau gardé sur disque pour reprendre, puis assemblé. Leurs durées calent les sous-titres.
@@ -219,14 +230,74 @@ async function render(id: string): Promise<void> {
     update(id, { step: "Assemblage du film" }); await save();
     const list = job.scenes.map((_, i) => `file 's${i}.mp4'`).join("\n");
     await fs.writeFile(path.join(dir, "list.txt"), list, "utf8");
-    // Voix éclaircie (présence vers 3 kHz) puis volume normalisé à -16 LUFS, le niveau des vidéos en ligne.
-    await ffmpeg(["-f", "concat", "-safe", "0", "-i", "list.txt", "-c:v", "copy",
-      "-af", VOICE_MASTER, "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-movflags", "+faststart", "film.mp4"], dir, signal);
+    // Voix éclaircie (présence vers 3 kHz) ; nappe d'ambiance adoucie et
+    // réverbérée, avec fondus (environ -32 dB, sous la voix) ; puis le tout normalisé à -16 LUFS, le niveau des vidéos en ligne.
+    const music = job.music ?? "none";
+    if (music === "none") {
+      await ffmpeg(["-f", "concat", "-safe", "0", "-i", "list.txt", "-c:v", "copy",
+        "-af", `${VOICE_EQ},${LOUDNESS}`, "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-movflags", "+faststart", "film.mp4"], dir, signal);
+    } else {
+      let filmSeconds = 0;
+      for (let i = 0; i < job.scenes.length; i++) filmSeconds += await duration(path.join(dir, `s${i}.mp4`));
+      const fadeOut = Math.max(0, filmSeconds - 3).toFixed(2);
+      await ffmpeg(["-f", "concat", "-safe", "0", "-i", "list.txt",
+        "-f", "lavfi", "-i", `aevalsrc='${ambientPad(music)}':s=44100:d=${filmSeconds.toFixed(2)}`,
+        "-filter_complex",
+        `[0:a]${VOICE_EQ}[voice];` +
+        `[1:a]lowpass=f=1400,aecho=0.8:0.7:600|1100:0.25|0.2,volume=0.25,afade=t=in:d=3,afade=t=out:st=${fadeOut}:d=3,aformat=channel_layouts=stereo[pad];` +
+        `[voice][pad]amix=inputs=2:duration=first:normalize=0,${LOUDNESS}[a]`,
+        "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-movflags", "+faststart", "film.mp4"], dir, signal);
+    }
     update(id, { status: "done", step: "Terminé" });
     await save();
   } finally {
     if (state.current?.id === id) state.current = undefined;
   }
+}
+
+// ── Film du livre entier : les films des chapitres, dans l'ordre, chacun annoncé par un carton titre ──
+const TITLE_CARD_S = 3;
+export const bookFilmPath = (bookId: string, format: AnimateJob["format"]) =>
+  path.join(VIDEO_ROOT, "books", `${bookId}-${format === "9:16" ? "9x16" : "16x9"}.mp4`);
+
+/**
+ * Assemble le dernier film terminé de chaque chapitre (même format). Renvoie les chapitres inclus.
+ * Les cartons sont encodés comme les films (H.264 25 i/s, AAC 44,1 kHz stéréo) : la concaténation copie sans réencoder.
+ */
+export async function assembleBookFilm(bookId: string, format: AnimateJob["format"]): Promise<{ chapters: number[]; file: string }> {
+  await load();
+  const latest = new Map<number, AnimateJob>();
+  for (const j of state.jobs) {
+    if (j.bookId !== bookId || j.status !== "done" || j.format !== format) continue;
+    const prev = latest.get(j.chapterIndex);
+    if (!prev || j.createdAt > prev.createdAt) latest.set(j.chapterIndex, j);
+  }
+  const jobs = [...latest.values()].sort((a, b) => a.chapterIndex - b.chapterIndex);
+  if (!jobs.length) throw new Error("Aucun film de chapitre terminé dans ce format.");
+  const out = bookFilmPath(bookId, format);
+  const work = path.join(path.dirname(out), `${path.basename(out, ".mp4")}-parts`);
+  await fs.mkdir(work, { recursive: true });
+  const { w, h } = frameSize(format);
+  const controller = new AbortController();
+  const lines: string[] = [];
+  for (const j of jobs) {
+    const card = path.join(work, `title-${j.chapterIndex}.mp4`);
+    const srt = path.join(work, `title-${j.chapterIndex}.srt`);
+    const title = `Chapitre ${j.chapterIndex + 1}\n${j.chapterTitle}`.slice(0, 160);
+    await fs.writeFile(srt, `1\n00:00:00,300 --> 00:00:0${TITLE_CARD_S - 1},700\n${title}\n`, "utf8"); // TITLE_CARD_S < 10
+    const size = format === "9:16" ? 22 : 28;
+    await ffmpeg(["-f", "lavfi", "-i", `color=c=0x0d0d14:s=${w}x${h}:r=${FPS}:d=${TITLE_CARD_S}`,
+      "-f", "lavfi", "-i", `anullsrc=r=44100:cl=stereo`,
+      "-vf", `subtitles=${path.basename(srt)}:force_style='FontName=Georgia,FontSize=${size},PrimaryColour=&H00E8E0D0,BorderStyle=1,Outline=0,Shadow=0,Alignment=10',fade=t=in:st=0:d=0.6,fade=t=out:st=${TITLE_CARD_S - 0.6}:d=0.6`,
+      "-t", String(TITLE_CARD_S), "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-r", String(FPS),
+      "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-ac", "2", path.basename(card)], work, controller.signal);
+    lines.push(`file '${card.replace(/\\/g, "/")}'`, `file '${finalVideo(j.id).replace(/\\/g, "/")}'`);
+  }
+  await fs.writeFile(path.join(work, "list.txt"), lines.join("\n"), "utf8");
+  const tmp = `${out}.part.mp4`;
+  await ffmpeg(["-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy", "-movflags", "+faststart", tmp], work, controller.signal);
+  await fs.rename(tmp, out);
+  return { chapters: jobs.map(j => j.chapterIndex), file: out };
 }
 
 /** Relance une tâche en erreur ou annulée : les scènes déjà rendues sont gardées. */

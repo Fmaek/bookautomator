@@ -11,6 +11,38 @@ export const FPS = 25;
 export const SCENE_PAD_S = 0.6; // silence après chaque narration, pour respirer entre deux scènes
 const MAX_SUB_CHARS = 84;      // deux lignes de sous-titre au plus
 
+// ── Musique d'ambiance : une nappe d'accords lents synthétisée par ffmpeg (aucun service, aucun droit d'auteur) ──
+export type Music = "none" | "calm" | "warm" | "tense";
+export const MUSICS: Music[] = ["none", "calm", "warm", "tense"];
+const CHORDS: Record<Exclude<Music, "none">, number[]> = {
+  calm: [110, 164.81, 220, 261.63, 329.63],   // la mineur, aéré
+  warm: [130.81, 196, 246.94, 329.63, 392],   // do majeur 7
+  tense: [73.42, 146.83, 155.56, 220, 233.08], // ré grave, secondes mineures
+};
+/**
+ * Expression `aevalsrc` d'une nappe : chaque note respire lentement (période différente par note, donc pas de boucle audible).
+ * Le niveau final se règle au mixage, sous la voix.
+ */
+export function ambientPad(music: Exclude<Music, "none">): string {
+  const notes = CHORDS[music];
+  const voices = notes.map((f, i) => `sin(2*PI*${f}*t)*(0.55+0.45*sin(2*PI*${(0.031 + i * 0.017).toFixed(3)}*t+${i}))`);
+  return `(${voices.join("+")})/${notes.length}`;
+}
+
+// Image de secours quand le générateur d'images en ligne ne répond pas : un dégradé aux couleurs de la scène.
+const MOODS: [RegExp, [string, string]][] = [
+  [/\b(night|midnight|dark|moon|shadow|nuit|ténèbres)\b/i, ["0x0b1026", "0x2c3e75"]],
+  [/\b(dawn|sunrise|sunset|dusk|twilight|golden|aube|crépuscule)\b/i, ["0x3a1c3f", "0xe08a3c"]],
+  [/\b(forest|jungle|garden|tree|leaves|forêt|jardin)\b/i, ["0x0e2a1c", "0x5f8f4a"]],
+  [/\b(sea|ocean|river|water|rain|beach|mer|fleuve|pluie)\b/i, ["0x0a2a36", "0x3d8a9c"]],
+  [/\b(fire|blood|war|anger|flames|feu|guerre)\b/i, ["0x2a0808", "0xb2402a"]],
+  [/\b(snow|winter|ice|neige|hiver)\b/i, ["0x2b3440", "0xc9d6e3"]],
+];
+/** Deux couleurs (format ffmpeg 0xRRGGBB) qui rappellent l'ambiance décrite ; ambre et prune par défaut. */
+export function moodColors(prompt: string): [string, string] {
+  return MOODS.find(([re]) => re.test(prompt))?.[1] ?? ["0x2a1a2e", "0xc98a4b"];
+}
+
 export function frameSize(format: VideoFormat): { w: number; h: number } {
   return format === "9:16" ? { w: 720, h: 1280 } : { w: 1280, h: 720 };
 }
@@ -68,11 +100,12 @@ export type AnimateStatus = "queued" | "running" | "done" | "error" | "cancelled
 
 export interface AnimateInput {
   bookId: string; bookTitle: string; chapterIndex: number; chapterTitle: string;
-  format: VideoFormat; voice: string; language: string; subtitles: boolean; scenes: Scene[];
+  format: VideoFormat; voice: string; language: string; subtitles: boolean; scenes: Scene[]; music: Music;
 }
 export interface AnimateJob extends AnimateInput {
   id: string; status: AnimateStatus; done: number; step: string; error?: string; seed: number;
   createdAt: number; updatedAt: number;
+  fallbackImages?: number[]; // scènes (0 = première) rendues avec une carte d'ambiance faute d'image en ligne
 }
 
 const SAFE_ID = /^[\w-]{1,64}$/;
@@ -104,6 +137,7 @@ export function parseAnimateInput(body: unknown): { ok: true; value: AnimateInpu
     format: b.format === "9:16" ? "9:16" : "16:9", voice: b.voice,
     language: typeof b.language === "string" && /^[a-z]{2}$/.test(b.language) ? b.language : "fr",
     subtitles: b.subtitles !== false, scenes,
+    music: MUSICS.includes(b.music as Music) ? b.music as Music : "none",
   } };
 }
 

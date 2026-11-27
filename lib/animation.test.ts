@@ -1,7 +1,7 @@
 // Lancer : node --test lib/animation.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cameraFilter, frameSize, parseAnimateInput, groupPassages, segmentChapter, subtitlesFor, subtitlesForParts } from "./animation.ts";
+import { ambientPad, cameraFilter, frameSize, moodColors, parseAnimateInput, groupPassages, segmentChapter, subtitlesFor, subtitlesForParts } from "./animation.ts";
 
 test("parseAnimateInput valide et nettoie une demande, refuse les identifiants dangereux", () => {
   const ok = parseAnimateInput({ bookId: "123", voice: "79ecfa4e", chapterIndex: 0, format: "9:16",
@@ -46,4 +46,18 @@ test("subtitlesForParts recale chaque morceau de voix sur sa durée mesurée", (
   const srt = subtitlesForParts([{ text: "Premier morceau.", seconds: 2 }, { text: "Second morceau.", seconds: 3 }]);
   assert.match(srt, /1\n00:00:00,000 --> 00:00:02,000\nPremier morceau\./);
   assert.match(srt, /2\n00:00:02,000 --> 00:00:05,000\nSecond morceau\./);
+});
+
+test("moodColors choisit des couleurs d'après l'ambiance de la scène", () => {
+  assert.deepEqual(moodColors("a train station at night, dim lamps"), ["0x0b1026", "0x2c3e75"]);
+  assert.deepEqual(moodColors("fishermen on the river at dawn"), ["0x3a1c3f", "0xe08a3c"]);
+  assert.deepEqual(moodColors("a quiet kitchen"), ["0x2a1a2e", "0xc98a4b"]);
+});
+
+test("parseAnimateInput accepte une musique connue, sinon aucune ; ambientPad produit une expression ffmpeg", () => {
+  const base = { bookId: "1", voice: "x", chapterIndex: 0, scenes: [{ narration: "a", image: "b" }] };
+  const a = parseAnimateInput({ ...base, music: "warm" });
+  const b = parseAnimateInput({ ...base, music: "rock" });
+  assert.ok(a.ok && a.value.music === "warm" && b.ok && b.value.music === "none");
+  assert.match(ambientPad("calm"), /^\(sin\(2\*PI\*110\*t\)/);
 });

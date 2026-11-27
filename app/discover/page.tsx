@@ -151,6 +151,10 @@ export default function DiscoverPage() {
           <BookOpen size={48} className="text-white/10 mb-4" />
           <p className="text-white/40 text-sm">Aucun résultat trouvé pour «&nbsp;{query}&nbsp;»</p>
           <p className="text-white/25 text-xs mt-2">Essaie en anglais ou avec un prénom complet</p>
+          <a href={`https://gallica.bnf.fr/services/engine/search/sru?operation=searchRetrieve&version=1.2&query=${encodeURIComponent(`(gallica all "${query}")`)}`}
+            target="_blank" rel="noopener noreferrer" className="mt-3 flex items-center gap-1 text-xs text-sky-300/80 hover:text-sky-200">
+            <ExternalLink size={11} /> Chercher sur Gallica (BnF)
+          </a>
         </div>
       )}
 
@@ -165,6 +169,13 @@ export default function DiscoverPage() {
               <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" /> Domaine public — téléchargeable</span>
               <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-500 inline-block" /> Protégé — lecture en ligne seulement</span>
             </div>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4 text-xs">
+            <p className="text-white/35">« Domaine public » suit surtout la règle des États-Unis. En France et dans la plupart des pays, une œuvre est libre 70 ans après la mort de l&apos;auteur : vérifie avant de republier.</p>
+            <a href={`https://gallica.bnf.fr/services/engine/search/sru?operation=searchRetrieve&version=1.2&query=${encodeURIComponent(`(gallica all "${query}")`)}`}
+              target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-sky-300/80 hover:text-sky-200 shrink-0">
+              <ExternalLink size={11} /> Chercher aussi sur Gallica (BnF)
+            </a>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 md:gap-4">
@@ -202,6 +213,7 @@ export default function DiscoverPage() {
                         {({ gutenberg: "Gutenberg", archive: "Internet Archive", wikisource: "Wikisource", openlibrary: "Open Library" } as const)[book.source]}
                       </span>
                     </div>
+                    {book.rightsNote && <p className="text-white/35 text-[11px] mt-1 leading-snug">{book.rightsNote}</p>}
                   </div>
                 </div>
 
@@ -218,7 +230,11 @@ export default function DiscoverPage() {
                 <div className="mt-auto space-y-2">
                   {book.downloadLinks.length > 0 ? (
                     <>
-                      <p className="text-white/30 text-xs flex items-center gap-1"><Download size={10} /> Télécharger gratuitement :</p>
+                      {book.isPublicDomain ? (
+                        <p className="text-white/30 text-xs flex items-center gap-1"><Download size={10} /> Télécharger gratuitement :</p>
+                      ) : (
+                        <p className="text-amber-300/80 text-xs leading-snug">Droits non garantis : lecture personnelle seulement, ne republie pas ce texte et ne l&apos;utilise pas dans un livre.</p>
+                      )}
                       <div className="flex gap-1.5 flex-wrap">
                         {book.downloadLinks.map(dl => (
                           <a key={dl.format} href={dl.url} target="_blank" rel="noopener noreferrer"

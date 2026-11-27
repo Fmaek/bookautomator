@@ -1,12 +1,13 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import AiQuota from "./AiQuota";
 import {
   LayoutDashboard, BookOpen, Image, CheckSquare, Send, Library, Zap,
-  Megaphone, Video, DollarSign, Ghost, Fingerprint, Search, Headphones,
+  Megaphone, Video, DollarSign, Fingerprint, Search, Headphones,
   Languages, GraduationCap, UserCircle, Palette, Drama, Network, Mic,
-  Activity, BookMarked, Menu, X, Lightbulb, LibraryBig, Clapperboard
+  Activity, BookMarked, Menu, X, Lightbulb, LibraryBig, Clapperboard, LogOut
 } from "lucide-react";
 
 // Menu regroupé : une entrée par besoin. Les outils voisins sont des onglets dans leur page
@@ -25,7 +26,6 @@ const SECTIONS = [
       { href: "/studio",   icon: BookOpen,      label: "Studio d'écriture" },
       { href: "/inspire",  icon: Lightbulb,     label: "Inspiration" },
       { href: "/discover", icon: LibraryBig,    label: "Bibliothèque mondiale" },
-      { href: "/ghost",    icon: Ghost,         label: "Ghost Mode" },
       { href: "/tone",     icon: Fingerprint,   label: "Cloner un style" },
       { href: "/persona",  icon: Drama,         label: "Persona d'auteur" },
     ],
@@ -72,6 +72,16 @@ const SECTIONS = [
 export default function Sidebar() {
   const path = usePathname();
   const [open, setOpen] = useState(false);
+  const router = useRouter();
+  const [authEnabled, setAuthEnabled] = useState(false); // « Se déconnecter » seulement si un mot de passe protège l'appli
+  useEffect(() => {
+    fetch("/api/auth/status").then(r => r.json()).then(d => setAuthEnabled(d.enabled === true)).catch(() => {});
+  }, []);
+  const logout = async () => {
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    router.replace("/login");
+    router.refresh();
+  };
 
   const navContent = (
     <>
@@ -116,10 +126,12 @@ export default function Sidebar() {
       </nav>
 
       <div className="p-4 border-t border-white/5">
-        <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-3 text-center">
-          <p className="text-xs text-white/30 mb-0.5">Propulsé par</p>
-          <p className="text-xs font-semibold bg-gradient-to-r from-purple-400 to-pink-400 bg-clip-text text-transparent">Groq AI + Pollinations.ai</p>
-        </div>
+        <AiQuota />
+        {authEnabled && (
+          <button onClick={logout} className="mt-2 w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs text-white/45 hover:text-white hover:bg-white/5 border border-white/[0.06]">
+            <LogOut size={13} /> Se déconnecter
+          </button>
+        )}
       </div>
     </>
   );

@@ -5,7 +5,6 @@ import {
   Mic, Play, Square, Copy, FileDown, Loader2, BookOpen,
   ChevronRight, Radio, Headphones, Sparkles, RefreshCw,
 } from "lucide-react";
-import { type Book } from "@/lib/books";
 import { callWrite, errorMessage } from "@/lib/api";
 import RichText from "@/components/RichText";
 import { useBooks } from "@/lib/useBooks";

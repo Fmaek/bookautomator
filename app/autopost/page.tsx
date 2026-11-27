@@ -9,7 +9,6 @@ import {
   Wifi, WifiOff, KeyRound, Eye, EyeOff,
   Terminal
 } from "lucide-react";
-import { type Book } from "@/lib/books";
 import { useBooks } from "@/lib/useBooks";
 
 // ── Types ─────────────────────────────────────────────────────────────────────

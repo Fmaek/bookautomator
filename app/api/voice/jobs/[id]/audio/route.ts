@@ -1,5 +1,5 @@
-import { createReadStream, promises as fs } from "node:fs";
-import { Readable } from "node:stream";
+import { fileStream } from "@/lib/fileStream";
+import { promises as fs } from "node:fs";
 import { NextRequest, NextResponse } from "next/server";
 import { chapterAudioPath, isSafeId } from "@/lib/voiceJobs";
 import { isWav } from "@/lib/wav";
@@ -30,6 +30,6 @@ export async function GET(req: NextRequest, ctx: RouteContext<"/api/voice/jobs/[
     const name = `${job.bookTitle || "livre"} - ${job.chapterIndex + 1}. ${job.chapterTitle}.${ext}`;
     headers["Content-Disposition"] = `attachment; filename="chapitre-${job.chapterIndex + 1}.${ext}"; filename*=UTF-8''${encodeURIComponent(name)}`;
   }
-  const stream = Readable.toWeb(createReadStream(file)) as ReadableStream;
+  const stream = fileStream(file);
   return new NextResponse(stream, { headers });
 }

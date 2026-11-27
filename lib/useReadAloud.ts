@@ -3,11 +3,25 @@
 // permet de surligner le paragraphe lu et évite la coupure des longs textes sous Chrome.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { chunkText } from "./tts";
+import { applyPronunciations, type PronRule } from "./pronunciation";
 
 export type ReadStatus = "idle" | "playing" | "paused";
 
-/** `studioVoice` : lire avec VoiceStudio (synthèse paragraphe par paragraphe, les suivants préparés pendant la lecture). */
-export interface SpeakOptions { lang: string; voiceName?: string; rate: number; pitch?: number; startAt?: number; studioVoice?: string }
+/**
+ * `studioVoice` : lire avec VoiceStudio (synthèse paragraphe par paragraphe, les suivants préparés pendant la lecture).
+ * `pauseMs` : silence entre deux paragraphes. `rules` : prononciation pour la voix du navigateur (côté serveur pour VoiceStudio).
+ * `next` : paragraphes du chapitre suivant, dont le début est préparé pendant la fin de celui-ci. `onFinish` : fin naturelle.
+ */
+export interface SpeakOptions {
+  lang: string; voiceName?: string; rate: number; pitch?: number; startAt?: number; studioVoice?: string;
+  pauseMs?: number; rules?: PronRule[]; next?: string[]; onFinish?: () => void;
+}
+
+const AHEAD_UNITS = 2; // morceaux du chapitre suivant préparés d'avance
+// Audio préparé pour le chapitre suivant ; repris par la lecture suivante (même voix, même texte), puis oublié.
+const ahead = new Map<string, Promise<Blob>>();
+const aheadKey = (voice: string, lang: string, text: string) => `${voice}|${lang}|${text}`;
+const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 // Morceaux courts (quelques phrases) : le son démarre vite et la synthèse garde de l'avance sur la lecture.
 const STUDIO_CHUNK = 350;
@@ -121,16 +135,33 @@ export function useReadAloud(voices: SpeechSynthesisVoice[]) {
     const fetchUnit = (i: number) => {
       if (i >= units.length) return;
       if (!pending.has(i)) {
-        const p = chain.catch(() => {}).then(() => synthChunk(units[i].text, opts.studioVoice, opts.lang, ctrl.signal));
-        chain = p;
+        const key = aheadKey(opts.studioVoice, opts.lang, units[i].text);
+        const ready = ahead.get(key);
+        ahead.delete(key);
+        const p = ready ?? chain.catch(() => {}).then(() => synthChunk(units[i].text, opts.studioVoice, opts.lang, ctrl.signal));
+        if (!ready) chain = p;
         p.catch(() => {}); // erreur traitée quand on atteint ce morceau
         pending.set(i, p);
       }
     };
+    // Début du chapitre suivant préparé à la suite (hors annulation : il servira si la lecture enchaîne).
+    let aheadDone = false;
+    const prepareNext = () => {
+      if (aheadDone || !opts.next?.length) return;
+      aheadDone = true;
+      ahead.clear();
+      for (const u of studioUnits(opts.next).slice(0, AHEAD_UNITS)) {
+        const p = chain.catch(() => {}).then(() => synthChunk(u.text, opts.studioVoice, opts.lang, new AbortController().signal));
+        chain = p;
+        p.catch(() => {});
+        ahead.set(aheadKey(opts.studioVoice, opts.lang, u.text), p);
+      }
+    };
     const play = async (i: number) => {
       if (id !== session.current) return;
-      if (i >= units.length) { releaseStudio(); setStatus("idle"); setIndex(-1); return; }
+      if (i >= units.length) { releaseStudio(); setStatus("idle"); setIndex(-1); opts.onFinish?.(); return; }
       for (let k = i; k <= i + PREFETCH; k++) fetchUnit(k);
+      if (i + PREFETCH >= units.length - 1) prepareNext();
       setIndex(units[i].para);
       setBuffering(true);
       let blob: Blob;
@@ -145,6 +176,11 @@ export function useReadAloud(voices: SpeechSynthesisVoice[]) {
       if (id !== session.current) return;
       pending.delete(i);
       setBuffering(false);
+      // Respiration entre deux paragraphes (pas entre les morceaux d'un même paragraphe).
+      if (opts.pauseMs && i > 0 && units[i].para !== units[i - 1].para) {
+        await wait(opts.pauseMs);
+        if (id !== session.current) return;
+      }
       if (el.src.startsWith("blob:")) URL.revokeObjectURL(el.src);
       el.src = URL.createObjectURL(blob);
       el.playbackRate = opts.rate;
@@ -168,13 +204,13 @@ export function useReadAloud(voices: SpeechSynthesisVoice[]) {
     const voice = pickVoice(voices, opts.lang, opts.voiceName);
     const say = (i: number) => {
       if (id !== session.current) return;
-      if (i >= paragraphs.length) { setStatus("idle"); setIndex(-1); return; }
-      const u = new SpeechSynthesisUtterance(spokenText(paragraphs[i]));
+      if (i >= paragraphs.length) { setStatus("idle"); setIndex(-1); opts.onFinish?.(); return; }
+      const u = new SpeechSynthesisUtterance(applyPronunciations(spokenText(paragraphs[i]), opts.rules ?? []));
       u.lang = opts.lang;
       if (voice) u.voice = voice;
       u.rate = opts.rate;
       u.pitch = opts.pitch ?? 1;
-      u.onend = () => say(i + 1);
+      u.onend = () => (opts.pauseMs ? setTimeout(() => say(i + 1), opts.pauseMs) : say(i + 1));
       u.onerror = e => {
         if (id !== session.current) return;
         if (e.error === "interrupted" || e.error === "canceled") return;
