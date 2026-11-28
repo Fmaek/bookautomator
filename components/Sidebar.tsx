@@ -73,7 +73,7 @@ export default function Sidebar() {
   const path = usePathname();
   const [open, setOpen] = useState(false);
   const router = useRouter();
-  const [authEnabled, setAuthEnabled] = useState(false); // « Se déconnecter » seulement si un mot de passe protège l'appli
+  const [authEnabled, setAuthEnabled] = useState(false); // « Se déconnecter » seulement si un mot de passe protège l'appli (APP_PASSWORD)
   useEffect(() => {
     fetch("/api/auth/status").then(r => r.json()).then(d => setAuthEnabled(d.enabled === true)).catch(() => {});
   }, []);

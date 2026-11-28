@@ -198,18 +198,6 @@ function drawParticles(ctx: CanvasRenderingContext2D, W: number, H: number, acce
   ctx.globalAlpha = 1;
 }
 
-// ── Loader vidéo Pexels ───────────────────────────────────────────────────────
-async function loadBgVideo(url: string): Promise<HTMLVideoElement | null> {
-  return new Promise(resolve => {
-    const v = document.createElement("video");
-    v.crossOrigin = "anonymous"; v.muted = true; v.loop = true; v.playsInline = true;
-    v.oncanplay = () => { v.play().catch(() => {}); resolve(v); };
-    v.onerror = () => resolve(null);
-    v.src = url;
-    v.load();
-    setTimeout(() => resolve(null), 12000); // timeout 12s
-  });
-}
 
 // ── Prompts Wan2.1 par thème / type ───────────────────────────────────────────
 const WAN_CLIENT_PROMPTS: Record<string, string> = {
@@ -498,7 +486,6 @@ async function renderVideoToBlob(
         }
 
         // Texte : reveal mot par mot avec slide-up
-        const textX = hasCover ? W*0.55 : W*0.5;
         const textMaxW = hasCover ? W*0.80 : W*0.88;
         const fs2 = isBig ? W*0.085 : W*0.058;
         const words2=sl.text.split(" "); const shown2=Math.max(1,Math.ceil(words2.length*Math.min(1,p*3)));
@@ -671,8 +658,6 @@ export default function AutoPostPage() {
   const [loadingQueue, setLoadingQueue] = useState(false);
   const [queueFilter, setQueueFilter] = useState<"all" | "pending" | "done">("all");
 
-  const [useWan, setUseWan] = useState(false);
-  const [wanAvailable, setWanAvailable] = useState<boolean | null>(null);
 
   // Identifiants : stockés côté serveur dans le trousseau de l'OS. Ici, seulement le formulaire
   // (vidé après envoi) et l'état « connecté » lu depuis le serveur.
@@ -775,13 +760,7 @@ export default function AutoPostPage() {
       const res = await fetch(`${SERVER}/api/book/status`, { signal: AbortSignal.timeout(3000) });
       const data = await res.json() as Record<string, unknown>;
       setServerInfo(data); setConnected(true);
-      // Vérifier disponibilité Wan2.1
-      try {
-        const wRes = await fetch(`${SERVER}/api/book/wan-status`, { signal: AbortSignal.timeout(3000) });
-        const wData = await wRes.json() as { available?: boolean };
-        setWanAvailable(wData.available ?? false);
-      } catch { setWanAvailable(false); }
-    } catch { setConnected(false); setWanAvailable(false); }
+    } catch { setConnected(false); }
     setChecking(false);
   }, []);
 
@@ -949,55 +928,6 @@ export default function AutoPostPage() {
     return slides;
   };
 
-  // ── Génération HD via serveur Python (imageio + Pillow → vrai MP4) ─────────
-  const renderVideoHD = async (slides: Slide[]) => {
-    setRenderStage("🎵 Génération musique IA (MusicGen)…");
-    let musicB64: string | null = null;
-    try {
-      const totalSec = slides.reduce((s, sl) => s + sl.duration, 0);
-      const mRes = await fetch("/api/generate-music", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ videoType, theme: videoTheme, duration: totalSec }),
-        signal: AbortSignal.timeout(130_000),
-      });
-      if (mRes.ok) {
-        const ab = await mRes.arrayBuffer();
-        musicB64 = "data:audio/flac;base64," + btoa(String.fromCharCode(...new Uint8Array(ab)));
-      }
-    } catch (e) { console.warn("MusicGen:", e); }
-    setRenderProgress(20);
-    setRenderStage(useWan ? "🤖 Génération fond Wan2.1 (peut prendre 1-3 min)…" : "🎬 Rendu vidéo HD côté serveur…");
-
-    const body = {
-      slides,
-      theme: videoTheme,
-      format: videoFormat,
-      book_title: book?.title || "",
-      book_category: book?.category || "",
-      cover_base64: book?.coverDataUrl || null,
-      music_base64: musicB64,
-      use_wan: useWan && wanAvailable,
-    };
-
-    const ticker = setInterval(() => setRenderProgress(p => Math.min(90, p + 2)), 800);
-    const res = await fetch(`${SERVER}/api/book/generate-video`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(300_000),
-    });
-    clearInterval(ticker);
-
-    if (!res.ok) {
-      const err = await res.json() as { error?: string };
-      throw new Error(err.error || `Erreur serveur ${res.status}`);
-    }
-    setRenderProgress(95);
-    const videoBlob = await res.blob();
-    return URL.createObjectURL(videoBlob);
-  };
-
   // ── Génération Canvas (Wan2.1 IA + texte slides) ─────────────────────────
   const renderVideoCanvas = async (slides: Slide[]) => {
     const total = slides.reduce((s, sl) => s + sl.duration, 0);
@@ -1117,6 +1047,7 @@ export default function AutoPostPage() {
               </select>
               {book && (
                 <div className="flex items-center gap-3 p-2.5 bg-white/5 rounded-xl">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- couverture en data URL locale : rien à optimiser */}
                   {book.coverDataUrl ? <img src={book.coverDataUrl} alt="" className="w-8 h-11 object-cover rounded" /> : <div className="w-8 h-11 bg-white/10 rounded" />}
                   <div className="flex-1"><p className="text-white text-sm font-medium">{book.title}</p></div>
                   <button onClick={generateCaption} className="flex items-center gap-1.5 px-3 py-1.5 bg-purple-500/20 border border-purple-500/30 text-purple-300 rounded-xl text-xs hover:bg-purple-500/30 transition-colors">

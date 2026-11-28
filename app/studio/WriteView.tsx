@@ -125,7 +125,13 @@ export default function WriteView({ s }: { s: Studio }) {
                         </div>
                       )}
                     </div>
-                    {ch.status === "writing" && <p className="text-purple-300/60 text-xs animate-pulse px-4 pb-3">Rédaction en cours...</p>}
+                    {ch.status === "writing" && (ch.draft
+                      ? <div className="px-4 pb-3" aria-live="polite">
+                          <p className="text-purple-300/60 text-xs mb-1.5">Rédaction en cours… {ch.draft.split(/\s+/).filter(Boolean).length} mots</p>
+                          {/* Les derniers paragraphes seulement : le texte complet s'affiche à la fin du chapitre. */}
+                          <p className="text-white/70 text-sm leading-relaxed whitespace-pre-wrap max-h-64 overflow-hidden [mask-image:linear-gradient(to_bottom,transparent,black_25%)]">{ch.draft.slice(-1500)}</p>
+                        </div>
+                      : <p className="text-purple-300/60 text-xs animate-pulse px-4 pb-3">Rédaction en cours...</p>)}
                     {/* Continue panel */}
                     {ch.status === "done" && continueIdx === i && (
                       <div className="px-4 pb-4 border-t border-cyan-500/20 pt-3">

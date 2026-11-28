@@ -12,7 +12,7 @@ import { useRouter } from "next/navigation";
 import { PREFILL_KEY } from "@/lib/studioOptions";
 import type { BookResult } from "@/app/api/search-books/route";
 
-const MAX_SOURCES = 5;
+const MAX_SOURCES = Infinity; // pas de limite au nombre de livres sources
 const STORE_KEY = "bookautomator_inspire"; // sélection, options et derniers résultats, gardés entre les visites
 const FAV_KEY = "bookautomator_inspire_favorites"; // idées gardées, avec ce qu'il faut pour remplir le Studio plus tard
 const MAX_FAVS = 100;
@@ -252,7 +252,7 @@ export default function InspirePage() {
           <h1 className="text-2xl md:text-3xl font-bold text-white">Mode Inspiration</h1>
         </div>
         <p className="text-white/50">
-          Décris ton idée ou choisis jusqu&apos;à 5 livres · l&apos;IA dégage les styles et les méthodes des écrivains, puis 10 idées qui remplissent le Studio
+          Décris ton idée ou choisis autant de livres que tu veux · l&apos;IA dégage les styles et les méthodes des écrivains, puis 10 idées qui remplissent le Studio
         </p>
       </div>
 
@@ -277,7 +277,7 @@ export default function InspirePage() {
               <p className="text-white/30 text-xs">L&apos;IA propose les styles d&apos;écriture qui la servent, les écrivains et les œuvres dans cette veine, puis 10 idées de livres prêtes pour le Studio.</p>
               <p className="text-white/30 text-xs">{selected.length
                 ? `Tes ${selected.length} livre(s) choisi(s) servent aussi de modèles : leurs auteurs font partie des écrivains de référence.`
-                : "Tu peux aussi choisir jusqu'à 5 livres modèles dans « Livres du monde » ou « Mes livres » : ton idée sera écrite à leur manière."}</p>
+                : "Tu peux aussi choisir des livres modèles, autant que tu veux, dans « Livres du monde » ou « Mes livres » : ton idée sera écrite à leur manière."}</p>
             </div>
           )}
 
@@ -377,10 +377,10 @@ export default function InspirePage() {
           {selected.length > 0 && (
             <div className="bg-amber-500/[0.06] border border-amber-500/15 rounded-2xl p-4 space-y-2">
               <div className="flex items-center justify-between">
-                <p className="text-amber-300 text-xs font-medium">{selected.length}/{MAX_SOURCES} sources · gardées même si tu quittes la page</p>
+                <p className="text-amber-300 text-xs font-medium">{selected.length} source{selected.length > 1 ? "s" : ""} · gardées même si tu quittes la page</p>
                 <button onClick={() => setSelected([])} className="text-white/30 hover:text-white/60 text-xs">Tout retirer</button>
               </div>
-              <ul className="space-y-1.5">
+              <ul className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
                 {selected.map(s => (
                   <li key={s.id} className="flex items-center gap-2 bg-black/20 rounded-lg px-2.5 py-1.5">
                     {s.origin === "world" ? <Globe size={11} className="text-amber-400 shrink-0" /> : <Library size={11} className="text-amber-400 shrink-0" />}

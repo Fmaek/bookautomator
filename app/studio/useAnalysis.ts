@@ -3,7 +3,7 @@
 // et annulation, doublons. Appelé par useStudio ; ses valeurs sont réexportées dans `Studio`.
 import { useState } from "react";
 import { saveBook, getBook, saveChapterVersion } from "@/lib/books";
-import { sameIssue } from "@/lib/issues";
+import { chaptersConcerned, sameIssue } from "@/lib/issues";
 import { paragraphDiff, type ParagraphChange } from "@/lib/paragraphEdits";
 import { callWrite, errorMessage } from "@/lib/api";
 import type { ConsistencyIssue, Chapter } from "./shared";
@@ -30,6 +30,7 @@ export function useAnalysis({ chapters, setChapters, title, currentBookId }: Dep
   const [duplicatesLoading, setDuplicatesLoading] = useState(false);
   const [showDuplicates, setShowDuplicates] = useState(false);
   const [appliedFixes, setAppliedFixes] = useState<AppliedFix[]>([]);
+  const [fixProgress, setFixProgress] = useState(""); // chapitre en cours de correction
   // Problèmes trouvés pendant l'écriture, par numéro de chapitre (1 = premier) : affichés sur la carte du chapitre.
   const [chapterIssues, setChapterIssues] = useState<Record<number, ConsistencyIssue[]>>({});
 
@@ -46,22 +47,34 @@ export function useAnalysis({ chapters, setChapters, title, currentBookId }: Dep
       const resolved = (bookId ? getBook(bookId)?.resolvedIssues : undefined) || [];
       const data = await callWrite<{ score: number | null; summary: string; issues: ConsistencyIssue[] }>(
         { action: "consistency", bookTitle, chapters: list.map(c => ({ title: c.title, content: c.content })),
-          resolved: resolved.map(r => `Chapitre ${r.chapter} : ${r.problem}`) });
-      const issues = data.issues.filter(i => !resolved.some(r => sameIssue(r, i)));
+          resolved: resolved.map(r => `${r.chapter ? `Chapitre ${r.chapter}` : "Tout le livre"} : ${r.problem}`) });
+      const issues = data.issues.filter(i => !resolved.some(r => sameIssue(r, { ...i, chapter: i.chapter ?? 0 })));
       const hidden = data.issues.length - issues.length;
       setConsistencyResult(`${data.score !== null ? `Cohérence : ${data.score}/10. ` : ""}${data.summary || ""}${issues.length ? "" : "\nAucun problème détecté."}${hidden ? `\n${hidden} problème(s) déjà corrigé(s) masqué(s).` : ""}`);
       setConsistencyIssues(issues);
-      setSelectedFixes(issues.filter(i => i.chapter !== null).map(i => i.id));
+      setSelectedFixes(issues.map(i => i.id));
     } catch (e) { setConsistencyResult(`Analyse impossible : ${errorMessage(e)}`); }
     setConsistencyLoading(false);
   };
 
   /** Réécrit chaque chapitre concerné en n'appliquant que les correctifs cochés. */
   const applySelectedFixes = async () => {
-    const chosen = consistencyIssues.filter(i => selectedFixes.includes(i.id) && i.chapter !== null);
-    const byChapter = new Map<number, string[]>();
+    const chosen = consistencyIssues.filter(i => selectedFixes.includes(i.id));
+    const globals = chosen.filter(i => i.chapter === null);
     // Le problème constaté accompagne le correctif : seul, le correctif était souvent ignoré sur un long chapitre.
-    chosen.forEach(i => byChapter.set(i.chapter! - 1, [...(byChapter.get(i.chapter! - 1) || []), `Problème : ${i.problem} → Correction : ${i.fix}`]));
+    const asFix = (i: ConsistencyIssue) => `Problème : ${i.problem} → Correction : ${i.fix}`;
+    const byChapter = new Map<number, string[]>();
+    const targeted = new Set<number>(); // chapitres visés nommément (ceux où « rien changé » est anormal)
+    for (const i of chosen) if (i.chapter !== null) {
+      targeted.add(i.chapter - 1);
+      byChapter.set(i.chapter - 1, [...(byChapter.get(i.chapter - 1) || []), asFix(i)]);
+    }
+    // Problème qui concerne tout le livre : seulement les chapitres où il se voit (passages cités, noms), pour
+    // économiser les appels ; sans indice, tous les chapitres écrits. L'IA ne touche que les passages concernés.
+    const contents = chapters.map(c => c.content);
+    for (const g of globals) for (const idx of chaptersConcerned(g.problem, contents)) {
+      byChapter.set(idx, [...(byChapter.get(idx) || []), asFix(g)]);
+    }
     setApplyingFixes(true);
     setFixReport("");
     const changed: string[] = [];
@@ -69,14 +82,17 @@ export function useAnalysis({ chapters, setChapters, title, currentBookId }: Dep
     const failures: string[] = [];
     const at = new Date().toISOString();
     const applied: AppliedFix[] = [];
-    for (const [idx, fixes] of byChapter) {
+    const order = [...byChapter.keys()].sort((a, b) => a - b);
+    for (const [k, idx] of order.entries()) {
+      const fixes = byChapter.get(idx)!;
       const ch = chapters[idx];
       if (!ch?.content) continue;
+      setFixProgress(`Chapitre ${idx + 1} (${k + 1}/${order.length})…`);
       try {
         const data = await callWrite<{ content: string }>({ action: "apply_fixes", bookTitle: title, chapterTitle: ch.title, content: ch.content, fixes });
         const before = new Set(ch.content.split(/\n\s*\n/).map(p => p.trim()));
         const modified = data.content.split(/\n\s*\n/).filter(p => !before.has(p.trim())).length;
-        if (!modified) { unchanged.push(idx + 1); continue; }
+        if (!modified) { if (targeted.has(idx)) unchanged.push(idx + 1); continue; }
         if (currentBookId) saveChapterVersion(currentBookId, idx, ch.content, "Avant correction de cohérence");
         setChapters(prev => prev.map((c, i) => i === idx ? { ...c, content: data.content } : c));
         const saved = currentBookId ? getBook(currentBookId) : null;
@@ -88,13 +104,15 @@ export function useAnalysis({ chapters, setChapters, title, currentBookId }: Dep
       }
     }
     setApplyingFixes(false);
+    setFixProgress("");
     // Seuls les correctifs réellement appliqués quittent la liste ; les autres restent cochables pour réessayer.
+    // Un problème « tout le livre » est réglé dès qu'au moins un chapitre a été corrigé.
     const okChapters = new Set(changed.map(c => Number(/\d+/.exec(c)![0])));
-    const fixedIds = chosen.filter(i => okChapters.has(i.chapter!)).map(i => i.id);
-    // Mémorisés dans le livre : la prochaine analyse ne les remontrera plus.
+    const fixedIds = chosen.filter(i => (i.chapter === null ? okChapters.size > 0 : okChapters.has(i.chapter))).map(i => i.id);
+    // Mémorisés dans le livre : la prochaine analyse ne les remontrera plus (chapitre 0 = tout le livre).
     const saved = currentBookId ? getBook(currentBookId) : null;
     if (saved && fixedIds.length) {
-      const done = chosen.filter(i => fixedIds.includes(i.id)).map(i => ({ chapter: i.chapter!, problem: i.problem, at }));
+      const done = chosen.filter(i => fixedIds.includes(i.id)).map(i => ({ chapter: i.chapter ?? 0, problem: i.problem, at }));
       saveBook({ ...saved, resolvedIssues: [...(saved.resolvedIssues || []), ...done].slice(-100) });
     }
     setConsistencyIssues(prev => prev.filter(i => !fixedIds.includes(i.id)));
@@ -194,7 +212,7 @@ export function useAnalysis({ chapters, setChapters, title, currentBookId }: Dep
     setDuplicatesLoading,
     showDuplicates,
     setShowDuplicates,
-    appliedFixes, setAppliedFixes, chapterIssues, setChapterIssues,
+    appliedFixes, setAppliedFixes, chapterIssues, setChapterIssues, fixProgress,
     checkConsistency, applySelectedFixes, checkDuplicates, undoFix, checkNewChapter, openChapterIssues,
   };
 }

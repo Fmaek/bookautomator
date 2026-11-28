@@ -1,3 +1,5 @@
+import { storeGet, storeRemove, storeSet } from "./serverStore";
+
 export interface Book {
   id: string;
   title: string;
@@ -38,18 +40,18 @@ const VERSIONS_KEY = "bookautomator_versions";
 export function getBooks(): Book[] {
   if (typeof window === "undefined") return [];
   try {
-    return JSON.parse(localStorage.getItem(KEY) || "[]");
+    return JSON.parse(storeGet(KEY) || "[]");
   } catch { return []; }
 }
 
 // Lecture stricte : ne jamais écraser une bibliothèque illisible avec une liste vide.
 function readBooksForWrite(): Book[] {
-  const raw = localStorage.getItem(KEY);
+  const raw = storeGet(KEY);
   if (!raw) return [];
   try {
     return JSON.parse(raw);
   } catch {
-    localStorage.setItem(`${KEY}_backup_${Date.now()}`, raw);
+    try { localStorage.setItem(`${KEY}_backup_${Date.now()}`, raw); } catch { /* navigateur plein : la copie reste sur le serveur (.prev.json) */ }
     throw new Error("Bibliothèque illisible : une copie de secours a été créée, sauvegarde annulée.");
   }
 }
@@ -60,7 +62,7 @@ export const BOOKS_KEY = KEY;
 
 function writeBooks(books: Book[]): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(books));
+    storeSet(KEY, JSON.stringify(books));
     window.dispatchEvent(new Event(BOOKS_EVENT));
   } catch (e) {
     if (e instanceof DOMException && e.name === "QuotaExceededError")
@@ -85,7 +87,11 @@ export function saveAllBooks(books: Book[]): void {
 }
 
 export function deleteBook(id: string): void {
+  const book = getBooks().find(b => b.id === id);
   writeBooks(getBooks().filter(b => b.id !== id));
+  // Son historique de chapitres et ses instantanés partent avec lui (sinon ils restent orphelins dans data/store).
+  for (let i = 0; i < (book?.chapters.length ?? 0); i++) storeRemove(versionsKey(id, i));
+  storeRemove(`${SNAPSHOTS_KEY}_${id}`);
 }
 
 export function getBook(id: string): Book | null {
@@ -116,16 +122,16 @@ function versionsKey(bookId: string, chapterIdx: number) {
 export function saveChapterVersion(bookId: string, chapterIdx: number, content: string, label?: string): void {
   if (typeof window === "undefined") return;
   const key = versionsKey(bookId, chapterIdx);
-  const versions: ChapterVersion[] = JSON.parse(localStorage.getItem(key) || "[]");
+  const versions: ChapterVersion[] = JSON.parse(storeGet(key) || "[]");
   versions.unshift({ content, savedAt: new Date().toISOString(), label });
   // Keep max 10 versions per chapter
-  localStorage.setItem(key, JSON.stringify(versions.slice(0, 10)));
+  storeSet(key, JSON.stringify(versions.slice(0, 10)));
 }
 
 export function getChapterVersions(bookId: string, chapterIdx: number): ChapterVersion[] {
   if (typeof window === "undefined") return [];
   try {
-    return JSON.parse(localStorage.getItem(versionsKey(bookId, chapterIdx)) || "[]");
+    return JSON.parse(storeGet(versionsKey(bookId, chapterIdx)) || "[]");
   } catch { return []; }
 }
 
@@ -135,11 +141,11 @@ export function getChapterVersions(bookId: string, chapterIdx: number): ChapterV
  */
 export function remapChapterVersions(bookId: string, order: (number | null)[], oldCount: number): void {
   if (typeof window === "undefined") return;
-  const old = Array.from({ length: oldCount }, (_, i) => localStorage.getItem(versionsKey(bookId, i)));
-  for (let i = 0; i < Math.max(oldCount, order.length); i++) localStorage.removeItem(versionsKey(bookId, i));
+  const old = Array.from({ length: oldCount }, (_, i) => storeGet(versionsKey(bookId, i)));
+  for (let i = 0; i < Math.max(oldCount, order.length); i++) storeRemove(versionsKey(bookId, i));
   order.forEach((from, to) => {
     const raw = from === null ? null : old[from];
-    if (raw) localStorage.setItem(versionsKey(bookId, to), raw);
+    if (raw) storeSet(versionsKey(bookId, to), raw);
   });
 }
 
@@ -152,7 +158,7 @@ const MAX_SNAPSHOTS = 3;
 export function getBookSnapshots(bookId: string): BookSnapshot[] {
   if (typeof window === "undefined") return [];
   try {
-    return JSON.parse(localStorage.getItem(`${SNAPSHOTS_KEY}_${bookId}`) || "[]");
+    return JSON.parse(storeGet(`${SNAPSHOTS_KEY}_${bookId}`) || "[]");
   } catch { return []; }
 }
 
@@ -162,7 +168,7 @@ export function saveBookSnapshot(book: Book, label: string, order?: (number | nu
   const list = [{ book, savedAt: new Date().toISOString(), label, order }, ...getBookSnapshots(book.id)];
   for (let n = MAX_SNAPSHOTS; n > 0; n--) {
     try {
-      localStorage.setItem(`${SNAPSHOTS_KEY}_${book.id}`, JSON.stringify(list.slice(0, n)));
+      storeSet(`${SNAPSHOTS_KEY}_${book.id}`, JSON.stringify(list.slice(0, n)));
       return true;
     } catch { /* stockage plein : on réessaie avec moins d'instantanés */ }
   }
@@ -173,7 +179,7 @@ export function saveBookSnapshot(book: Book, label: string, order?: (number | nu
 export function popBookSnapshot(bookId: string): BookSnapshot | null {
   const [last, ...rest] = getBookSnapshots(bookId);
   if (!last) return null;
-  localStorage.setItem(`${SNAPSHOTS_KEY}_${bookId}`, JSON.stringify(rest));
+  storeSet(`${SNAPSHOTS_KEY}_${bookId}`, JSON.stringify(rest));
   return last;
 }
 

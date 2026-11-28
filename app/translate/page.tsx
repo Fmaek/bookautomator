@@ -69,8 +69,6 @@ export default function TranslatePage() {
     URL.revokeObjectURL(url);
   };
 
-  const ic = "w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-purple-500/50";
-
   return (
     <div className="p-4 md:p-8 min-h-screen">
       <div className="mb-8">

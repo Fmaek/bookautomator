@@ -6,7 +6,7 @@ import { Modal } from "./shared";
 import type { Studio } from "./useStudio";
 
 export default function StudioModals({ s }: { s: Studio }) {
-  const { appliedFixes, undoFix, chapters, dialogueIdx, setDialogueIdx, dialogueParagraph, setDialogueParagraph, dialogueInstruction, setDialogueInstruction, dialogueLoading, versionIdx, setVersionIdx, versions, consistencyResult, setConsistencyResult, consistencyLoading, showConsistency, setShowConsistency, consistencyIssues, selectedFixes, setSelectedFixes, applyingFixes, fixReport, duplicatesResult, setDuplicatesResult, duplicatesLoading, showDuplicates, setShowDuplicates, booktokContent, setBooktokContent, booktokLoading, showBooktok, setShowBooktok, newsletterIdx, setNewsletterIdx, newsletterContent, setNewsletterContent, newsletterLoading, runDialogue, restoreVersion, applySelectedFixes } = s;
+  const { fixProgress, appliedFixes, undoFix, chapters, dialogueIdx, setDialogueIdx, dialogueParagraph, setDialogueParagraph, dialogueInstruction, setDialogueInstruction, dialogueLoading, versionIdx, setVersionIdx, versions, consistencyResult, setConsistencyResult, consistencyLoading, showConsistency, setShowConsistency, consistencyIssues, selectedFixes, setSelectedFixes, applyingFixes, fixReport, duplicatesResult, setDuplicatesResult, duplicatesLoading, showDuplicates, setShowDuplicates, booktokContent, setBooktokContent, booktokLoading, showBooktok, setShowBooktok, newsletterIdx, setNewsletterIdx, newsletterContent, setNewsletterContent, newsletterLoading, runDialogue, restoreVersion, applySelectedFixes } = s;
   return (
     <>
       {/* Dialogue IA modal */}
@@ -128,11 +128,11 @@ export default function StudioModals({ s }: { s: Studio }) {
                     {consistencyIssues.map(issue => (
                       <li key={issue.id} className="p-3 rounded-xl border border-white/10 bg-white/[0.02]">
                         <label className="flex gap-3 cursor-pointer">
-                          <input type="checkbox" className="mt-1 accent-violet-500" disabled={issue.chapter === null || applyingFixes}
+                          <input type="checkbox" className="mt-1 accent-violet-500" disabled={applyingFixes}
                             checked={selectedFixes.includes(issue.id)}
                             onChange={() => setSelectedFixes(prev => prev.includes(issue.id) ? prev.filter(x => x !== issue.id) : [...prev, issue.id])} />
                           <span className="text-sm">
-                            <span className="text-violet-300 text-xs">{issue.chapter ? `Chapitre ${issue.chapter} — ${chapters[issue.chapter - 1]?.title || ""}` : "Tout le livre (conseil, non applicable automatiquement)"}{issue.type ? ` · ${issue.type}` : ""}</span>
+                            <span className="text-violet-300 text-xs">{issue.chapter ? `Chapitre ${issue.chapter} — ${chapters[issue.chapter - 1]?.title || ""}` : "Tout le livre : corrigé dans chaque chapitre concerné"}{issue.type ? ` · ${issue.type}` : ""}</span>
                             <span className="block text-white/80 mt-0.5">{issue.problem}</span>
                             <span className="block text-emerald-300/80 mt-0.5">→ {issue.fix}</span>
                           </span>
@@ -143,7 +143,7 @@ export default function StudioModals({ s }: { s: Studio }) {
                   <button onClick={applySelectedFixes} disabled={applyingFixes || selectedFixes.length === 0}
                     className="flex items-center gap-2 px-4 py-2 bg-violet-500 hover:bg-violet-600 disabled:opacity-40 text-white rounded-xl text-sm font-medium transition-colors">
                     {applyingFixes ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle size={14} />}
-                    {applyingFixes ? "Correction en cours…" : `Appliquer la sélection (${selectedFixes.length})`}
+                    {applyingFixes ? `Correction en cours… ${fixProgress}` : `Appliquer la sélection (${selectedFixes.length})`}
                   </button>
                 </>
               )}

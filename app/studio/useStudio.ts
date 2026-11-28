@@ -9,7 +9,9 @@ import { parseStudioPrefill, PREFILL_KEY, type StudioPrefill } from "@/lib/studi
 import { isFictionCategory } from "@/lib/genres";
 import { repeatedOpenings, chapterOpening } from "@/lib/repetition";
 import { conventionsFor } from "@/lib/bookLayout";
-import { callWrite, errorMessage } from "@/lib/api";
+import { callWrite, errorMessage, streamWrite } from "@/lib/api";
+
+const DRAFT_PAINT_MS = 150; // fréquence max. de rafraîchissement du chapitre qui s'écrit
 import { Mode, Chapter, countPages } from "./shared";
 import { useAnalysis } from "./useAnalysis";
 
@@ -220,13 +222,15 @@ export function useStudio() {
           chPayload.novelGenre = novelGenre;
           chPayload.novelTwists = novelTwists.filter(t => t.trim());
         }
-        const res = await fetch("/api/write", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(chPayload),
+        // Le chapitre s'affiche pendant qu'il s'écrit (rafraîchi toutes les 150 ms au plus, pour rester fluide).
+        let lastPaint = 0;
+        const data = await streamWrite<{ content?: string }>(chPayload, draft => {
+          const now = Date.now();
+          if (now - lastPaint < DRAFT_PAINT_MS) return;
+          lastPaint = now;
+          setChapters(prev => prev.map((c, j) => (j === i ? { ...c, draft } : c)));
         });
-        const data = await res.json();
-        if (!res.ok || !data.content) throw new Error(data.error || `HTTP ${res.status}`);
+        if (!data.content) throw new Error("Chapitre vide renvoyé par l'IA");
         let text: string = data.content;
         // Attaques de paragraphe répétées : une seule relance ciblée, on garde la version la moins répétitive.
         const issues = repeatedOpenings(text, openings);

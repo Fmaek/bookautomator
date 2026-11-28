@@ -4,6 +4,7 @@ import { VOICESTUDIO, VOICE_ID, activeEngine, engineFor } from "@/lib/voiceStudi
 import { synthCloneHF } from "@/lib/hfVoice";
 import { isWav } from "@/lib/wav";
 import { pronounce } from "@/lib/pronunciationStore";
+import { audioKey, getAudio, putAudio } from "@/lib/audioCache";
 
 // VoiceStudio tourne en local ; sur CPU un morceau de texte peut prendre plusieurs minutes.
 export const maxDuration = 900;
@@ -73,13 +74,22 @@ export async function POST(req: NextRequest) {
   const voice = typeof body.voice === "string" && VOICE_ID.test(body.voice) ? body.voice : "alloy";
   const speed = Math.min(2, Math.max(0.5, Number(body.speed) || 1));
   const language = typeof body.language === "string" && LANGUAGE.test(body.language) ? body.language : "fr";
+  // Déjà généré (même voix, même texte) : relu depuis le disque, instantané et sans quota.
+  // La clé ne dépend que de la demande (pas du moteur détecté, qui peut varier juste après le démarrage de VoiceStudio).
+  const asksLive = (body as { live?: unknown }).live === true;
+  const cacheKey = audioKey(["voice-route", voice, language, speed, asksLive ? "live" : "studio", text]);
+  const cached = await getAudio(cacheKey);
+  if (cached) return new NextResponse(new Uint8Array(cached.audio), { headers: { "Content-Type": cached.type, "Cache-Control": "no-store" } });
+
   const engine = await engineFor(voice);
+  const live = engine && asksLive;
 
   // Liseuse (live) avec une voix clonée : GPU gratuit Hugging Face (~2 s, WAV lu morceau par morceau).
   // Pas de secours sur CPU ici : plusieurs minutes par phrase bloqueraient la lecture.
-  if (engine && (body as { live?: unknown }).live === true) {
+  if (live) {
     try {
       const audio = await synthCloneHF(text, voice, language, req.signal);
+      void putAudio(cacheKey, audio, isWav(audio));
       return new NextResponse(new Uint8Array(audio), { headers: { "Content-Type": isWav(audio) ? "audio/wav" : "audio/mpeg", "Cache-Control": "no-store" } });
     } catch (e) {
       if (e instanceof Error && e.name === "AbortError") return new NextResponse(null, { status: 499 });
@@ -100,8 +110,9 @@ export async function POST(req: NextRequest) {
       // 429 = VoiceStudio occupé (une synthèse à la fois) : on le transmet pour que le client réessaie.
       return NextResponse.json({ ok: false, error: `Synthèse refusée par VoiceStudio (HTTP ${res.status}) ${detail}` }, { status: res.status === 429 ? 429 : 502 });
     }
-    const audio = await res.arrayBuffer();
-    return new NextResponse(audio, { headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" } });
+    const audio = Buffer.from(await res.arrayBuffer());
+    void putAudio(cacheKey, audio, false);
+    return new NextResponse(new Uint8Array(audio), { headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" } });
   } catch (e) {
     if (e instanceof Error && e.name === "AbortError") return new NextResponse(null, { status: 499 });
     const code = (e as { cause?: { code?: string } })?.cause?.code || "";

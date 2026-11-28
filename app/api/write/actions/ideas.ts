@@ -5,7 +5,10 @@ import { CATEGORIES } from "@/lib/categories";
 import { isFictionCategory, NOVEL_GENRES } from "@/lib/genres";
 import { FICTION_STRUCTURES, NONFICTION_STRUCTURES } from "@/lib/structures";
 import { parseStudioPrefill, subStylesFor } from "@/lib/studioOptions";
+import { memo } from "@/lib/memo";
 import { type ActionHandler, cleanText, extractJson } from "../shared";
+
+const WORK_CHECK_TTL = 7 * 24 * 3600_000; // une œuvre trouvée (ou non) dans Open Library ne change pas d'un jour à l'autre
 
 function closestCategory(label: string): string {
   const words = label.toLowerCase().split(/[^\p{L}]+/u).filter(w => w.length > 3);
@@ -15,6 +18,9 @@ function closestCategory(label: string): string {
 }
 
 const IDEA_COUNT = 10; // idées proposées par la page Inspiration
+// Pas de limite pratique au nombre de livres sources (garde-fou contre un envoi aberrant) ; le texte total reste borné.
+const MAX_SOURCES = 200;
+const STYLE_BUDGET = 12000; // caractères de profils de style, répartis entre tous les livres choisis
 
 /** Choix possibles du Studio pour une catégorie, écrits dans la consigne de l'IA (elle doit choisir parmi eux). */
 function studioChoices(category: string): string {
@@ -31,12 +37,16 @@ type Writer = { name: string; works: string[]; why: string };
 /** Vrai / faux selon Open Library ; null si le catalogue ne répond pas (on ne peut alors rien conclure). */
 async function workExists(author: string, title: string): Promise<boolean | null> {
   const url = `https://openlibrary.org/search.json?title=${encodeURIComponent(title)}&author=${encodeURIComponent(author)}&limit=1&fields=key`;
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
-    if (!res.ok) return null;
-    const data = await res.json();
-    return Number(data.numFound) > 0;
-  } catch { return null; }
+  const ask = async (): Promise<boolean | null> => {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      if (!res.ok) return null;
+      const data = await res.json();
+      return Number(data.numFound) > 0;
+    } catch { return null; }
+  };
+  // Réponse gardée une semaine ; catalogue muet : une seconde tentative, et rien n'est gardé.
+  return memo(`work:${url}`, WORK_CHECK_TTL, async () => (await ask()) ?? ask(), v => v !== null);
 }
 
 /**
@@ -57,7 +67,7 @@ async function verifyWriters(writers: Writer[]): Promise<{ writers: Writer[]; ve
 function parseMethodsIdeas(parsed: Record<string, unknown>) {
     const str = (v: unknown, max = 600) => cleanText(String(v ?? "")).slice(0, max);
     const list = (v: unknown, n: number) => (Array.isArray(v) ? v : []).slice(0, n).map(x => str(x, 200)).filter(Boolean);
-    const methods = (Array.isArray(parsed.methods) ? parsed.methods : []).slice(0, 5).map((m: Record<string, unknown>) => ({
+    const methods = (Array.isArray(parsed.methods) ? parsed.methods : []).slice(0, MAX_SOURCES).map((m: Record<string, unknown>) => ({
       source: str(m.source, 200), author: str(m.author, 120), structure: str(m.structure), narration: str(m.narration),
       voice: str(m.voice), signature: list(m.signature, 6), confidence: str(m.confidence, 20),
     }));
@@ -76,11 +86,14 @@ type Groq = Parameters<ActionHandler>[0]["groq"];
 
 /** Livres choisis comme sources, avec le profil de style mesuré quand il existe. */
 function bookListText(raw: unknown): string {
-  const books = (Array.isArray(raw) ? raw : []).slice(0, 5) as { title?: string; author?: string; category?: string; summary?: string; style?: string }[];
+  const books = (Array.isArray(raw) ? raw : []).slice(0, MAX_SOURCES) as { title?: string; author?: string; category?: string; summary?: string; style?: string }[];
+  // Autant de livres que voulu : un budget de texte fixe est réparti entre eux, pour que la demande reste lisible par l'IA.
+  const styleBudget = Math.max(250, Math.min(1500, Math.floor(STYLE_BUDGET / Math.max(books.length, 1))));
+  const summaryBudget = books.length > 10 ? 150 : 400;
   return books.map((b, i) => [
     `${i + 1}. « ${String(b.title || "").slice(0, 200)} »${b.author ? ` — ${String(b.author).slice(0, 120)}` : ""} (${String(b.category || "").slice(0, 120)})`,
-    b.summary ? `   Repères : ${String(b.summary).slice(0, 400)}` : "",
-    b.style ? `   PROFIL STYLISTIQUE MESURÉ SUR LE TEXTE (fais-lui confiance) :\n   ${String(b.style).slice(0, 1500)}` : "",
+    b.summary ? `   Repères : ${String(b.summary).slice(0, summaryBudget)}` : "",
+    b.style ? `   PROFIL STYLISTIQUE MESURÉ SUR LE TEXTE (fais-lui confiance) :\n   ${String(b.style).slice(0, styleBudget)}` : "",
   ].filter(Boolean).join("\n")).join("\n\n");
 }
 
@@ -170,12 +183,12 @@ JSON :
     // ── INSPIRATION → STUDIO : configuration complète du Studio pour une idée choisie ──
   inspire_studio: async ({ body, groq }) => {
       const idea = (body.idea || {}) as Record<string, unknown>;
-      const methods = (Array.isArray(body.methods) ? body.methods : []).slice(0, 5) as Record<string, unknown>[];
+      const methods = (Array.isArray(body.methods) ? body.methods : []).slice(0, MAX_SOURCES) as Record<string, unknown>[];
       const text = (v: unknown, max: number) => String(v ?? "").slice(0, max);
       const category = CATEGORIES.includes(text(idea.category, 80)) ? text(idea.category, 80) : closestCategory(text(idea.category, 80));
       const fiction = isFictionCategory(category);
       if (!text(idea.title, 200).trim()) return NextResponse.json({ error: "Idée sans titre." }, { status: 400 });
-      const methodText = methods.map(m => `— ${text(m.author || m.source, 120)} : structure ${text(m.structure, 400)} ; narration ${text(m.narration, 400)} ; voix ${text(m.voice, 400)} ; procédés : ${(Array.isArray(m.signature) ? m.signature : []).map(s => text(s, 120)).join(" ; ")}`).join("\n");
+      const methodText = methods.slice(0, 40).map(m => `— ${text(m.author || m.source, 120)} : structure ${text(m.structure, 400)} ; narration ${text(m.narration, 400)} ; voix ${text(m.voice, 400)} ; procédés : ${(Array.isArray(m.signature) ? m.signature : []).map(s => text(s, 120)).join(" ; ")}`).join("\n");
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
@@ -404,7 +417,7 @@ Pour chaque produit: revenus estimés, effort (1-5), priorité (Haute/Moyenne/Ba
   // (domaine public) ou d'un livre de l'utilisateur. Sortie : méthodes d'écriture par source + 3 idées structurées.
   book_inspiration: async ({ body, groq }) => {
       const { newCategory, newAudience } = body;
-      const books = (Array.isArray(body.books) ? body.books : []).slice(0, 5) as
+      const books = (Array.isArray(body.books) ? body.books : []).slice(0, MAX_SOURCES) as
         { title?: string; author?: string; category?: string; summary?: string; style?: string }[];
       if (!books.length) return NextResponse.json({ error: "Sélectionne au moins un livre." }, { status: 400 });
       const bookList = bookListText(books);
@@ -419,7 +432,8 @@ ${bookList}
 ${newCategory ? `Catégorie souhaitée : ${newCategory}` : ""}
 ${newAudience ? `Audience cible : ${newAudience}` : ""}
 
-1. Pour CHAQUE source, décris la MÉTHODE D'ÉCRITURE de son auteur (pas l'histoire) : comment il construit ses livres (structure, plan, découpage), sa narration (personne, temps, point de vue), sa voix et son rythme, ses procédés signature. Si un profil stylistique mesuré est fourni, appuie-toi dessus ; sinon, utilise ce que l'on sait de l'auteur. Si tu ne connais pas l'auteur, déduis prudemment du genre et dis-le dans "confidence".
+${books.length > 8 ? `(${books.length} sources : une méthode par AUTEUR, pas par livre ; chaque champ en une phrase, 3 procédés signature au plus.)
+` : ""}1. Pour CHAQUE source, décris la MÉTHODE D'ÉCRITURE de son auteur (pas l'histoire) : comment il construit ses livres (structure, plan, découpage), sa narration (personne, temps, point de vue), sa voix et son rythme, ses procédés signature. Si un profil stylistique mesuré est fourni, appuie-toi dessus ; sinon, utilise ce que l'on sait de l'auteur. Si tu ne connais pas l'auteur, déduis prudemment du genre et dis-le dans "confidence".
 2. Puis propose EXACTEMENT ${IDEA_COUNT} idées (pas moins) de livres originaux et variées entre elles (sujets, publics, formes différents) qui APPLIQUENT concrètement ces méthodes, sans copier les histoires. Chaque idée doit reprendre au moins deux procédés signature nommés ci-dessus, et "methodApplied" dit précisément lesquels et comment (structure, narration, voix, procédé : où et pourquoi dans ce livre). Une idée qui pourrait exister sans ces auteurs ne compte pas.
 "category" doit être EXACTEMENT l'une de ces catégories : ${CATEGORIES.join(" | ")}.
 
@@ -427,7 +441,7 @@ JSON :
 {"methods":[{"source":"titre","author":"auteur","structure":"…","narration":"…","voice":"…","signature":["procédé 1","procédé 2","procédé 3"],"confidence":"mesurée|connue|déduite"}],
  "ideas":[{"title":"…","category":"…","concept":"2-3 phrases","methodApplied":"comment le livre applique les méthodes ci-dessus (2-3 phrases)","inspiredBy":["titre source"],"twist":"…","chapters":["5 à 8 titres de chapitres courts"],"audience":"…","potential":"1 phrase"}]}` },
         ],
-        temperature: 0.8, max_tokens: 12000, response_format: { type: "json_object" },
+        temperature: 0.8, max_tokens: 16000, response_format: { type: "json_object" },
       });
       try {
         const parsed = JSON.parse(extractJson(completion.choices[0].message.content || "{}"));

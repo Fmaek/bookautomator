@@ -424,7 +424,8 @@ export default function ReadPage({ params }: { params: Promise<{ id: string }> }
           <ReadAloudBar reader={reader} voices={voices} paragraphs={paragraphs} lang={readingLang(book.language)}
             book={book} chapter={chapter} chapterIdx={chapterIdx} onClose={() => setShowListen(false)}
             nextParagraphs={book.chapters[chapterIdx + 1] ? splitParagraphs(book.chapters[chapterIdx + 1].content) : undefined}
-            onNextChapter={() => { chainingRef.current = true; setChapterIdx(i => Math.min(book.chapters.length - 1, i + 1)); }} />
+            onNextChapter={() => { chainingRef.current = true; setChapterIdx(i => Math.min(book.chapters.length - 1, i + 1)); }}
+            onJumpToChapter={i => { chainingRef.current = true; setChapterIdx(Math.max(0, Math.min(book.chapters.length - 1, i))); }} />
         )}
         {notice && (
           <div className={`px-6 py-2 text-xs flex items-center justify-between shrink-0 ${notice.startsWith("✓") ? "bg-emerald-500/10 text-emerald-300" : "bg-red-500/10 text-red-300"}`} role="status">

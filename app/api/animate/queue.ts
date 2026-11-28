@@ -169,6 +169,16 @@ async function render(id: string): Promise<void> {
     const { w, h } = frameSize(job.format);
     const voiceChunk = (await engineFor(job.voice)) ? 150 : 300; // voix clonée : morceaux courts
 
+    // Image de la scène suivante demandée pendant la voix off et l'animation de la scène en cours.
+    const prefetched = new Map<number, Promise<Buffer>>();
+    const prefetch = async (k: number) => {
+      if (k >= job.scenes.length || prefetched.has(k)) return;
+      if (await exists(path.join(dir, `s${k}.mp4`)) || await exists(path.join(dir, `s${k}.jpg`))) return;
+      const p = fetchImage(job.scenes[k].image, w, h, job.seed, signal);
+      p.catch(() => {}); // l'échec est traité quand la scène l'attend
+      prefetched.set(k, p);
+    };
+
     for (let i = 0; i < job.scenes.length; i++) {
       if (state.jobs.find(j => j.id === id)?.status !== "running") return; // annulée entre deux scènes
       const scene = job.scenes[i];
@@ -178,7 +188,7 @@ async function render(id: string): Promise<void> {
       if (!(await exists(img))) {
         update(id, { step: `${n} : image` }); await save();
         try {
-          await fs.writeFile(img, await fetchImage(scene.image, w, h, job.seed, signal));
+          await fs.writeFile(img, await (prefetched.get(i) ?? fetchImage(scene.image, w, h, job.seed, signal)));
         } catch (e) {
           if (signal.aborted) throw e;
           // Générateur d'images indisponible : carte d'ambiance aux couleurs de la scène, le film continue.
@@ -189,6 +199,8 @@ async function render(id: string): Promise<void> {
           update(id, { fallbackImages: [...(cur?.fallbackImages ?? []), i] });
         }
       }
+      prefetched.delete(i);
+      await prefetch(i + 1);
       // Une scène lit plusieurs paragraphes : voix par morceaux (même découpe que la file de voix off),
       // chaque morceau gardé sur disque pour reprendre, puis assemblé. Leurs durées calent les sous-titres.
       const pieces = chunkText(scene.narration, voiceChunk, voiceChunk);

@@ -24,7 +24,7 @@ interface CalendarDay {
   done: boolean;
 }
 
-function parseCalendarText(text: string, launchDay: number): CalendarDay[] {
+function parseCalendarText(text: string): CalendarDay[] {
   const days: CalendarDay[] = [];
   const lines = text.split("\n").filter(l => l.trim());
   for (const line of lines) {
@@ -82,7 +82,7 @@ export default function CalendarTool() {
       const saved = JSON.parse(localStorage.getItem(storeKey(selectedBook)) || "null") as { raw: string; done: number[] } | null;
       // eslint-disable-next-line react-hooks/set-state-in-effect -- lecture initiale après montage (localStorage, URL ou serveur local, absents au rendu serveur)
       setRawCalendar(saved?.raw || "");
-      setParsedDays(parseCalendarText(saved?.raw || "", 14));
+      setParsedDays(parseCalendarText(saved?.raw || ""));
       setDoneDays(new Set(saved?.done || []));
     } catch { /* stockage illisible : calendrier vide */ }
   }, [selectedBook]);
@@ -104,7 +104,7 @@ export default function CalendarTool() {
         platforms: platforms.join(", "),
       });
       setRawCalendar(data.calendar || "");
-      setParsedDays(parseCalendarText(data.calendar || "", 14));
+      setParsedDays(parseCalendarText(data.calendar || ""));
       setDoneDays(new Set());
       persist(data.calendar || "", new Set());
     } catch (e) { setError(errorMessage(e)); }

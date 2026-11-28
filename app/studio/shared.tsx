@@ -35,7 +35,7 @@ export function readabilityLabel(score: number): { label: string; color: string 
   return { label: "Expert", color: "text-red-400" };
 }
 
-export interface Chapter { title: string; content: string; status: "pending" | "writing" | "done"; imageUrl?: string; generatingImage?: boolean; beat?: string; part?: string; summary?: string }
+export interface Chapter { title: string; content: string; status: "pending" | "writing" | "done"; imageUrl?: string; generatingImage?: boolean; beat?: string; part?: string; summary?: string; draft?: string /* texte en cours d'écriture, non enregistré */ }
 
 export const countPages = (chs: { content?: string }[]) =>
   Math.round(chs.reduce((acc, c) => acc + (c.content?.split(/\s+/).filter(Boolean).length || 0), 0) / 250);

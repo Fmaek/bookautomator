@@ -28,23 +28,55 @@ export async function POST(req: NextRequest) {
   const body = await req.json();
   const { action } = body;
 
+  // hasOwn : « toString », « __proto__ »… restent des actions inconnues, comme avant.
+  const handler = typeof action === "string" && Object.hasOwn(ACTIONS, action) ? ACTIONS[action] : undefined;
+  if (!handler) return NextResponse.json({ error: "Action inconnue" }, { status: 400 });
+  if (body.stream === true) return streamAction(handler, body, groq);
+
   try {
-    // hasOwn : « toString », « __proto__ »… restent des actions inconnues, comme avant.
-    const handler = typeof action === "string" && Object.hasOwn(ACTIONS, action) ? ACTIONS[action] : undefined;
-    if (handler) return await handler({ body, groq });
-
-    return NextResponse.json({ error: "Action inconnue" }, { status: 400 });
-
+    return await handler({ body, groq });
   } catch (err) {
-    const status = (err as { status?: number })?.status;
-    if (status === 429 || status === 413) {
-      const wait = /try again in ([\d.]+m?[\d.]*s)/.exec(err instanceof Error ? err.message : "")?.[1];
-      return NextResponse.json({ error: `Quota de l'IA atteint pour le moment${wait ? ` : réessaie dans ${wait}` : ", réessaie dans une minute"}.` }, { status: 429 });
-    }
-    // Champ attendu absent (ex. `undefined.substring`) : message utile plutôt qu'une erreur technique.
-    if (err instanceof TypeError)
-      return NextResponse.json({ error: "Il manque des informations pour cette action : vérifie les champs du formulaire (livre choisi, texte saisi…)." }, { status: 400 });
-    const message = err instanceof Error ? err.message : "Erreur interne";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const { error, status } = errorReply(err);
+    return NextResponse.json({ error }, { status });
   }
+}
+
+/** Message et code HTTP lisibles pour une erreur d'action. */
+function errorReply(err: unknown): { error: string; status: number } {
+  const status = (err as { status?: number })?.status;
+  if (status === 429 || status === 413) {
+    const wait = /try again in ([\d.]+m?[\d.]*s)/.exec(err instanceof Error ? err.message : "")?.[1];
+    return { error: `Quota de l'IA atteint pour le moment${wait ? ` : réessaie dans ${wait}` : ", réessaie dans une minute"}.`, status: 429 };
+  }
+  // Champ attendu absent (ex. `undefined.substring`) : message utile plutôt qu'une erreur technique.
+  if (err instanceof TypeError)
+    return { error: "Il manque des informations pour cette action : vérifie les champs du formulaire (livre choisi, texte saisi…).", status: 400 };
+  return { error: err instanceof Error ? err.message : "Erreur interne", status: 500 };
+}
+
+/**
+ * `stream: true` : le texte part au fil de l'eau, une ligne JSON par morceau (NDJSON) :
+ * {"reset":true} au début de chaque appel à l'IA (une relance remplace le brouillon), {"t":"…"} pour le texte,
+ * puis {"done":<réponse habituelle>} ou {"error":"…","status":…}.
+ */
+function streamAction(handler: ActionHandler, body: Record<string, unknown>, groq: ReturnType<typeof createLlm>): Response {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (line: object) => { try { controller.enqueue(encoder.encode(`${JSON.stringify(line)}\n`)); } catch { /* lecteur parti */ } };
+      const live: typeof groq = {
+        chat: { completions: { create: params => { send({ reset: true }); return groq.chat.completions.create(params, t => send({ t })); } } },
+      };
+      try {
+        const res = await handler({ body, groq: live });
+        const data = await res.json().catch(() => ({}));
+        send(res.ok ? { done: data } : { error: data.error || `HTTP ${res.status}`, status: res.status });
+      } catch (err) {
+        send(errorReply(err));
+      } finally {
+        try { controller.close(); } catch { /* déjà fermé */ }
+      }
+    },
+  });
+  return new Response(stream, { headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" } });
 }

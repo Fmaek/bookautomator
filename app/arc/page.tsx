@@ -96,9 +96,6 @@ function ArcChart({ arcs, onHover }: { arcs: ArcEntry[]; onHover: (i: number | n
     return { d, col, opacity: 0.22 };
   });
 
-  // Line path
-  const linePath = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ");
-
   // Grid Y values
   const gridYs = [0, 25, 50, 75, 100];
 
@@ -578,8 +575,6 @@ export default function ArcPage() {
                       <div className="absolute left-[22px] top-4 bottom-4 w-px bg-white/[0.06]" />
                       <div className="space-y-4">
                         {result.turningPoints.map((tp, i) => {
-                          const fromEc = emotionColor(tp.fromEmotion);
-                          const toEc = emotionColor(tp.toEmotion);
                           const km = KEY_MOMENT_STYLES[tp.type] || KEY_MOMENT_STYLES["twist"];
                           return (
                             <div key={i} className="flex gap-4">

@@ -5,12 +5,23 @@ import { Agent, fetch as undiciFetch } from "undici";
 import { VOICESTUDIO, CLONE_SETTINGS, engineFor } from "./voiceStudio";
 import { synthCloneHF } from "./hfVoice";
 import { pronounce } from "./pronunciationStore";
+import { audioKey, getAudio, putAudio } from "./audioCache";
 
 // Sur CPU, un morceau peut prendre plusieurs minutes avant les premiers octets.
 const SLOW_SYNTHESIS = new Agent({ headersTimeout: 15 * 60_000, bodyTimeout: 15 * 60_000 });
 
 export async function speakMp3(raw: string, voice: string, language: string, speed: number, signal: AbortSignal): Promise<Buffer> {
   const text = await pronounce(raw); // dictionnaire de prononciation (noms propres…)
+  // Même phrase déjà dite par cette voix (relance d'un film, chapitre refait) : relue depuis le disque.
+  const key = audioKey(["speak-mp3", voice, language, speed, text]);
+  const cached = await getAudio(key);
+  if (cached && cached.type === "audio/mpeg") return cached.audio;
+  const audio = await synthesize(text, voice, language, speed, signal);
+  void putAudio(key, audio, false);
+  return audio;
+}
+
+async function synthesize(text: string, voice: string, language: string, speed: number, signal: AbortSignal): Promise<Buffer> {
   const engine = await engineFor(voice);
   if (engine) {
     try {

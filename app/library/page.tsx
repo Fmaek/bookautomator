@@ -281,12 +281,13 @@ export default function LibraryPage() {
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4">
-          {filtered.map((book, bi) => (
+          {filtered.map(book => (
             <div key={book.id} className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-5 hover:border-white/10 transition-all">
               <div className="flex items-start gap-4">
                 <Link href={`/read/${book.id}`} className="shrink-0">
                   <div className={`w-14 h-20 rounded-lg flex items-center justify-center transition-all hover:scale-105 ${book.hasCover && book.coverDataUrl ? "overflow-hidden" : book.hasCover ? "bg-gradient-to-br from-purple-500 to-pink-500" : "bg-white/5 border border-dashed border-white/10"}`}>
                     {book.hasCover && book.coverDataUrl
+                      // eslint-disable-next-line @next/next/no-img-element -- couverture en data URL locale : rien à optimiser
                       ? <img src={book.coverDataUrl} alt="cover" className="w-full h-full object-cover" />
                       : <BookOpen size={20} className={book.hasCover ? "text-white" : "text-white/20"} />}
                   </div>
@@ -354,7 +355,7 @@ export default function LibraryPage() {
                           <Send size={13} className="text-white/40" />
                         </Link>
                       )}
-                      <button onClick={() => handleDelete(book.id)} className="p-1.5 hover:bg-red-500/10 rounded-lg transition-colors">
+                      <button onClick={() => handleDelete(book.id)} aria-label={`Supprimer ${book.title}`} className="p-1.5 hover:bg-red-500/10 rounded-lg transition-colors">
                         <Trash2 size={13} className="text-white/30 hover:text-red-400" />
                       </button>
                     </div>

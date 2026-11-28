@@ -1,6 +1,6 @@
 /** Médias : podcast, résumé, traduction. */
 import { NextResponse } from "next/server";
-import { MODEL } from "@/lib/llm";
+import { LIGHT_MODEL, MODEL } from "@/lib/llm";
 import { type ActionHandler, cleanText, extractJson } from "../shared";
 import { CAMERAS, groupPassages, MAX_ANIMATE_SCENES, MAX_CHAPTER_CHARS, segmentChapter, type Camera } from "@/lib/animation";
 
@@ -12,7 +12,7 @@ export const mediaActions: Record<string, ActionHandler> = {
       // Tout le chapitre est lu, mot pour mot : l'IA ne fait que placer les changements de scène et décrire les images.
       const segments = segmentChapter(content, 450);
       const completion = await groq.chat.completions.create({
-        model: MODEL,
+        model: LIGHT_MODEL, // découpage en scènes : petit modèle, quota séparé
         messages: [
           { role: "system", content: "Tu es réalisateur de films d'animation et storyboarder. Tu traduis un texte en plans visuels cohérents. Réponds uniquement en JSON valide." },
           { role: "user", content: `Livre « ${String(body.bookTitle || "").slice(0, 200)} »${body.category ? ` (${String(body.category).slice(0, 80)})` : ""}, chapitre « ${String(body.chapterTitle || "").slice(0, 200)} ».

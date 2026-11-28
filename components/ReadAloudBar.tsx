@@ -39,9 +39,27 @@ interface Props {
   /** Chapitre suivant : son début est préparé pendant la fin de celui-ci, et la lecture peut enchaîner. */
   nextParagraphs?: string[];
   onNextChapter?: () => void;
+  /** Ouvre un autre chapitre sans arrêter la lecture (reprise là où on s'était arrêté). */
+  onJumpToChapter?: (index: number) => void;
 }
 
-export default function ReadAloudBar({ reader, voices, paragraphs, lang, book, chapter, chapterIdx, onClose, nextParagraphs, onNextChapter }: Props) {
+type ReadingPos = { chapter: number; para: number };
+const posKey = (bookId: string) => `bookautomator_reader_pos_${bookId}`;
+function savedPos(bookId: string): ReadingPos | null {
+  try {
+    const p = JSON.parse(localStorage.getItem(posKey(bookId)) || "null");
+    return p && Number.isInteger(p.chapter) && Number.isInteger(p.para) ? p : null;
+  } catch { return null; }
+}
+
+export default function ReadAloudBar({ reader, voices, paragraphs, lang, book, chapter, chapterIdx, onClose, nextParagraphs, onNextChapter, onJumpToChapter }: Props) {
+  const [resumePos] = useState<ReadingPos | null>(() => savedPos(book.id)); // lu une fois, à l'ouverture de la barre
+  const resumeAt = useRef<number | null>(null); // paragraphe de départ quand on rouvre un autre chapitre pour reprendre
+  // Position de lecture mémorisée à chaque paragraphe lu.
+  useEffect(() => {
+    if (reader.status === "idle" || reader.index < 0) return;
+    try { localStorage.setItem(posKey(book.id), JSON.stringify({ chapter: chapterIdx, para: reader.index })); } catch { /* non mémorisé */ }
+  }, [reader.status, reader.index, chapterIdx, book.id]);
   const [pauseMs, setPauseMs] = useState(() => Number(savedPref(PAUSE_KEY, "400")) || 0);
   const [autoNext, setAutoNext] = useState(() => savedPref(AUTONEXT_KEY, "1") === "1");
   const [rules, setRules] = useState<PronRule[]>([]);
@@ -105,6 +123,7 @@ export default function ReadAloudBar({ reader, voices, paragraphs, lang, book, c
 
   // Chapitre suivant affiché après une fin de lecture : on enchaîne (son début est déjà prêt).
   useEffect(() => {
+    if (resumeAt.current !== null) { const p = resumeAt.current; resumeAt.current = null; start(p); return; }
     if (!continueNext.current) return;
     continueNext.current = false;
     start(0);
@@ -160,6 +179,15 @@ export default function ReadAloudBar({ reader, voices, paragraphs, lang, book, c
         className="flex items-center gap-1.5 px-3 py-1.5 bg-white/5 hover:bg-white/10 disabled:opacity-30 text-white/60 rounded-lg">
         <Square size={11} /> Stop
       </button>
+      {reader.status === "idle" && resumePos && resumePos.para > 0 && (resumePos.chapter === chapterIdx ? resumePos.para < paragraphs.length : !!onJumpToChapter) && (
+        <button onClick={() => {
+          if (resumePos.chapter === chapterIdx) start(resumePos.para);
+          else { resumeAt.current = resumePos.para; onJumpToChapter!(resumePos.chapter); }
+        }} disabled={engine === "voicestudio" && !studioVoice}
+          className="px-3 py-1.5 bg-white/5 hover:bg-white/10 disabled:opacity-30 text-purple-200 rounded-lg">
+          Reprendre {resumePos.chapter === chapterIdx ? "" : `au chapitre ${resumePos.chapter + 1}, `}au paragraphe {resumePos.para + 1}
+        </button>
+      )}
       {reader.status !== "idle" && <span className="text-white/35">Paragraphe {reader.index + 1}/{reader.total}</span>}
       {reader.buffering && reader.status === "playing" && (
         <span className="text-white/45 flex items-center gap-1.5"><Loader2 size={12} className="animate-spin" /> VoiceStudio prépare le paragraphe…</span>

@@ -21,3 +21,23 @@ export function sameIssue(a: { chapter: number | null; problem: string }, b: { c
   const common = [...wa].filter(w => wb.has(w)).length;
   return common / Math.min(wa.size, wb.size) >= threshold;
 }
+
+// Mots à majuscule qui ne désignent pas un personnage ou un lieu.
+const NOT_NAMES = new Set(["le", "la", "les", "un", "une", "des", "dans", "chapitre", "chapitres", "il", "elle", "ils", "elles", "ce", "cette",
+  "quand", "puis", "mais", "alors", "son", "sa", "ses", "leur", "leurs", "au", "aux", "du", "de", "et", "en", "on", "tout", "tous", "livre"]);
+const norm = (t: string) => t.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+
+/**
+ * Pour un problème qui concerne « tout le livre » : les chapitres (0 = premier) où il se voit, d'après les passages
+ * cités et les noms propres de sa description. Sans indice, ou si aucun chapitre ne contient d'indice, tous les chapitres
+ * écrits : mieux vaut un appel de trop qu'un chapitre oublié.
+ */
+export function chaptersConcerned(problem: string, contents: string[]): number[] {
+  const written = contents.map((c, i) => (c.trim() ? i : -1)).filter(i => i >= 0);
+  const quotes = [...problem.matchAll(/[«"“]\s*([^»"”]{4,80}?)\s*[»"”]/g)].map(m => norm(m[1].trim()));
+  const names = [...problem.matchAll(/\b[A-ZÀ-Ý][\p{L}'’-]{2,}/gu)].map(m => m[0]).filter(w => !NOT_NAMES.has(w.toLowerCase())).map(norm);
+  const clues = [...new Set([...quotes, ...names])];
+  if (!clues.length) return written;
+  const hit = written.filter(i => { const text = norm(contents[i]); return clues.some(c => text.includes(c)); });
+  return hit.length ? hit : written;
+}

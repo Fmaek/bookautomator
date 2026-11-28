@@ -47,7 +47,6 @@ export default function LandingTool() {
     const cta = (label: string) => safeUrl
       ? `<a class="cta-btn" href="${safeUrl}" target="_blank" rel="noopener noreferrer">${label}</a>`
       : `<span class="cta-btn" title="Ajoute ton lien d'achat dans BookAutomator puis réexporte">${label} (lien d'achat à ajouter)</span>`;
-    const sections = landingText.split("\n").filter(l => l.trim());
     const coverImg = b?.coverDataUrl
       ? `<img src="${b.coverDataUrl}" alt="${b.title}" style="width:200px;border-radius:12px;box-shadow:0 20px 60px rgba(0,0,0,0.4);" />`
       : `<div style="width:200px;height:300px;background:linear-gradient(135deg,#6d28d9,#db2777);border-radius:12px;display:flex;align-items:center;justify-content:center;color:white;font-weight:bold;font-size:18px;text-align:center;padding:20px;">${b?.title || "Livre"}</div>`;

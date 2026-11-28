@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { WIKIMEDIA_HEADERS } from "@/lib/corpus";
+import { memo, retry } from "@/lib/memo";
+
+const SEARCH_TTL = 3600_000;
 
 export interface BookResult {
   id: string;
@@ -197,13 +200,16 @@ export async function GET(req: NextRequest) {
     const frenchOnly = searchParams.get("lang") !== "all";
     const pdfOnly = searchParams.get("pdf") === "1";
     // Chaque source a son propre délai : une source lente ou en panne ne bloque pas les autres.
+    // Même recherche refaite dans l'heure : réponse gardée ; source en échec : une seconde tentative.
+    const ask = (name: string, fn: () => Promise<BookResult[]>): [string, Promise<BookResult[]>] =>
+      [name, memo(`books:${name}|${type}|${frenchOnly}|${query.toLowerCase()}`, SEARCH_TTL, () => retry(fn), r => r.length > 0)];
     const sources: [string, Promise<BookResult[]>][] = [
-      ["Gutenberg", searchGutenberg(query, type, frenchOnly)],
-      ["Internet Archive", searchArchive(query, type, frenchOnly)],
-      ["Wikisource", searchWikisource(query, "fr")],
-      ["Open Library", searchOpenLibrary(query, type)],
+      ask("Gutenberg", () => searchGutenberg(query, type, frenchOnly)),
+      ask("Internet Archive", () => searchArchive(query, type, frenchOnly)),
+      ask("Wikisource", () => searchWikisource(query, "fr")),
+      ask("Open Library", () => searchOpenLibrary(query, type)),
     ];
-    if (!frenchOnly) sources.push(["Wikisource (anglais)", searchWikisource(query, "en")]);
+    if (!frenchOnly) sources.push(ask("Wikisource (anglais)", () => searchWikisource(query, "en")));
     const settled = await Promise.allSettled(sources.map(([, p]) => p));
     const failed = sources.map(([name]) => name).filter((_, i) => settled[i].status === "rejected");
 

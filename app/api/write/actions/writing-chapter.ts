@@ -11,7 +11,6 @@ export const writingChapterActions: Record<string, ActionHandler> = {
       const { title, chapterTitle, chapterIndex, totalChapters, category, style } = body;
       const { description: chDesc, themes: chThemes, savedStyleDescription: chSavedStyle, categoryFocus, categorySubStyles: rawSubStyles, styleBrief } = body;
       const categorySubStyleArr: string[] = Array.isArray(rawSubStyles) ? rawSubStyles : (rawSubStyles ? [rawSubStyles] : []);
-      const categorySubStyle = categorySubStyleArr.join(" + ");
       const isNovel = isFictionCategory(category);
 
       // Mémoire du livre : ce qui s'est passé avant, pour la cohérence entre chapitres.
@@ -46,7 +45,7 @@ export const writingChapterActions: Record<string, ActionHandler> = {
 
 
       if (isNovel) {
-        const { novelBible, novelGenre, novelTwists: chNovelTwists, description } = body;
+        const { novelBible, novelGenre, description } = body;
         const act = phaseAt(chStructure, Number(chapterIndex) || 1, Number(totalChapters) || 1);
         const novelContext = [continuityBlock, chSavedStyle ? `STYLE PERSONNEL DE L'AUTEUR (reproduire fidèlement):\n${chSavedStyle}` : "", styleBlock].filter(Boolean).join("\n\n");
 
@@ -238,7 +237,6 @@ Aucun titre, aucun astérisque, aucun commentaire.`,
       }
 
       // ── Sub-style literary system — full writing conventions per category ──
-      const subStyle = categorySubStyle || "";
       const categorySubStyleGuides: Record<string, string> = {
         // ─── BUSINESS ─────────────────────────────────────────────────────
         "Guide pratique": `Écris le chapitre "${chapterTitle}" (${chapterIndex}/${totalChapters}) du livre "${title}" en mode GUIDE PRATIQUE.

@@ -1,8 +1,9 @@
 ﻿# Lance BookAutomator : serveur Next (port 3001), serveur social (8001) s'il est installé,
 # vérifie VoiceStudio (3900), puis ouvre l'app dans le navigateur.
 # Usage : double-clic sur le raccourci « BookAutomator », ou
-#   powershell -ExecutionPolicy Bypass -File launcher\start-bookautomator.ps1 [-NoBrowser]
-param([switch]$NoBrowser)
+#   powershell -ExecutionPolicy Bypass -File launcher\start-bookautomator.ps1 [-NoBrowser] [-Prod]
+# -Prod : version compilée (next build puis next start) — démarrage plus long, pages bien plus rapides ensuite.
+param([switch]$NoBrowser, [switch]$Prod)
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
@@ -37,8 +38,9 @@ try {
         Write-Host "BookAutomator tourne déjà sur $AppUrl"
     } else {
         Write-Host "Démarrage de BookAutomator…"
+        $cmd = if ($Prod) { "npm run build > `"$Logs\build.log`" 2>&1 && npm run start > `"$Logs\app.log`" 2>&1" } else { "npm run dev > `"$Logs\app.log`" 2>&1" }
         Start-Process -FilePath "cmd.exe" -WorkingDirectory $Root -WindowStyle Minimized `
-            -ArgumentList "/c", "title BookAutomator (ne pas fermer) && npm run dev > `"$Logs\app.log`" 2>&1"
+            -ArgumentList "/c", "title BookAutomator (ne pas fermer) && $cmd"
     }
 
     # 2. Serveur social (publication automatique) : seulement si Python et ses dépendances sont là
@@ -56,7 +58,7 @@ try {
     }
 
     # 3. Attendre que l'app réponde (première compilation : jusqu'à ~1 min 30)
-    $deadline = (Get-Date).AddSeconds(120)
+    $deadline = (Get-Date).AddSeconds($(if ($Prod) { 420 } else { 120 })) # la compilation complète prend plusieurs minutes
     while (-not (Test-Port 3001) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 800 }
     if (-not (Test-Port 3001)) {
         Show-Message "BookAutomator n'a pas démarré. Regarde le journal : $Logs\app.log"

@@ -14,6 +14,10 @@ export const MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
 const FALLBACK_MODELS = (process.env.GROQ_FALLBACK_MODELS || "openai/gpt-oss-20b")
   .split(",").map(m => m.trim()).filter(Boolean);
 
+// Petites tâches (résumé de chapitre, vérification d'un chapitre neuf, découpage en scènes) : modèle léger,
+// qui a son propre quota journalier chez Groq. Les routes l'indiquent avec `model: LIGHT_MODEL`.
+export const LIGHT_MODEL = process.env.GROQ_LIGHT_MODEL || "openai/gpt-oss-20b";
+
 // gpt-oss raisonne avant de répondre ; ces jetons comptent dans max_tokens, on garde une marge.
 const REASONING_MARGIN = 512;
 
@@ -81,6 +85,95 @@ async function ollama(model: string, params: ChatParams): Promise<Completion> {
   } as unknown as Completion;
 }
 
+// ── Texte au fil de l'eau (streaming) : le Studio affiche le chapitre pendant qu'il s'écrit ──
+export type OnToken = (text: string) => void;
+
+/** Lit un corps de réponse ligne par ligne (SSE d'OpenRouter, NDJSON d'Ollama). */
+async function* readLines(body: AsyncIterable<Uint8Array>): AsyncGenerator<string> {
+  const dec = new TextDecoder();
+  let buf = "";
+  for await (const chunk of body) {
+    buf += dec.decode(chunk, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) { yield buf.slice(0, i).trimEnd(); buf = buf.slice(i + 1); }
+  }
+  buf += dec.decode();
+  if (buf.trim()) yield buf.trim();
+}
+
+const asCompletion = (model: string, text: string, finish: string | null, tokens: number) => ({
+  id: `stream-${Date.now()}`, object: "chat.completion", created: Math.floor(Date.now() / 1000), model,
+  choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: finish ?? "stop", logprobs: null }],
+  usage: { prompt_tokens: 0, completion_tokens: tokens, total_tokens: tokens },
+}) as unknown as Completion;
+
+type GroqChunk = { choices: { delta?: { content?: string | null }; finish_reason?: string | null }[]; x_groq?: { usage?: { total_tokens?: number } } };
+
+async function streamGroq(client: Groq, model: string, params: ChatParams, onToken: OnToken): Promise<Completion> {
+  const create = client.chat.completions.create as unknown as (p: object) => Promise<AsyncIterable<GroqChunk>>;
+  const stream = await create.call(client.chat.completions, {
+    reasoning_effort: "low", ...params, model, max_tokens: (params.max_tokens ?? 2048) + REASONING_MARGIN, stream: true,
+  });
+  let text = "", finish: string | null = null, tokens = 0;
+  for await (const chunk of stream) {
+    const c = chunk.choices[0];
+    if (c?.delta?.content) { text += c.delta.content; onToken(c.delta.content); }
+    if (c?.finish_reason) finish = c.finish_reason;
+    tokens = chunk.x_groq?.usage?.total_tokens ?? tokens;
+  }
+  return asCompletion(model, text, finish, tokens || Math.round(text.length / 4));
+}
+
+async function streamOpenRouter(apiKey: string, model: string, params: ChatParams, onToken: OnToken): Promise<Completion> {
+  const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", "X-Title": "BookAutomator" },
+    body: JSON.stringify({ ...params, model, stream: true, max_tokens: (params.max_tokens ?? 2048) + REASONING_MARGIN }),
+    signal: AbortSignal.timeout(OPENROUTER_TIMEOUT_MS),
+  });
+  if (!res.ok || !res.body) {
+    const data = await res.json().catch(() => ({}));
+    throw Object.assign(new Error(`OpenRouter (${model}) : ${data?.error?.message || `HTTP ${res.status}`}`), { status: res.status, fallthrough: true });
+  }
+  let text = "", finish: string | null = null;
+  for await (const line of readLines(res.body as unknown as AsyncIterable<Uint8Array>)) {
+    if (!line.startsWith("data:")) continue; // commentaires « : OPENROUTER PROCESSING »
+    const payload = line.slice(5).trim();
+    if (payload === "[DONE]") break;
+    const data = JSON.parse(payload);
+    if (data.error) throw Object.assign(new Error(`OpenRouter (${model}) : ${data.error.message || "erreur"}`), { status: Number(data.error.code) || 502, fallthrough: true });
+    const c = data.choices?.[0];
+    if (c?.delta?.content) { text += c.delta.content; onToken(c.delta.content); }
+    if (c?.finish_reason) finish = c.finish_reason;
+  }
+  return asCompletion(model, text, finish, Math.round(text.length / 4));
+}
+
+async function streamOllama(model: string, params: ChatParams, onToken: OnToken): Promise<Completion> {
+  let res;
+  try {
+    res = await undiciFetch(`${OLLAMA_URL}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model, stream: true, messages: params.messages,
+        options: { num_ctx: OLLAMA_CONTEXT, num_predict: params.max_tokens ?? 2048, temperature: params.temperature ?? 0.8 } }),
+      dispatcher: SLOW_LOCAL,
+    });
+  } catch {
+    throw Object.assign(new Error("Quotas Groq et OpenRouter atteints, et Ollama n'est pas lancé sur ce PC (ouvre Ollama, puis réessaie)."), { status: 503 });
+  }
+  if (!res.ok || !res.body) throw Object.assign(new Error(`Ollama (${model}) : HTTP ${res.status}`), { status: res.status >= 400 ? res.status : 502 });
+  let text = "", finish: string | null = null, tokens = 0;
+  for await (const line of readLines(res.body as unknown as AsyncIterable<Uint8Array>)) {
+    if (!line) continue;
+    const data = JSON.parse(line) as { message?: { content?: string }; done?: boolean; done_reason?: string; error?: string; eval_count?: number; prompt_eval_count?: number };
+    if (data.error) throw Object.assign(new Error(`Ollama (${model}) : ${data.error}`), { status: 502 });
+    if (data.message?.content) { text += data.message.content; onToken(data.message.content); }
+    if (data.done) { finish = data.done_reason === "length" ? "length" : "stop"; tokens = (data.eval_count ?? 0) + (data.prompt_eval_count ?? 0); }
+  }
+  return asCompletion(model, text, finish, tokens);
+}
+
 /** Client Groq : bascule de modèle sur limite de débit (429), retries patients sur le dernier. */
 // Quotas gratuits connus (pour la jauge) ; surchargeables si l'offre change.
 const GROQ_DAILY_TOKENS = Number(process.env.GROQ_DAILY_TOKENS) || 200_000;
@@ -131,22 +224,30 @@ export function createLlm(apiKey: string) {
   return {
     chat: {
       completions: {
-        create: (params: ChatParams): Promise<Completion> => {
+        /** `onToken` : reçoit le texte au fil de l'eau (pas en mode JSON). Sans lui, réponse en une fois, comme avant. */
+        create: (params: ChatParams, onToken?: OnToken): Promise<Completion> => {
+          const streaming = onToken && !params.response_format;
+          let started = false; // texte déjà envoyé : basculer vers un autre modèle mélangerait deux textes
+          const emit: OnToken = t => { started = true; onToken!(t); };
           // Un autre modèle explicitement demandé : pas de bascule. (Les routes passent `model: MODEL`, ce qui reste le cas par défaut.)
-          if (params.model && params.model !== MODEL) return call(patient, params.model, params) as Promise<Completion>;
-          const chain = llmChain().map(l => l.id);
+          // Tâche légère : le petit modèle d'abord (son quota journalier est séparé), le gros en secours.
+          const light = params.model === LIGHT_MODEL;
+          if (params.model && params.model !== MODEL && !light) return call(patient, params.model, params) as Promise<Completion>;
+          const ids = llmChain().map(l => l.id);
+          const chain = light ? [LIGHT_MODEL, ...ids.filter(id => id !== LIGHT_MODEL)] : ids;
           return withFallback(chain, async (model, isLast) => {
             const out = await (model.startsWith(OLLAMA_PREFIX)
-              ? ollama(model.slice(OLLAMA_PREFIX.length), params)
+              ? (streaming ? streamOllama(model.slice(OLLAMA_PREFIX.length), params, emit) : ollama(model.slice(OLLAMA_PREFIX.length), params))
               : model.startsWith(OPENROUTER_PREFIX)
-              ? openRouter(openRouterKey!, model.slice(OPENROUTER_PREFIX.length), params)
+              ? (streaming ? streamOpenRouter(openRouterKey!, model.slice(OPENROUTER_PREFIX.length), params, emit) : openRouter(openRouterKey!, model.slice(OPENROUTER_PREFIX.length), params))
               // Groq en dernier recours seulement sans OpenRouter : le SDK attend alors le « retry-after ».
+              : streaming ? streamGroq(isLast ? patient : quick, model, params, emit)
               : call(isLast ? patient : quick, model, params) as Promise<Completion>);
             void recordUsage(model, out.usage?.total_tokens ?? 0); // jauge du jour, sans retarder la réponse
             return out;
           },
             // Code HTTP plutôt que `instanceof` (classes dupliquées par l'empaquetage).
-            e => (e as { fallthrough?: boolean })?.fallthrough === true || RETRY_ELSEWHERE.includes((e as { status?: number })?.status ?? 0));
+            e => !started && ((e as { fallthrough?: boolean })?.fallthrough === true || RETRY_ELSEWHERE.includes((e as { status?: number })?.status ?? 0)));
         },
       },
     },

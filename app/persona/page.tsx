@@ -103,6 +103,7 @@ export default function PersonaPage() {
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-5 space-y-3">
               <h3 className="text-white font-semibold text-sm">Photo du persona</h3>
               {previewImg ? (
+                // eslint-disable-next-line @next/next/no-img-element -- aperçu local (data URL) : rien à optimiser
                 <img src={previewImg} alt="Persona" className="w-32 h-32 rounded-2xl object-cover border border-white/10" />
               ) : (
                 <div className="w-32 h-32 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center">

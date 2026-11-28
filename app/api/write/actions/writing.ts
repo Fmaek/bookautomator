@@ -1,6 +1,6 @@
 /** Écriture : plan, amélioration, suite, dialogues, mémoire, cohérence. */
 import { NextResponse } from "next/server";
-import { MODEL } from "@/lib/llm";
+import { LIGHT_MODEL, MODEL } from "@/lib/llm";
 import { findStructure, pickBetween } from "@/lib/structures";
 import { isFictionCategory, formatFor, genreGuide } from "@/lib/genres";
 import { type ActionHandler, cleanText, extractJson, SYSTEM_AUTHOR } from "../shared";
@@ -178,7 +178,7 @@ Retourne uniquement le paragraphe réécrit, sans commentaire ni explication.` }
       if (typeof content !== "string" || !content.trim())
         return NextResponse.json({ error: "content manquant" }, { status: 400 });
       const completion = await groq.chat.completions.create({
-        model: MODEL,
+        model: LIGHT_MODEL, // tâche légère : petit modèle, quota séparé
         messages: [
           { role: "system", content: "Tu résumes des chapitres pour la mémoire d'un auteur. Factuel, dense, sans style." },
           { role: "user", content: `Résume le chapitre "${chapterTitle || ""}" en 3 à 5 phrases : personnages présents (noms exacts), événements, révélations, idées ou conseils clés déjà donnés, état final de la situation. Rien d'autre.\n\n${content.slice(0, 12000)}` },
@@ -246,7 +246,7 @@ JSON : {"pieces": [{"kind": "${wanted[0]}", "content": "…"}]}` },
         ? `CE QUI PRÉCÈDE (mémoire de l'histoire) :\n${String(body.memory || "(début du livre)").slice(0, 6000)}\n\nCHAPITRE ${focus} À VÉRIFIER, "${list[focus - 1].title}" :\n${String(list[focus - 1].content || "").slice(0, 12000)}`
         : list.map((c, i) => `Ch.${i + 1} "${c.title}":\n${String(c.content || "").substring(0, perChapter)}`).join("\n\n");
       const completion = await groq.chat.completions.create({
-        model: MODEL,
+        model: focused ? LIGHT_MODEL : MODEL, // vérification d'un chapitre neuf : petit modèle
         messages: [
           { role: "system", content: "Tu es un éditeur professionnel spécialisé dans la cohérence et la continuité des manuscrits. Réponds uniquement en JSON valide." },
           { role: "user", content: `Vérifie la cohérence du livre "${bookTitle}".

@@ -40,9 +40,6 @@ export default function FunnelTool() {
     URL.revokeObjectURL(url);
   };
 
-  // Parse sections from result
-  const sections = result ? result.split(/\d\.\s+(?=[A-Z])/).filter(Boolean) : [];
-
   const ic = "w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white placeholder-white/30 text-sm focus:outline-none focus:border-purple-500/50";
 
   return (

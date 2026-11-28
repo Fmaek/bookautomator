@@ -238,7 +238,6 @@ export default function CoverPage() {
   const [show3D, setShow3D]       = useState(false);
   const [abVariants, setAbVariants] = useState<{ blob: string; seed: number }[]>([]);
   const [abLoading, setAbLoading] = useState(false);
-  const [abLoadedCount, setAbLoadedCount] = useState(0);
   const [qrUrl, setQrUrl]         = useState("");
   const [showQr, setShowQr]       = useState(false);
   const canvasRef   = useRef<HTMLCanvasElement>(null);
@@ -372,7 +371,6 @@ export default function CoverPage() {
     if (!aiPrompt && !title) return;
     setAbLoading(true);
     setAbVariants([]);
-    setAbLoadedCount(0);
     const seeds = [
       Math.floor(Math.random() * 99999),
       Math.floor(Math.random() * 99999),
