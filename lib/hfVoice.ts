@@ -72,7 +72,7 @@ async function upload(space: string, voice: string, ref: Reference, headers: Rec
 }
 
 /** Résultat d'un appel Gradio : le flux se termine par « event: complete » (données) ou « event: error ». */
-function parseEvents(stream: string): string {
+export function parseEvents(stream: string): string {
   for (const block of stream.split(/\n\n+/)) {
     const event = /^event: (\w+)/m.exec(block)?.[1];
     const data = /^data: (.*)$/m.exec(block)?.[1];

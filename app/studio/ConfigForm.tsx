@@ -182,7 +182,7 @@ export default function ConfigForm({ s }: { s: Studio }) {
                           </button>
                         ))}
                       </div>
-                      <p className="text-white/20 text-xs mt-1.5">⏱️ Génération ~15-30 sec par illustration via Pollinations AI</p>
+                      <p className="text-white/20 text-xs mt-1.5">⏱️ Génération ~10 sec par illustration (FLUX, sans filigrane)</p>
                     </div>
                   )}
                 </div>

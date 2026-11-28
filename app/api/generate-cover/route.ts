@@ -1,43 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
+import { generateImage } from "@/lib/imageGen";
 
+export const maxDuration = 300;
+
+/**
+ * Couverture (portrait 2:3) générée par FLUX, sans filigrane.
+ * `portrait=1` : photo carrée d'auteur (page Persona), le prompt décrit la personne.
+ */
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const prompt   = searchParams.get("prompt")  || "Professional book cover";
-  const model    = searchParams.get("model")   || "flux";
-  const seed     = searchParams.get("seed")    || String(Math.floor(Math.random() * 99999));
-  const width    = "512";
-  const height   = "768";
+  const prompt = (searchParams.get("prompt") || "Professional book cover").slice(0, 1000);
+  const seedParam = Number(searchParams.get("seed"));
+  const seed = Number.isFinite(seedParam) && seedParam > 0 ? Math.floor(seedParam) : undefined;
+  const portrait = searchParams.get("portrait") === "1";
 
-  const encoded  = encodeURIComponent(
-    `Professional book cover illustration, no text, no letters, no words. ${prompt}. Cinematic lighting, dramatic atmosphere, portrait 3:4 format, bestseller quality, ultra HD photorealistic.`
-  );
-
-  const pollinationsUrl =
-    `https://image.pollinations.ai/prompt/${encoded}?width=${width}&height=${height}&seed=${seed}&model=${model}&nologo=true&enhance=true`;
+  const full = portrait
+    ? `${prompt}. Professional portrait photo, high quality, realistic.`
+    : `Professional book cover illustration, no text, no letters, no words. ${prompt}. Cinematic lighting, dramatic atmosphere, portrait format, bestseller quality.`;
 
   try {
-    const res = await fetch(pollinationsUrl, {
-      // Give Pollinations up to 90 seconds (models can be slow)
-      signal: AbortSignal.timeout(90_000),
-    });
-
-    if (!res.ok) {
-      return NextResponse.json({ error: `Pollinations error ${res.status}` }, { status: 502 });
-    }
-
-    const contentType = res.headers.get("content-type") || "image/jpeg";
-    const buffer = await res.arrayBuffer();
-
-    return new NextResponse(buffer, {
-      status: 200,
-      headers: {
-        "Content-Type": contentType,
-        // Allow canvas to read pixels — same-origin response, no CORS issue
-        "Cache-Control": "public, max-age=3600",
-      },
+    const { image, type } = await generateImage(full, 512, portrait ? 512 : 768, seed, req.signal);
+    return new NextResponse(new Uint8Array(image), {
+      headers: { "Content-Type": type, "Cache-Control": "public, max-age=3600" },
     });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "timeout";
-    return NextResponse.json({ error: msg }, { status: 504 });
+    if (req.signal.aborted) return new NextResponse(null, { status: 499 });
+    return NextResponse.json({ error: err instanceof Error ? err.message : "Génération impossible" }, { status: 502 });
   }
 }

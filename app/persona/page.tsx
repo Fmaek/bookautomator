@@ -33,14 +33,12 @@ export default function PersonaPage() {
     const descMatch = result.match(/DESCRIPTION PHOTO[:\s]+([^\n]+(?:\n[^\n]+)*?)(?=\n\d+\.|$)/i);
     const desc = descMatch?.[1]?.trim() || `Professional author headshot, ${style}, confident, neutral background`;
     setGeneratingImg(true);
-    const prompt = encodeURIComponent(`Portrait photo of an author, ${desc}, professional, high quality, realistic`);
-    const url = `https://image.pollinations.ai/prompt/${prompt}?width=400&height=400&model=flux&nologo=true&seed=${Date.now()}`;
-    const img = new window.Image();
-    img.onload = () => { setPreviewImg(url); setGeneratingImg(false); };
-    img.onerror = () => setGeneratingImg(false);
-    img.src = url;
-    setPreviewImg(url);
-    setTimeout(() => setGeneratingImg(false), 5000);
+    try {
+      const res = await fetch(`/api/generate-cover?portrait=1&prompt=${encodeURIComponent(`Portrait photo of an author, ${desc}`)}`);
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `Erreur ${res.status}`);
+      setPreviewImg(URL.createObjectURL(await res.blob()));
+    } catch (e) { setError(errorMessage(e)); }
+    setGeneratingImg(false);
   };
 
   const ic = "w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white placeholder-white/30 text-sm focus:outline-none";
