@@ -1,7 +1,7 @@
 // Lancer : node --test lib/animation.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ambientPad, cameraFilter, frameSize, moodColors, parseAnimateInput, groupPassages, segmentChapter, subtitlesFor, subtitlesForParts } from "./animation.ts";
+import { ambientPad, cameraFilter, frameSize, moodColors, parseAnimateInput, groupPassages, segmentChapter, subtitlesFor, subtitlesForParts, wordTimings } from "./animation.ts";
 
 test("parseAnimateInput valide et nettoie une demande, refuse les identifiants dangereux", () => {
   const ok = parseAnimateInput({ bookId: "123", voice: "79ecfa4e", chapterIndex: 0, format: "9:16",
@@ -60,4 +60,14 @@ test("parseAnimateInput accepte une musique connue, sinon aucune ; ambientPad pr
   const b = parseAnimateInput({ ...base, music: "rock" });
   assert.ok(a.ok && a.value.music === "warm" && b.ok && b.value.music === "none");
   assert.match(ambientPad("calm"), /^\(sin\(2\*PI\*110\*t\)/);
+});
+
+test("wordTimings garde chaque mot dans l'ordre et cale chaque morceau de voix sur sa durée", () => {
+  const words = wordTimings([{ text: "Le  chat dort.", seconds: 3 }, { text: "Il rêve", seconds: 2 }]);
+  assert.deepEqual(words.map(w => w.text), ["Le", "chat", "dort.", "Il", "rêve"]);
+  assert.equal(words[0].startMs, 0);
+  assert.equal(words[3].startMs, 3000); // le 2e morceau démarre à la fin mesurée du 1er
+  assert.equal(words[4].endMs, 5000);
+  assert.ok(words.every((w, i) => w.endMs > w.startMs && (i === 0 || w.startMs >= words[i - 1].endMs)));
+  assert.ok(words[1].endMs - words[1].startMs > words[0].endMs - words[0].startMs); // mot plus long, plus de temps
 });

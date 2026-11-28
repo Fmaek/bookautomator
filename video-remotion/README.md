@@ -82,13 +82,11 @@ téléchargé au premier rendu, plus Python + faster-whisper pour les timings
 - Les transitions « shader » (book-flip, film-burn) exigent HTML-in-canvas /
   WebGL activés dans Chrome : non utilisées ici pour rester fiable.
 
-**Intégration future dans BookAutomator**
-- Route Next : appeler `@remotion/renderer` (`bundle` une fois, puis
-  `selectComposition` + `renderMedia` avec les scènes en `inputProps`). Un rendu
-  dure plusieurs minutes pour un chapitre réel : à faire dans une **file serveur**
-  (même modèle que la file voix `app/api/voice/jobs`), pas dans la requête.
-- Les entrées attendues sont exactement celles de `lib/animation.ts`
-  (`Scene {narration, image}`) + l'audio de chaque passage : la segmentation et
-  le storyboard IA de la session principale se réutilisent tels quels.
-- Vercel : le rendu headless ne tient pas dans une fonction standard ;
-  Remotion Lambda (AWS, payant) ou un rendu local/serveur dédié.
+**Branché dans BookAutomator**
+- `app/api/animate/queue.ts` garde l'image et la voix de chaque scène (reprise après coupure), puis
+  `app/api/animate/remotion.ts` rend le chapitre avec cette composition (`bundle` une fois par processus,
+  `selectComposition` + `renderMedia`), et ffmpeg mixe le son (voix éclaircie, nappe, -16 LUFS).
+- Les sous-titres mot à mot de l'app sont estimés (`wordTimings` dans `lib/animation.ts`, au prorata des mots
+  dans chaque morceau de voix), pas alignés par Whisper comme dans la démo.
+- Prérequis : `npm --prefix video-remotion install` (sinon le rendu s'arrête avec ce message).
+- Composition à 25 i/s, comme les films de l'app : le film du livre entier les assemble sans réencodage.

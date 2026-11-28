@@ -21,7 +21,7 @@ import { FilmGrain } from "./fx/FilmGrain";
 import { StoryScene } from "./scene/StoryScene";
 import type { LivreAnimeProps } from "./types";
 
-export const FPS = 30;
+export const FPS = 25; // même cadence que les films de l'app (lib/animation.ts), pour les assembler sans réencodage
 const TAIL_SECONDS = 0.6; // respiration après chaque narration
 const TITLE_FRAMES = 105;
 const END_FRAMES = 105;

@@ -181,6 +181,31 @@ export function subtitlesForParts(parts: { text: string; seconds: number }[]): s
   return blocks.join("\n");
 }
 
+export interface WordTiming { text: string; startMs: number; endMs: number }
+
+/**
+ * Horodatage mot à mot (sous-titres karaoké du rendu Remotion) : dans chaque morceau de voix, les mots se
+ * partagent sa durée mesurée au prorata de leur longueur.
+ * shortcut: estimation, pas un alignement sur l'audio ; passer à Whisper (mots horodatés) si le décalage gêne.
+ */
+export function wordTimings(parts: { text: string; seconds: number }[]): WordTiming[] {
+  const out: WordTiming[] = [];
+  let start = 0;
+  for (const { text, seconds } of parts) {
+    const words = text.split(/\s+/).filter(Boolean);
+    const weight = (w: string) => w.replace(/[^\p{L}\p{N}]/gu, "").length + 1;
+    const total = words.reduce((n, w) => n + weight(w), 0) || 1;
+    let t = start;
+    for (const w of words) {
+      const d = (weight(w) / total) * seconds;
+      out.push({ text: w, startMs: Math.round(t * 1000), endMs: Math.round((t + d) * 1000) });
+      t += d;
+    }
+    start += seconds;
+  }
+  return out;
+}
+
 /** Sous-titres SRT d'une narration lue d'un seul tenant. */
 export function subtitlesFor(narration: string, voiceSeconds: number): string {
   return subtitlesForParts([{ text: narration, seconds: voiceSeconds }]);

@@ -12,6 +12,8 @@
     "test": "node --test lib/*.test.ts"
   },
   "dependencies": {
+    "@remotion/bundler": "4.0.545",
+    "@remotion/renderer": "4.0.545",
     "@types/qrcode": "^1.5.6",
     "groq-sdk": "^1.2.0",
     "jszip": "^3.10.1",
