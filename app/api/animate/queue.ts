@@ -13,6 +13,7 @@ import {
 } from "@/lib/animation";
 import { renderChapterWithRemotion } from "./remotion";
 import { speakFilmPiece } from "@/lib/speech";
+import { generateImage } from "@/lib/imageGen";
 import { chunkText } from "@/lib/tts";
 
 const run = promisify(execFile);
@@ -21,7 +22,6 @@ const STATE_FILE = path.join(VIDEO_ROOT, "jobs.json");
 const FFMPEG = process.env.FFMPEG_PATH || "ffmpeg";
 const FFPROBE = process.env.FFPROBE_PATH || "ffprobe";
 const MAX_FINISHED_KEPT = 50;
-const IMAGE_TRIES = 6;
 const VOICE_EQ = "highpass=f=80,equalizer=f=3000:t=q:w=1:g=4,equalizer=f=250:t=q:w=1:g=-2";
 const LOUDNESS = "loudnorm=I=-16:TP=-1.5:LRA=11";
 const VOICE_CHUNK = 300;   // morceaux de voix : des phrases entières, rarement coupées aux virgules
@@ -122,25 +122,6 @@ async function work(): Promise<void> {
 
 const exists = (p: string) => fs.stat(p).then(s => s.size > 0, () => false);
 
-/** Illustration de la scène (service gratuit Pollinations) ; il refuse parfois (402/502/429) : on réessaie en patientant. */
-async function fetchImage(prompt: string, w: number, h: number, seed: number, signal: AbortSignal): Promise<Buffer> {
-  let last = "";
-  for (let i = 0; i < IMAGE_TRIES; i++) {
-    const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=${w}&height=${h}&seed=${seed}&model=flux&nologo=true`;
-    try {
-      const res = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]) });
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (res.ok && buf.length > 5000) return buf;
-      last = `HTTP ${res.status}`;
-    } catch (e) {
-      if (signal.aborted) throw e;
-      last = e instanceof Error ? e.message : "réseau";
-    }
-    await new Promise(r => setTimeout(r, 8_000 * (i + 1)));
-  }
-  throw new Error(`Image impossible à générer (${last}) : réessaie plus tard.`);
-}
-
 async function duration(file: string): Promise<number> {
   const { stdout } = await run(FFPROBE, ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]);
   const d = parseFloat(stdout);
@@ -175,8 +156,8 @@ async function render(id: string): Promise<void> {
     const prefetched = new Map<number, Promise<Buffer>>();
     const prefetch = async (k: number) => {
       if (k >= job.scenes.length || prefetched.has(k)) return;
-      if (await exists(path.join(dir, `s${k}.jpg`))) return;
-      const p = fetchImage(job.scenes[k].image, w, h, job.seed, signal);
+      if (await exists(path.join(dir, `s${k}.webp`))) return;
+      const p = generateImage(job.scenes[k].image, w, h, job.seed, signal).then(r => r.image);
       p.catch(() => {}); // l'échec est traité quand la scène l'attend
       prefetched.set(k, p);
     };
@@ -187,17 +168,17 @@ async function render(id: string): Promise<void> {
       if (state.jobs.find(j => j.id === id)?.status !== "running") return; // annulée entre deux scènes
       const scene = job.scenes[i];
       const n = `Scène ${i + 1}/${job.scenes.length}`;
-      const [img, mp3] = ["jpg", "mp3"].map(ext => path.join(dir, `s${i}.${ext}`));
+      const [img, mp3] = ["webp", "mp3"].map(ext => path.join(dir, `s${i}.${ext}`));
       if (!(await exists(img))) {
         update(id, { step: `${n} : image` }); await save();
         try {
-          await fs.writeFile(img, await (prefetched.get(i) ?? fetchImage(scene.image, w, h, job.seed, signal)));
+          await fs.writeFile(img, await (prefetched.get(i) ?? generateImage(scene.image, w, h, job.seed, signal).then(r => r.image)));
         } catch (e) {
           if (signal.aborted) throw e;
           // Générateur d'images indisponible : carte d'ambiance aux couleurs de la scène, le film continue.
           const [c0, c1] = moodColors(scene.image);
           await ffmpeg(["-f", "lavfi", "-i", `gradients=s=${w}x${h}:c0=${c0}:c1=${c1}:x0=0:y0=0:x1=${w}:y1=${h}:nb_colors=2`,
-            "-vf", "noise=alls=7:allf=u,vignette=PI/4", "-frames:v", "1", `s${i}.jpg`], dir, signal);
+            "-vf", "vignette=PI/4", "-frames:v", "1", "-c:v", "libwebp", `s${i}.webp`], dir, signal);
           const cur = state.jobs.find(j => j.id === id);
           update(id, { fallbackImages: [...(cur?.fallbackImages ?? []), i] });
         }

@@ -24,7 +24,7 @@ function serveUrl(): Promise<string> {
 }
 
 /**
- * Rend `out` (MP4 H.264 + AAC) à partir des images s{i}.jpg et voix s{i}.mp3 du dossier `dir`.
+ * Rend `out` (MP4 H.264 + AAC) à partir des images s{i}.webp et voix s{i}.mp3 du dossier `dir`.
  * `words[i]` : horodatage mot à mot de la scène i (vide = pas de sous-titres).
  */
 export async function renderChapterWithRemotion(
@@ -40,7 +40,7 @@ export async function renderChapterWithRemotion(
   signal.addEventListener("abort", onAbort, { once: true });
   try {
     for (let i = 0; i < job.scenes.length; i++) {
-      await fs.copyFile(path.join(dir, `s${i}.jpg`), path.join(staging, `s${i}.jpg`));
+      await fs.copyFile(path.join(dir, `s${i}.webp`), path.join(staging, `s${i}.webp`));
       await fs.copyFile(path.join(dir, `s${i}.mp3`), path.join(staging, `s${i}.mp3`));
     }
     const inputProps = {
@@ -48,7 +48,7 @@ export async function renderChapterWithRemotion(
       chapterTitle: job.chapterTitle || `Chapitre ${job.chapterIndex + 1}`,
       bookTitle: job.bookTitle,
       scenes: job.scenes.map((s, i) => ({
-        narration: s.narration, imageSrc: `${media}/s${i}.jpg`, audioSrc: `${media}/s${i}.mp3`, words: words[i] ?? [],
+        narration: s.narration, imageSrc: `${media}/s${i}.webp`, audioSrc: `${media}/s${i}.mp3`, words: words[i] ?? [],
       })),
     };
     const id = job.format === "9:16" ? "LivreAnime-9x16" : "LivreAnime-16x9";
