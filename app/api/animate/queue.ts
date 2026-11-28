@@ -254,8 +254,10 @@ async function render(id: string): Promise<void> {
       await ffmpeg(["-i", "remotion.mp4",
         "-f", "lavfi", "-i", `aevalsrc='${ambientPad(music)}':s=44100:d=${filmSeconds.toFixed(2)}`,
         "-filter_complex",
-        `[0:a]${VOICE_EQ}[voice];` +
-        `[1:a]lowpass=f=1400,aecho=0.8:0.7:600|1100:0.25|0.2,volume=0.25,afade=t=in:d=3,afade=t=out:st=${fadeOut}:d=3,aformat=channel_layouts=stereo[pad];` +
+        `[0:a]${VOICE_EQ},asplit=2[voice][sc0];[sc0]aformat=channel_layouts=stereo[sc];` +
+        `[1:a]lowpass=f=1400,aecho=0.8:0.7:600|1100:0.25|0.2,volume=0.25,afade=t=in:d=3,afade=t=out:st=${fadeOut}:d=3,aformat=channel_layouts=stereo[pad0];` +
+        // La nappe s'efface (≈ -11 dB) dès que la voix parle et revient entre les phrases : plus de « souffle » continu sous la voix.
+        `[pad0][sc]sidechaincompress=threshold=0.015:ratio=20:attack=15:release=700:knee=4[pad];` +
         `[voice][pad]amix=inputs=2:duration=first:normalize=0,${LOUDNESS}[a]`,
         "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-ac", "2", "-movflags", "+faststart", "film.mp4"], dir, signal);
     }
