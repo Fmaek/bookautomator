@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { generateImage } from "@/lib/imageGen";
+
+export const maxDuration = 300;
 
 // Illustration styles per book type
 const STYLE_PROMPTS: Record<string, string> = {
@@ -50,25 +53,14 @@ export async function GET(req: NextRequest) {
   const width  = type === "coloriage" ? "768" : "512";
   const height = type === "coloriage" ? "768" : "512";
 
-  const encoded = encodeURIComponent(prompt);
-  const url = `https://image.pollinations.ai/prompt/${encoded}?width=${width}&height=${height}&seed=${seed}&model=flux&nologo=true&enhance=false`;
-
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(90_000) });
-    if (!res.ok) {
-      return NextResponse.json({ error: `Pollinations ${res.status}` }, { status: 502 });
-    }
-    const contentType = res.headers.get("content-type") || "image/jpeg";
-    const buffer = await res.arrayBuffer();
-    return new NextResponse(buffer, {
+    const { image, type: contentType } = await generateImage(prompt, Number(width), Number(height), Number(seed) || undefined, req.signal);
+    return new NextResponse(new Uint8Array(image), {
       status: 200,
-      headers: {
-        "Content-Type": contentType,
-        "Cache-Control": "public, max-age=3600",
-      },
+      headers: { "Content-Type": contentType, "Cache-Control": "public, max-age=3600" },
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "timeout";
-    return NextResponse.json({ error: msg }, { status: 504 });
+    return NextResponse.json({ error: msg }, { status: 502 });
   }
 }

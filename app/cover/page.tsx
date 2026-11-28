@@ -17,13 +17,14 @@ const TEMPLATES = [
 ];
 
 const DECOS = ["cercles", "lignes", "points", "aucune"] as const;
+// Styles de rendu (un seul générateur, FLUX) : le style choisi est ajouté à la description.
 const AI_MODELS = [
-  { id: "flux",           label: "FLUX (recommandé)" },
-  { id: "flux-realism",   label: "FLUX Réalisme"     },
-  { id: "flux-anime",     label: "FLUX Anime"        },
-  { id: "flux-3d",        label: "FLUX 3D"           },
-  { id: "turbo",          label: "Turbo (rapide)"    },
-  { id: "any-dark",       label: "Dark Premium"      },
+  { id: "flux",         label: "FLUX (recommandé)", style: "" },
+  { id: "flux-realism", label: "Réalisme",          style: "photorealistic, natural light, detailed" },
+  { id: "flux-anime",   label: "Anime",             style: "anime illustration style, vibrant colors" },
+  { id: "flux-3d",      label: "3D",                style: "3D render, soft global illumination" },
+  { id: "painting",     label: "Peinture",          style: "oil painting, visible brushstrokes, painterly" },
+  { id: "any-dark",     label: "Dark Premium",      style: "dark premium aesthetic, deep shadows, gold accents" },
 ];
 
 const W = 512, H = 768;
@@ -321,14 +322,15 @@ export default function CoverPage() {
   };
 
   const buildProxyUrl = (seed: number) => {
-    const prompt = aiPrompt || `Theme: "${title}"`;
-    return `/api/generate-cover?prompt=${encodeURIComponent(prompt)}&model=${aiModel}&seed=${seed}`;
+    const style = AI_MODELS.find(m => m.id === aiModel)?.style;
+    const prompt = [aiPrompt || `Theme: "${title}"`, style].filter(Boolean).join(", ");
+    return `/api/generate-cover?prompt=${encodeURIComponent(prompt)}&seed=${seed}`;
   };
 
   /** Fetch image via our proxy (avoids CORS), draw onto canvas */
   const fetchAndDraw = async (proxyUrl: string): Promise<string> => {
     const res = await fetch(proxyUrl);
-    if (!res.ok) throw new Error(`Erreur ${res.status}`);
+    if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `Erreur ${res.status}`);
     const blob = await res.blob();
     return URL.createObjectURL(blob);
   };
@@ -362,7 +364,7 @@ export default function CoverPage() {
       drawBlobOnCanvas(blobUrl); // sets aiUrl + aiReady inside onload
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : "Génération échouée";
-      setAiError(`Erreur : ${msg}. Vérifie ta connexion ou change de modèle.`);
+      setAiError(`Erreur : ${msg}`);
       setAiLoading(false);
     }
   };
