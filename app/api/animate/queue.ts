@@ -12,9 +12,8 @@ import {
   type AnimateInput, type AnimateJob, type AnimateStatus, type WordTiming,
 } from "@/lib/animation";
 import { renderChapterWithRemotion } from "./remotion";
-import { speakMp3 } from "@/lib/speech";
+import { speakFilmPiece } from "@/lib/speech";
 import { chunkText } from "@/lib/tts";
-import { engineFor } from "@/lib/voiceStudio";
 
 const run = promisify(execFile);
 export const VIDEO_ROOT = path.join(process.cwd(), "data", "video");
@@ -25,6 +24,8 @@ const MAX_FINISHED_KEPT = 50;
 const IMAGE_TRIES = 6;
 const VOICE_EQ = "highpass=f=80,equalizer=f=3000:t=q:w=1:g=4,equalizer=f=250:t=q:w=1:g=-2";
 const LOUDNESS = "loudnorm=I=-16:TP=-1.5:LRA=11";
+const VOICE_CHUNK = 300;   // morceaux de voix : des phrases entières, rarement coupées aux virgules
+const PIECE_GAP_S = 0.25;  // silence fixe entre deux morceaux, pour un débit régulier
 
 interface QueueState { jobs: AnimateJob[]; loaded: boolean; working: boolean; current?: { id: string; controller: AbortController }; saving: Promise<void> }
 // Singleton sur globalThis : le rechargement à chaud de Next ne doit pas lancer un second travailleur.
@@ -169,7 +170,6 @@ async function render(id: string): Promise<void> {
   try {
     const job = state.jobs.find(j => j.id === id)!;
     const { w, h } = frameSize(job.format);
-    const voiceChunk = (await engineFor(job.voice)) ? 150 : 300; // voix clonée : morceaux courts
 
     // Image de la scène suivante demandée pendant la voix off de la scène en cours.
     const prefetched = new Map<number, Promise<Buffer>>();
@@ -206,20 +206,27 @@ async function render(id: string): Promise<void> {
       await prefetch(i + 1);
       // Une scène lit plusieurs paragraphes : voix par morceaux (même découpe que la file de voix off),
       // chaque morceau gardé sur disque pour reprendre, puis assemblé. Leurs durées calent les sous-titres.
-      const pieces = chunkText(scene.narration, voiceChunk, voiceChunk);
+      const pieces = chunkText(scene.narration, VOICE_CHUNK, VOICE_CHUNK);
       const parts: { text: string; seconds: number }[] = [];
       for (let k = 0; k < pieces.length; k++) {
         const part = path.join(dir, `s${i}_v${k}.mp3`);
         if (!(await exists(part))) {
           update(id, { step: `${n} : voix off ${k + 1}/${pieces.length}` }); await save();
-          await fs.writeFile(part, await speakMp3(pieces[k], job.voice, job.language, 1, signal));
+          const locked = state.jobs.find(j => j.id === id)?.voiceEngine;
+          const { audio, engine } = await speakFilmPiece(pieces[k], job.voice, job.language, locked, signal);
+          await fs.writeFile(part, audio);
+          if (!locked) { update(id, { voiceEngine: engine }); await save(); }
         }
-        parts.push({ text: pieces[k], seconds: await duration(part) });
+        parts.push({ text: pieces[k], seconds: await duration(part) + (k < pieces.length - 1 ? PIECE_GAP_S : 0) });
       }
       if (!(await exists(mp3))) {
-        await fs.writeFile(path.join(dir, `s${i}_voice.txt`), pieces.map((_, k) => `file 's${i}_v${k}.mp3'`).join("\n"));
-        // Ré-encodé : les morceaux peuvent venir de moteurs différents (VoxCPM ou VoiceStudio en secours).
-        await ffmpeg(["-f", "concat", "-safe", "0", "-i", `s${i}_voice.txt`, "-c:a", "libmp3lame", "-q:a", "3", `s${i}.mp3`], dir, signal);
+        // Morceaux mis bout à bout avec un silence fixe entre eux, réencodés en un seul MP3
+        // (OmniVoice rend du WAV, VoxCPM du MP3 : un film n'en utilise qu'un, mais le format est unifié ici).
+        const inputs = pieces.flatMap((_, k) => ["-i", `s${i}_v${k}.mp3`]);
+        const chain = pieces.map((_, k) =>
+          `[${k}:a]aresample=44100,aformat=channel_layouts=mono${k < pieces.length - 1 ? `,apad=pad_dur=${PIECE_GAP_S}` : ""}[p${k}]`).join(";");
+        const graph = `${chain};${pieces.map((_, k) => `[p${k}]`).join("")}concat=n=${pieces.length}:v=0:a=1[a]`;
+        await ffmpeg([...inputs, "-filter_complex", graph, "-map", "[a]", "-c:a", "libmp3lame", "-q:a", "3", `s${i}.mp3`], dir, signal);
       }
       words.push(job.subtitles ? wordTimings(parts) : []);
       update(id, { done: i + 1 });

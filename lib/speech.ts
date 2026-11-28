@@ -21,6 +21,40 @@ export async function speakMp3(raw: string, voice: string, language: string, spe
   return audio;
 }
 
+// Moteurs de voix clonée, dans l'ordre où la liseuse les essaie (lib/hfVoice.ts, PROVIDERS).
+const CLONE_ENGINES = ["VoxCPM", "OmniVoice"];
+const LOCKED_TRIES = 3;
+
+/**
+ * Morceau de voix off d'un film : la même voix que la liseuse, sans mélange de moteurs dans un film.
+ * Voix clonée : `engine` vide → premier moteur qui répond (VoxCPM puis OmniVoice), renvoyé pour être imposé
+ * aux morceaux suivants ; `engine` donné → ce moteur seul, réessayé, jamais remplacé. Voix prête : VoiceStudio, vitesse 1.
+ * L'audio peut être du MP3 (VoxCPM, VoiceStudio) ou du WAV (OmniVoice) : ffmpeg réencode à l'assemblage.
+ */
+export async function speakFilmPiece(raw: string, voice: string, language: string, engine: string | undefined,
+  signal: AbortSignal): Promise<{ audio: Buffer; engine: string }> {
+  const text = await pronounce(raw);
+  if (!(await engineFor(voice))) return { audio: await speakMp3(raw, voice, language, 1, signal), engine: "VoiceStudio" };
+  const candidates = engine ? Array(LOCKED_TRIES).fill(engine) : CLONE_ENGINES;
+  const errors: string[] = [];
+  for (const name of candidates) {
+    const key = audioKey(["film-voice", name, voice, language, text]);
+    const cached = await getAudio(key);
+    if (cached) return { audio: cached.audio, engine: name };
+    try {
+      const audio = await synthCloneHF(text, voice, language, signal, [name]);
+      void putAudio(key, audio, false);
+      return { audio, engine: name };
+    } catch (e) {
+      if (signal.aborted) throw e;
+      errors.push(e instanceof Error ? e.message : "erreur");
+    }
+  }
+  throw new Error(engine
+    ? `La voix ${engine} de ce film ne répond plus (${errors.at(-1)}) : relance la tâche plus tard, la même voix sera gardée.`
+    : `Voix clonée indisponible (${errors.join(" ; ")})`);
+}
+
 async function synthesize(text: string, voice: string, language: string, speed: number, signal: AbortSignal): Promise<Buffer> {
   const engine = await engineFor(voice);
   if (engine) {

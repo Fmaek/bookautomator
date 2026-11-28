@@ -106,6 +106,7 @@ export interface AnimateJob extends AnimateInput {
   id: string; status: AnimateStatus; done: number; step: string; error?: string; seed: number;
   createdAt: number; updatedAt: number;
   fallbackImages?: number[]; // scènes (0 = première) rendues avec une carte d'ambiance faute d'image en ligne
+  voiceEngine?: string; // moteur de voix retenu au premier morceau, imposé à tout le film (pas de mélange)
 }
 
 const SAFE_ID = /^[\w-]{1,64}$/;
