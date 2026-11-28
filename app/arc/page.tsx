@@ -3,6 +3,7 @@ import { useState, useRef } from "react";
 import { Activity, Sparkles, Loader2, TrendingUp, AlertTriangle, RotateCcw, Zap, ChevronDown, ChevronUp } from "lucide-react";
 import { callWrite, errorMessage } from "@/lib/api";
 import { useBooks } from "@/lib/useBooks";
+import { getBook, saveBook, saveChapterVersion } from "@/lib/books";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface ArcEntry {
@@ -188,6 +189,9 @@ export default function ArcPage() {
   const [tab, setTab] = useState<Tab>("graphe");
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [expandedRec, setExpandedRec] = useState<number | null>(null);
+  const [applying, setApplying] = useState<number[]>([]);
+  const [appliedRecs, setAppliedRecs] = useState<number[]>([]);
+  const [applyMsg, setApplyMsg] = useState("");
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const setHoveredDebounced = (i: number | null) => {
@@ -209,6 +213,8 @@ export default function ArcPage() {
     setError("");
     setResult(null);
     setTab("graphe");
+    setAppliedRecs([]);
+    setApplyMsg("");
     try {
       const data = await callWrite<ArcResult>({
         action: "emotional_arc",
@@ -218,6 +224,37 @@ export default function ArcPage() {
       if (data.arcs) setResult(data);
     } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
+  };
+
+  // Applique des recommandations de dynamisme au texte (un appel par chapitre, seuls les paragraphes concernés changent).
+  const applyRecs = async (indexes: number[]) => {
+    const recs = result?.dynamism?.recommendations ?? [];
+    if (!book || !indexes.length) return;
+    setApplying(indexes);
+    setApplyMsg("");
+    const byChapter = new Map<number, number[]>();
+    for (const i of indexes) byChapter.set(recs[i].chapter, [...(byChapter.get(recs[i].chapter) ?? []), i]);
+    const done: string[] = [], failed: string[] = [];
+    for (const [chapter, recIdx] of byChapter) {
+      const idx = chapter - 1;
+      const current = getBook(book.id);
+      const ch = current?.chapters[idx];
+      if (!current || !ch?.content.trim()) { failed.push(`ch. ${chapter} (vide)`); continue; }
+      try {
+        const data = await callWrite<{ content: string; changed: boolean }>({
+          action: "apply_fixes", mode: "style", bookTitle: current.title, chapterTitle: ch.title, content: ch.content,
+          fixes: recIdx.map(i => `Dynamisme — ${recs[i].issue} : ${recs[i].suggestion}`),
+        });
+        if (!data.changed) { failed.push(`ch. ${chapter} (aucun changement proposé)`); continue; }
+        saveChapterVersion(book.id, idx, ch.content, "Avant recommandation de dynamisme");
+        saveBook({ ...current, chapters: current.chapters.map((c, i) => i === idx ? { ...c, content: data.content } : c), updatedAt: new Date().toISOString() });
+        done.push(`ch. ${chapter}`);
+        setAppliedRecs(prev => [...new Set([...prev, ...recIdx])]);
+      } catch (e) { failed.push(`ch. ${chapter} (${errorMessage(e)})`); }
+    }
+    setApplying([]);
+    setApplyMsg([done.length ? `✓ Appliqué : ${done.join(", ")}. Version précédente gardée dans l'historique du chapitre.` : "",
+      failed.length ? `Non appliqué : ${failed.join(", ")}.` : ""].filter(Boolean).join(" "));
   };
 
   const hoveredArc = hoveredIdx !== null ? result?.arcs[hoveredIdx] : null;
@@ -544,7 +581,15 @@ export default function ArcPage() {
                   {/* Recommendations */}
                   {result.dynamism.recommendations.length > 0 && (
                     <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 space-y-2">
-                      <h3 className="text-white font-semibold text-sm mb-1">Recommandations</h3>
+                      <div className="flex items-center justify-between gap-3 mb-1">
+                        <h3 className="text-white font-semibold text-sm">Recommandations</h3>
+                        <button disabled={applying.length > 0}
+                          onClick={() => applyRecs(result.dynamism!.recommendations.map((_, i) => i).filter(i => !appliedRecs.includes(i)))}
+                          className="flex items-center gap-1.5 px-3 py-1.5 bg-purple-500 hover:bg-purple-600 disabled:opacity-40 text-white rounded-lg text-xs font-medium">
+                          {applying.length > 1 ? <><Loader2 size={12} className="animate-spin" /> Application…</> : <><Sparkles size={12} /> Tout appliquer au livre</>}
+                        </button>
+                      </div>
+                      {applyMsg && <p role="status" className={`text-xs ${applyMsg.startsWith("✓") ? "text-emerald-300" : "text-amber-300"}`}>{applyMsg}</p>}
                       {result.dynamism.recommendations.map((rec, i) => (
                         <div key={i} className="border border-white/[0.06] rounded-xl overflow-hidden">
                           <button className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-white/5 transition-colors"
@@ -556,6 +601,11 @@ export default function ArcPage() {
                           {expandedRec === i && (
                             <div className="px-4 pb-3 border-t border-white/[0.06]">
                               <p className="text-white/55 text-sm leading-relaxed pt-3">{rec.suggestion}</p>
+                              <button disabled={applying.length > 0 || appliedRecs.includes(i)} onClick={() => applyRecs([i])}
+                                className="mt-3 flex items-center gap-1.5 px-3 py-1.5 bg-white/5 hover:bg-white/10 disabled:opacity-40 text-purple-200 rounded-lg text-xs">
+                                {applying.includes(i) ? <><Loader2 size={12} className="animate-spin" /> Application…</>
+                                  : appliedRecs.includes(i) ? "✓ Appliquée" : <><Sparkles size={12} /> Appliquer au chapitre {rec.chapter}</>}
+                              </button>
                             </div>
                           )}
                         </div>

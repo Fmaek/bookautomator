@@ -21,7 +21,9 @@ export interface Book {
   wordCountTarget?: number;
   targetAudience?: string;
   price?: number;
-  salesData?: { date: string; units: number; revenue: number }[];
+  isbn?: string;
+  kdpCategories?: string[]; // 2 catégories KDP max (Contrôle qualité)
+  salesData?:{ date: string; units: number; revenue: number }[];
   // Problèmes de cohérence déjà corrigés : l'analyse suivante ne les remontre plus.
   resolvedIssues?: { chapter: number; problem: string; at: string }[];
   createdAt: string;

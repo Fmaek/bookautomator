@@ -4,7 +4,8 @@ import {
   CheckSquare, CheckCircle, Circle, AlertCircle, ChevronRight, Sparkles,
   Loader2, BookOpen, XCircle, Wrench, ArrowRight, ChevronDown, ChevronUp
 } from "lucide-react";
-import { saveBook, type Book } from "@/lib/books";
+import { getBook, saveBook, saveChapterVersion, type Book } from "@/lib/books";
+import { localChecks, missingInfo, copyrightPage, LOCAL_CHECK_IDS, type QcAsk } from "@/lib/qualityChecks";
 import { callWrite, errorMessage } from "@/lib/api";
 import { useBooks } from "@/lib/useBooks";
 
@@ -46,6 +47,17 @@ const INITIAL_CHECKLIST: CheckItem[] = [
   { id: "l2", category: "Légal", label: "Sources citées si nécessaire", desc: "Citer les sources pour éviter le plagiat", done: false, critical: false },
 ];
 
+/** Dimensions réelles de la couverture (data URL), pour le format KDP. */
+const coverSize = (url?: string) => new Promise<{ w: number; h: number } | undefined>(resolve => {
+  if (!url) return resolve(undefined);
+  const img = new window.Image();
+  img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
+  img.onerror = () => resolve(undefined);
+  img.src = url;
+});
+
+const ASK_LABELS: Record<QcAsk, string> = { authorName: "Nom d'auteur", price: "Prix (€)", isbn: "ISBN (laisser vide : Draft2Digital en donne un)" };
+
 const CATEGORY_COLORS: Record<string, string> = {
   "Contenu": "text-purple-400", "Couverture": "text-pink-400",
   "Technique": "text-cyan-400", "Marketing": "text-orange-400", "Légal": "text-emerald-400",
@@ -63,6 +75,10 @@ export default function ChecklistPage() {
   const [aiMode, setAiMode] = useState(false);
   const [expandedFixes, setExpandedFixes] = useState<Set<string>>(new Set());
   const [expandedGenreItems, setExpandedGenreItems] = useState<Set<number>>(new Set());
+  const [fillOpen, setFillOpen] = useState(false);
+  const [info, setInfo] = useState<Record<QcAsk, string>>({ authorName: "", price: "", isbn: "" });
+  const [fillMsg, setFillMsg] = useState("");
+  const [filling, setFilling] = useState(false);
 
 
   const book = books.find(b => b.id === selectedId);
@@ -94,26 +110,105 @@ export default function ChecklistPage() {
   const getBookContent = (b: Book) =>
     b.chapters.map(c => `${c.title}\n\n${c.content}`).join("\n\n---\n\n");
 
-  const runChecklistAi = async () => {
-    if (!book) return;
+  const runChecklistAi = async (target: Book | undefined = book) => {
+    if (!target) return;
     setLoadingChecklist(true);
     setError("");
     setAiMode(true);
+    // Points vérifiables sans IA : affichés tout de suite.
+    const local = localChecks(target, await coverSize(target.coverDataUrl));
+    setAiResults(local);
     try {
       const data = await callWrite<{ results?: AiResult[] }>({
         action: "checklist_auto",
-        bookTitle: book.title,
-        category: book.category,
-        chaptersContent: getBookContent(book),
-        items: INITIAL_CHECKLIST.map(i => ({ id: i.id, label: i.label, desc: i.desc })),
+        bookTitle: target.title,
+        category: target.category,
+        chaptersContent: getBookContent(target),
+        items: INITIAL_CHECKLIST.filter(i => !LOCAL_CHECK_IDS.includes(i.id)).map(i => ({ id: i.id, label: i.label, desc: i.desc })),
       });
-      if (data.results) {
-        setAiResults(data.results);
-        const passed = new Set(data.results.filter(r => r.pass).map(r => r.id));
-        recordProgress(Math.round((passed.size / INITIAL_CHECKLIST.length) * 100), INITIAL_CHECKLIST.every(i => !i.critical || passed.has(i.id)));
-      }
+      const all = [...local, ...(data.results ?? []).filter(r => !LOCAL_CHECK_IDS.includes(r.id))];
+      setAiResults(all);
+      const passed = new Set(all.filter(r => r.pass).map(r => r.id));
+      // Progression enregistrée sur le livre le plus récent (le remplissage vient peut-être de le modifier).
+      const fresh = getBook(target.id) ?? target;
+      const status = INITIAL_CHECKLIST.every(i => !i.critical || passed.has(i.id)) && fresh.status === "brouillon" ? "prêt" : fresh.status;
+      saveBook({ ...fresh, checklistPct: Math.round((passed.size / INITIAL_CHECKLIST.length) * 100), status, updatedAt: new Date().toISOString() });
     } catch (e) { setError(errorMessage(e)); }
     setLoadingChecklist(false);
+  };
+
+  const chooseBook = (id: string) => {
+    setSelectedId(id);
+    setAiResults([]); setGenreResult(null); setAiMode(false); setFillOpen(false); setFillMsg("");
+    const b = books.find(x => x.id === id);
+    if (b) {
+      setInfo({ authorName: b.authorName || "", price: b.price != null ? String(b.price) : "", isbn: b.isbn || "" });
+      void runChecklistAi(b); // vérification automatique dès le choix du livre
+    }
+  };
+
+  /** Complète ce qui manque : infos données par l'auteur, métadonnées et copyright rédigés, corrections de contenu par l'IA. */
+  const fillMissing = async () => {
+    const start = book && getBook(book.id);
+    if (!start) return;
+    setFilling(true);
+    setFillMsg("");
+    const done: string[] = [], failed: string[] = [];
+    let b: Book = { ...start };
+    const save = () => { b = { ...b, updatedAt: new Date().toISOString() }; saveBook(b); };
+    // 1. Ce que l'auteur a saisi
+    const price = Number(info.price.replace(",", "."));
+    if (info.authorName.trim() && info.authorName.trim() !== b.authorName) { b.authorName = info.authorName.trim(); done.push("nom d'auteur"); }
+    if (info.price.trim() && Number.isFinite(price) && price > 0 && price !== b.price) { b.price = price; done.push("prix"); }
+    if (info.isbn.trim() && info.isbn.trim() !== b.isbn) { b.isbn = info.isbn.trim(); done.push("ISBN"); }
+    save();
+    // 2. Description, mots-clés, catégories KDP
+    const blurbWords = (b.description || "").split(/\s+/).filter(Boolean).length;
+    if (blurbWords < 80 || (b.tags?.length ?? 0) < 3 || !b.kdpCategories?.length) {
+      setFillMsg("Rédaction de la description et des mots-clés…");
+      try {
+        const m = await callWrite<{ description: string; keywords: string[]; categories: string[] }>({
+          action: "quality_fill", title: b.title, category: b.category,
+          chaptersPreview: b.chapters.slice(0, 4).map(c => `${c.title}\n${c.content.slice(0, 1200)}`).join("\n\n"),
+        });
+        if (blurbWords < 80) { b.description = m.description; done.push("description de vente"); }
+        if ((b.tags?.length ?? 0) < 3 && m.keywords.length) { b.tags = [...new Set([...(b.tags || []), ...m.keywords])].slice(0, 7); done.push("mots-clés"); }
+        if (!b.kdpCategories?.length && m.categories.length) { b.kdpCategories = m.categories; done.push("catégories KDP"); }
+        save();
+      } catch (e) { failed.push(`métadonnées (${errorMessage(e)})`); }
+    }
+    // 3. Page de copyright (il faut le nom d'auteur)
+    if (!(b.frontMatter || []).some(f => /copyright|droits|©/i.test(`${f.title} ${f.content}`))) {
+      if (b.authorName?.trim()) { b.frontMatter = [copyrightPage(b.authorName.trim()), ...(b.frontMatter || [])]; save(); done.push("page de copyright"); }
+      else failed.push("page de copyright (nom d'auteur manquant)");
+    }
+    // 4. Contenu signalé par l'analyse IA : introduction, conclusion, orthographe
+    const fixFor = (id: string) => aiResults.find(r => r.id === id && !r.pass);
+    const jobs: { idx: number; fixes: string[]; label: string; style?: boolean }[] = [];
+    const intro = fixFor("c2"), outro = fixFor("c3"), spelling = fixFor("c4");
+    if (intro) jobs.push({ idx: 0, fixes: [`Rends le début plus captivant dès les premières lignes. ${intro.fix || intro.note}`], label: "introduction", style: true });
+    if (outro) jobs.push({ idx: b.chapters.length - 1, fixes: [`Termine par une conclusion claire et un appel à l'action adapté au livre. ${outro.fix || outro.note}`], label: "conclusion", style: true });
+    if (spelling) b.chapters.forEach((_, idx) => jobs.push({ idx, fixes: ["Corrige uniquement les fautes d'orthographe, de grammaire, d'accord et de ponctuation, sans rien réécrire d'autre."], label: `orthographe ch. ${idx + 1}` }));
+    for (const [k, job] of jobs.entries()) {
+      const ch = b.chapters[job.idx];
+      if (!ch?.content.trim()) continue;
+      setFillMsg(`Correction : ${job.label} (${k + 1}/${jobs.length})…`);
+      try {
+        const r = await callWrite<{ content: string; changed: boolean }>({ action: "apply_fixes", mode: job.style ? "style" : undefined, bookTitle: b.title, chapterTitle: ch.title, content: ch.content, fixes: job.fixes });
+        if (!r.changed) continue;
+        saveChapterVersion(b.id, job.idx, ch.content, `Avant contrôle qualité (${job.label})`);
+        b = { ...b, chapters: b.chapters.map((c, i) => i === job.idx ? { ...c, content: r.content } : c) };
+        save();
+        done.push(job.label);
+      } catch (e) { failed.push(`${job.label} (${errorMessage(e)})`); }
+    }
+    setFilling(false);
+    setFillOpen(false);
+    const manual = aiResults.filter(r => !r.pass && ["c1", "cv1", "cv2", "l2"].includes(r.id)).map(r => INITIAL_CHECKLIST.find(i => i.id === r.id)?.label).filter(Boolean);
+    setFillMsg([done.length ? `✓ Complété : ${done.join(", ")}.` : "Rien à compléter automatiquement.",
+      failed.length ? `Échec : ${failed.join(" ; ")}.` : "",
+      manual.length ? `À faire par toi : ${manual.join(", ")}.` : ""].filter(Boolean).join(" "));
+    void runChecklistAi(b); // nouvelle vérification après remplissage
   };
 
   const runGenreCheck = async () => {
@@ -167,7 +262,7 @@ export default function ChecklistPage() {
         <div className="flex flex-wrap items-end gap-4">
           <div className="flex-1 min-w-48">
             <label className="text-white/60 text-xs mb-1.5 block">Livre à analyser</label>
-            <select value={selectedId} onChange={e => { setSelectedId(e.target.value); setAiResults([]); setGenreResult(null); setAiMode(false); }}
+            <select value={selectedId} onChange={e => chooseBook(e.target.value)}
               className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-2.5 text-white text-sm focus:outline-none">
               <option value="">Choisir un livre...</option>
               {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
@@ -176,10 +271,15 @@ export default function ChecklistPage() {
 
           {book && (
             <div className="flex gap-2 flex-wrap">
-              <button onClick={runChecklistAi} disabled={loadingChecklist}
+              <button onClick={() => runChecklistAi()} disabled={loadingChecklist}
                 className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600 disabled:opacity-50 text-white rounded-xl text-sm font-medium transition-all">
                 {loadingChecklist ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
-                {loadingChecklist ? "Analyse en cours..." : "Analyser la checklist IA"}
+                {loadingChecklist ? "Analyse en cours..." : "Relancer la vérification"}
+              </button>
+              <button onClick={() => setFillOpen(o => !o)} disabled={loadingChecklist || filling || !aiResults.some(r => !r.pass)}
+                className="flex items-center gap-2 px-4 py-2.5 bg-emerald-500/20 border border-emerald-500/30 hover:bg-emerald-500/30 disabled:opacity-40 text-emerald-300 rounded-xl text-sm transition-colors">
+                {filling ? <Loader2 size={14} className="animate-spin" /> : <Wrench size={14} />}
+                {filling ? "Complétion…" : "Compléter ce qui manque"}
               </button>
               <button onClick={runGenreCheck} disabled={loadingGenre}
                 className="flex items-center gap-2 px-4 py-2.5 bg-blue-500/20 border border-blue-500/30 hover:bg-blue-500/30 disabled:opacity-50 text-blue-300 rounded-xl text-sm transition-colors">
@@ -194,6 +294,29 @@ export default function ChecklistPage() {
             <p className="text-white/30 text-xs italic">Sélectionne un livre pour activer l&apos;analyse IA</p>
           )}
         </div>
+
+        {book && fillOpen && (
+          <div className="mt-4 p-4 bg-emerald-500/5 border border-emerald-500/20 rounded-xl space-y-3">
+            <p className="text-white/70 text-sm">L&apos;IA rédige la description, les mots-clés, les catégories et la page de copyright, et corrige l&apos;introduction, la conclusion et l&apos;orthographe si l&apos;analyse les a signalées (version précédente gardée). Il me faut seulement :</p>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {(["authorName", "price", "isbn"] as QcAsk[]).map(k => (
+                <label key={k} className="text-xs text-white/50">
+                  {ASK_LABELS[k]}{missingInfo(book).includes(k) && k !== "isbn" ? " *" : ""}
+                  <input value={info[k]} onChange={e => setInfo(prev => ({ ...prev, [k]: e.target.value }))} inputMode={k === "price" ? "decimal" : undefined}
+                    className="mt-1 w-full bg-[#111] border border-white/10 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-emerald-500/50" />
+                </label>
+              ))}
+            </div>
+            {aiResults.some(r => !r.pass && ["cv1", "cv2"].includes(r.id)) && (
+              <p className="text-amber-300/80 text-xs">La couverture se fait dans la page <a href="/cover" className="underline">Couverture</a> : je ne peux pas la changer d&apos;ici.</p>
+            )}
+            <button onClick={fillMissing} disabled={filling}
+              className="flex items-center gap-2 px-4 py-2 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white rounded-xl text-sm font-medium">
+              {filling ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />} Lancer la complétion
+            </button>
+          </div>
+        )}
+        {fillMsg && <p role="status" className={`mt-3 text-sm ${fillMsg.startsWith("✓") ? "text-emerald-300" : "text-white/60"}`}>{fillMsg}</p>}
 
         {book && (
           <div className="mt-3 p-3 bg-purple-500/10 border border-purple-500/20 rounded-xl">

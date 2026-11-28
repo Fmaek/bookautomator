@@ -284,6 +284,8 @@ ${focused
     // ── APPLIQUER DES CORRECTIFS À UN CHAPITRE (issus de l'analyse de cohérence) ──
   apply_fixes: async ({ body, groq }) => {
       const { bookTitle, chapterTitle, content, fixes } = body;
+      // « style » (dynamisme, accroche, conclusion) : réécriture et enrichissement permis ; sinon correction minimale (cohérence).
+      const style = body.mode === "style";
       const list = (Array.isArray(fixes) ? fixes : []).filter((f: unknown): f is string => typeof f === "string" && f.trim().length > 0).slice(0, 10);
       if (typeof content !== "string" || !content.trim() || !list.length)
         return NextResponse.json({ error: "Rien à corriger : chapitre vide ou aucun correctif choisi." }, { status: 400 });
@@ -307,7 +309,9 @@ PARAGRAPHES DU CHAPITRE :
 ${shown.map((p, i) => `[${i + 1}] ${p}`).join("\n\n")}
 
 Applique CHAQUE correctif en modifiant les paragraphes concernés (même style, même voix). Ne touche à aucun autre paragraphe.
-Dans un paragraphe modifié, change le MINIMUM : garde chaque phrase intacte sauf ce que le correctif exige, et n'ajoute aucune phrase, image ou description qui ne sert pas la correction.${insist ? "\nATTENTION : ta réponse précédente ne modifiait rien. Chaque correctif DOIT changer au moins un paragraphe." : ""}
+${style
+  ? "Ce sont des améliorations d'écriture : réécris et enrichis franchement les paragraphes concernés (rythme, tension, images, phrases ajoutées si besoin) pour que l'amélioration se sente à la lecture. Garde l'histoire, les faits, les personnages et la voix."
+  : "Dans un paragraphe modifié, change le MINIMUM : garde chaque phrase intacte sauf ce que le correctif exige, et n'ajoute aucune phrase, image ou description qui ne sert pas la correction."}${insist ? "\nATTENTION : ta réponse précédente ne modifiait rien. Chaque correctif DOIT changer au moins un paragraphe." : ""}
 JSON : {"edits":[{"p": 3, "text": "nouveau texte complet du paragraphe 3"}]}  — "text": "" pour supprimer un paragraphe.` },
           ],
           temperature: insist ? 0.6 : 0.3, max_tokens: 4000, response_format: { type: "json_object" },

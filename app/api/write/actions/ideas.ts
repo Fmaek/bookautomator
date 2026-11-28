@@ -378,7 +378,7 @@ Reponds UNIQUEMENT avec ce JSON (3 objets complets):
           },
         ],
         temperature: 0.92,
-        max_tokens: 4000,
+        max_tokens: 9000, // 3 personas détaillés + le raisonnement du modèle : à 4000, le JSON était coupé
       });
       const raw = completion.choices[0].message.content?.trim() || "[]";
       try {

@@ -46,11 +46,11 @@ export function completeText(completion: { choices: { message: { content?: strin
 /** Extrait le premier objet JSON valide d'une chaîne */
 export function extractJson(raw: string): string {
   const clean = raw.replace(/```json\n?/g, "").replace(/```\n?/g, "").trim();
-  // Try object first (most API responses return an object), then array
-  const objMatch = clean.match(/\{[\s\S]*\}/);
-  if (objMatch) return objMatch[0];
-  const arrMatch = clean.match(/\[[\s\S]*\]/);
-  return arrMatch ? arrMatch[0] : "{}";
+  // Ce qui commence en premier : un tableau d'objets [{…},{…}] ne doit pas être lu du premier « { » au dernier « } ».
+  const obj = clean.indexOf("{"), arr = clean.indexOf("[");
+  const arrayFirst = arr !== -1 && (obj === -1 || arr < obj);
+  const match = arrayFirst ? clean.match(/\[[\s\S]*\]/) : clean.match(/\{[\s\S]*\}/);
+  return match ? match[0] : "{}";
 }
 
 /** Réponse JSON de l'IA → objet ; sortie mal formée → 502 lisible au lieu d'une erreur 500. */

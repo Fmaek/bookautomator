@@ -55,6 +55,37 @@ Réponds UNIQUEMENT avec ce JSON:
   },
 
     // ── AUTO CHECKLIST VERIFICATION ──────────────────────────────────────────
+  // ── CONTRÔLE QUALITÉ : compléter les métadonnées de vente manquantes ─────────
+  quality_fill: async ({ body, groq }) => {
+      const { title, category, chaptersPreview } = body;
+      if (typeof title !== "string" || !title.trim()) return NextResponse.json({ error: "Livre sans titre." }, { status: 400 });
+      const completion = await groq.chat.completions.create({
+        model: MODEL,
+        messages: [
+          { role: "system", content: "Tu es éditeur et expert Amazon KDP. Réponds uniquement en JSON valide." },
+          { role: "user", content: `Livre « ${title.slice(0, 200)} » (${String(category || "").slice(0, 80)}).
+Début des chapitres :
+${String(chaptersPreview || "").slice(0, 6000)}
+
+Rédige ce qu'il faut pour le publier sur KDP, en français, fidèle au contenu (n'invente ni personnage ni événement absent) :
+- "description" : la description de vente (4e de couverture), 200 à 300 mots, accroche, promesse, sans dévoiler la fin, sans markdown ;
+- "keywords" : 7 mots-clés ou expressions de recherche KDP (50 caractères max chacun) ;
+- "categories" : 2 catégories KDP de niche, chemin complet (ex. "Livres > Romans et littérature > Polars").
+JSON : {"description":"...","keywords":["..."],"categories":["...","..."]}` },
+        ],
+        temperature: 0.6, max_tokens: 4000, response_format: { type: "json_object" },
+      });
+      try {
+        const p = JSON.parse(extractJson(completion.choices[0].message.content || "{}"));
+        const list = (v: unknown, n: number, max: number) => (Array.isArray(v) ? v : []).filter((x): x is string => typeof x === "string" && !!x.trim()).map(x => x.trim().slice(0, max)).slice(0, n);
+        const description = typeof p.description === "string" ? cleanText(p.description) : "";
+        if (!description) throw new Error("vide");
+        return NextResponse.json({ description, keywords: list(p.keywords, 7, 50), categories: list(p.categories, 2, 200) });
+      } catch {
+        return NextResponse.json({ error: "Réponse de l'IA illisible, réessaie." }, { status: 502 });
+      }
+  },
+
   checklist_auto: async ({ body, groq }) => {
       const { bookTitle, category, chaptersContent, items } = body;
       const text = (chaptersContent as string).substring(0, 8000);

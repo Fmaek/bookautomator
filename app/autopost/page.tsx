@@ -225,7 +225,7 @@ async function fetchWan2Video(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ customPrompt: prompt }),
-      signal: AbortSignal.timeout(55_000),
+      signal: AbortSignal.timeout(110_000),
     });
 
     if (!res.ok) {
