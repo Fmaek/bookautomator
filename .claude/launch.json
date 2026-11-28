@@ -1,9 +1,8 @@
-<<<<<<< HEAD
 {
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "bookautomator",
+      "name": "bookautomator-dev",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev"],
       "port": 3001
@@ -16,6 +15,3 @@
     }
   ]
 }
-=======
-{"version":"0.0.1","configurations":[{"name":"bookautomator-dev","runtimeExecutable":"npm","runtimeArgs":["run","dev"],"port":3001}]}
->>>>>>> 4ab731b
