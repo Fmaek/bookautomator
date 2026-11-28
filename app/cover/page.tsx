@@ -1,8 +1,9 @@
-﻿"use client";
+"use client";
 import { useState, useRef, useEffect, useCallback } from "react";
 import QRCode from "qrcode";
 import { Download, Wand2, Layout, RefreshCw, Palette, Sparkles, BookOpen, Check, Grid3x3, QrCode } from "lucide-react";
-import { getBooks, saveBook, type Book } from "@/lib/books";
+import { getBooks, saveBook } from "@/lib/books";
+import { useBooks } from "@/lib/useBooks";
 
 const TEMPLATES = [
   { id: "bold",     name: "Impact",      c1: "#2e1065", c2: "#1e1b4b", accent: "#e879f9", text: "#ffffff" },
@@ -223,6 +224,7 @@ export default function CoverPage() {
   const [author, setAuthor]   = useState("");
   const [subtitle, setSubtitle] = useState("");
   const [tpl, setTpl]         = useState(TEMPLATES[0]);
+  const [templates, setTemplates] = useState(TEMPLATES);
   const [deco, setDeco]       = useState<typeof DECOS[number]>("cercles");
   const [aiPrompt, setAiPrompt]   = useState("");
   const [aiUrl, setAiUrl]         = useState("");       // blob: URL
@@ -230,13 +232,12 @@ export default function CoverPage() {
   const [aiReady, setAiReady]     = useState(false);
   const [aiError, setAiError]     = useState("");
   const [aiModel, setAiModel]     = useState("flux");
-  const [books, setBooks]         = useState<Book[]>([]);
+  const books = useBooks();
   const [assignTarget, setAssignTarget] = useState("");
   const [assigned, setAssigned]   = useState(false);
   const [show3D, setShow3D]       = useState(false);
   const [abVariants, setAbVariants] = useState<{ blob: string; seed: number }[]>([]);
   const [abLoading, setAbLoading] = useState(false);
-  const [abLoadedCount, setAbLoadedCount] = useState(0);
   const [qrUrl, setQrUrl]         = useState("");
   const [showQr, setShowQr]       = useState(false);
   const canvasRef   = useRef<HTMLCanvasElement>(null);
@@ -244,7 +245,20 @@ export default function CoverPage() {
 
   useEffect(() => {
     const allBooks = getBooks();
-    setBooks(allBooks);
+    // Brand Kit enregistré : proposé en premier modèle, et son nom d'auteur sert de valeur par défaut.
+    let kitAuthor = "";
+    try {
+      const kit = JSON.parse(localStorage.getItem("bookautomator_brandkit") || "null") as
+        { primaryColor: string; accentColor: string; bgColor: string; authorName: string } | null;
+      if (kit?.primaryColor) {
+        const kitTpl = { id: "brandkit", name: "Mon Brand Kit", c1: kit.bgColor, c2: kit.primaryColor, accent: kit.accentColor, text: "#ffffff" };
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- lecture initiale après montage (localStorage, URL ou serveur local, absents au rendu serveur)
+        setTemplates([kitTpl, ...TEMPLATES]);
+        setTpl(kitTpl);
+        kitAuthor = kit.authorName || "";
+        setAuthor(kitAuthor);
+      }
+    } catch { /* kit illisible : modèles standards */ }
     // Auto-fill from URL params (e.g. navigating from Studio or Library)
     const params = new URLSearchParams(window.location.search);
     const urlTitle  = params.get("title");
@@ -253,7 +267,7 @@ export default function CoverPage() {
       const b = allBooks.find(bk => bk.id === urlBookId);
       if (b) {
         setTitle(b.title);
-        setAuthor(b.authorName || "");
+        setAuthor(b.authorName || kitAuthor);
         setAssignTarget(b.id);
         setTab("ai");
         return;
@@ -302,7 +316,6 @@ export default function CoverPage() {
     const book = books.find(b => b.id === assignTarget);
     if (!book) return;
     saveBook({ ...book, hasCover: true, coverDataUrl: dataUrl, updatedAt: new Date().toISOString() });
-    setBooks(getBooks());
     setAssigned(true);
     setTimeout(() => setAssigned(false), 2500);
   };
@@ -344,6 +357,7 @@ export default function CoverPage() {
     setAiUrl("");
     setAbVariants([]);
     try {
+      // eslint-disable-next-line react-hooks/purity -- appelé dans un gestionnaire d'événement, pas pendant le rendu
       const blobUrl = await fetchAndDraw(buildProxyUrl(Math.floor(Math.random() * 99999)));
       drawBlobOnCanvas(blobUrl); // sets aiUrl + aiReady inside onload
     } catch (e: unknown) {
@@ -357,7 +371,6 @@ export default function CoverPage() {
     if (!aiPrompt && !title) return;
     setAbLoading(true);
     setAbVariants([]);
-    setAbLoadedCount(0);
     const seeds = [
       Math.floor(Math.random() * 99999),
       Math.floor(Math.random() * 99999),
@@ -484,7 +497,7 @@ export default function CoverPage() {
             <div>
               <label className="text-white/60 text-sm mb-2 flex items-center gap-1"><Palette size={13} /> Thème</label>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                {TEMPLATES.map(t => (
+                {templates.map(t => (
                   <button key={t.id} onClick={() => setTpl(t)}
                     className={`rounded-xl p-1.5 border transition-all ${tpl.id === t.id ? "border-purple-500/70 scale-105" : "border-white/[0.06]"}`}>
                     <div className="h-10 rounded-lg mb-1"

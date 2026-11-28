@@ -1,7 +1,8 @@
 "use client";
-import { useState, useEffect, useRef } from "react";
+import { useState, useRef } from "react";
 import { Activity, Sparkles, Loader2, TrendingUp, AlertTriangle, RotateCcw, Zap, ChevronDown, ChevronUp } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
+import { callWrite, errorMessage } from "@/lib/api";
+import { useBooks } from "@/lib/useBooks";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface ArcEntry {
@@ -95,9 +96,6 @@ function ArcChart({ arcs, onHover }: { arcs: ArcEntry[]; onHover: (i: number | n
     return { d, col, opacity: 0.22 };
   });
 
-  // Line path
-  const linePath = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ");
-
   // Grid Y values
   const gridYs = [0, 25, 50, 75, 100];
 
@@ -182,9 +180,10 @@ function ArcChart({ arcs, onHover }: { arcs: ArcEntry[]; onHover: (i: number | n
 
 // ── Main page ──────────────────────────────────────────────────────────────────
 export default function ArcPage() {
-  const [books, setBooks] = useState<Book[]>([]);
+  const books = useBooks();
   const [selectedId, setSelectedId] = useState("");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [result, setResult] = useState<ArcResult | null>(null);
   const [tab, setTab] = useState<Tab>("graphe");
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
@@ -202,27 +201,22 @@ export default function ArcPage() {
     }
   };
 
-  useEffect(() => { setBooks(getBooks()); }, []);
   const book = books.find(b => b.id === selectedId);
 
   const analyze = async () => {
     if (!book) return;
     setLoading(true);
+    setError("");
     setResult(null);
     setTab("graphe");
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "emotional_arc",
-          bookTitle: book.title,
-          chapters: book.chapters.map(c => ({ title: c.title, content: c.content })),
-        }),
+      const data = await callWrite<ArcResult>({
+        action: "emotional_arc",
+        bookTitle: book.title,
+        chapters: book.chapters.map(c => ({ title: c.title, content: c.content })),
       });
-      const data = await res.json() as ArcResult;
       if (data.arcs) setResult(data);
-    } catch { }
+    } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };
 
@@ -278,6 +272,7 @@ export default function ArcPage() {
               {loading ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
               {loading ? "Analyse en cours…" : "Analyser l'arc"}
             </button>
+            {error && <p className="text-red-300 text-sm mt-2">{error}</p>}
           </div>
 
           {/* Emotion legend */}
@@ -580,8 +575,6 @@ export default function ArcPage() {
                       <div className="absolute left-[22px] top-4 bottom-4 w-px bg-white/[0.06]" />
                       <div className="space-y-4">
                         {result.turningPoints.map((tp, i) => {
-                          const fromEc = emotionColor(tp.fromEmotion);
-                          const toEc = emotionColor(tp.toEmotion);
                           const km = KEY_MOMENT_STYLES[tp.type] || KEY_MOMENT_STYLES["twist"];
                           return (
                             <div key={i} className="flex gap-4">

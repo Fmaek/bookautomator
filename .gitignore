@@ -46,3 +46,16 @@ covers/
 queue.json
 __pycache__/
 *.pyc
+
+.vercel
+
+# Journaux du lanceur
+logs/
+
+# Voix off générées en arrière-plan (MP3 + état des tâches)
+/data/
+!.env.example
+
+# Playwright
+/test-results/
+/playwright-report/

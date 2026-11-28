@@ -1,6 +1,8 @@
 ﻿"use client";
 import { useState } from "react";
 import { Drama, Sparkles, Loader2, Copy, Image as ImageIcon } from "lucide-react";
+import { callWrite, errorMessage } from "@/lib/api";
+import RichText from "@/components/RichText";
 
 export default function PersonaPage() {
   const [niche, setNiche] = useState("");
@@ -8,6 +10,7 @@ export default function PersonaPage() {
   const [values, setValues] = useState("Authenticité, impact, transformation");
   const [realName, setRealName] = useState("");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [result, setResult] = useState("");
   const [previewImg, setPreviewImg] = useState("");
   const [generatingImg, setGeneratingImg] = useState(false);
@@ -18,15 +21,11 @@ export default function PersonaPage() {
     if (!niche) return;
     setLoading(true);
     setResult(""); setPreviewImg("");
+    setError("");
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "persona_create", realName, niche, style, values }),
-      });
-      const data = await res.json();
+      const data = await callWrite<{ persona?: string }>({ action: "persona_create", realName, niche, style, values });
       setResult(data.persona || "");
-    } catch { }
+    } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };
 
@@ -70,7 +69,7 @@ export default function PersonaPage() {
             </div>
 
             <div>
-              <label className="text-white/60 text-xs mb-1.5 block">Style d'écriture</label>
+              <label className="text-white/60 text-xs mb-1.5 block">Style d&apos;écriture</label>
               <div className="grid grid-cols-2 gap-2">
                 {STYLES.map(s => (
                   <button key={s} onClick={() => setStyle(s)}
@@ -97,12 +96,14 @@ export default function PersonaPage() {
               {loading ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
               {loading ? "Création du persona..." : "Créer le persona"}
             </button>
+            {error && <p className="text-red-300 text-sm mt-2">{error}</p>}
           </div>
 
           {result && (
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-5 space-y-3">
               <h3 className="text-white font-semibold text-sm">Photo du persona</h3>
               {previewImg ? (
+                // eslint-disable-next-line @next/next/no-img-element -- aperçu local (data URL) : rien à optimiser
                 <img src={previewImg} alt="Persona" className="w-32 h-32 rounded-2xl object-cover border border-white/10" />
               ) : (
                 <div className="w-32 h-32 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center">
@@ -129,7 +130,7 @@ export default function PersonaPage() {
                 </button>
               </div>
               <div className="overflow-y-auto max-h-[70vh]">
-                <pre className="text-white/70 text-sm leading-relaxed whitespace-pre-wrap font-sans">{result}</pre>
+                <RichText text={result} />
               </div>
             </>
           ) : (

@@ -1,0 +1,338 @@
+/** Analyse : qualité, émotions, marché, prix, publicité. */
+import { NextResponse } from "next/server";
+import { MODEL } from "@/lib/llm";
+import { type ActionHandler, cleanText, extractJson, safeJson, SYSTEM_AUTHOR } from "../shared";
+
+export const analysisActions: Record<string, ActionHandler> = {
+
+    // ── GENRE COMPLIANCE CHECK ────────────────────────────────────────────────
+  genre_check: async ({ body, groq }) => {
+      const { bookTitle, category, chaptersContent } = body;
+      const text = (chaptersContent as string).substring(0, 8000);
+      const completion = await groq.chat.completions.create({
+        model: MODEL,
+        messages: [
+          { role: "system", content: "Tu es un éditeur expert en conformité de livres par genre. Tu analyses si un livre contient tous les éléments attendus de son genre. Tu réponds UNIQUEMENT en JSON valide sans markdown." },
+          { role: "user", content: `Analyse si ce livre correspond bien à son genre et contient tous les éléments attendus.
+
+LIVRE: "${bookTitle}"
+GENRE/CATÉGORIE: ${category}
+CONTENU (extrait):
+${text}
+
+Identifie les éléments OBLIGATOIRES et RECOMMANDÉS pour ce genre.
+Pour chaque élément, dis s'il est PRÉSENT ou ABSENT dans le livre.
+Si absent, dis COMMENT l'ajouter concrètement.
+
+Réponds UNIQUEMENT avec ce JSON:
+{
+  "genre": "${category}",
+  "score": 75,
+  "verdict": "Bon livre mais manque d'exercices pratiques",
+  "elements": [
+    {
+      "name": "Nom de l'élément",
+      "importance": "obligatoire",
+      "present": true,
+      "note": "Bien présent dans les chapitres 2 et 4",
+      "fix": null
+    },
+    {
+      "name": "Exercices pratiques",
+      "importance": "obligatoire",
+      "present": false,
+      "note": "Aucun exercice ou activité pour le lecteur",
+      "fix": "Ajoute 1-2 exercices à la fin de chaque chapitre: questions de réflexion, mise en action concrète, journal de bord"
+    }
+  ]
+}` },
+        ],
+        temperature: 0.3, max_tokens: 3000, response_format: { type: "json_object" },
+      });
+      const raw = completion.choices[0].message.content?.trim() || "{}";
+      const clean = raw.replace(/```json\n?|\n?```/g, "").trim();
+      return safeJson(clean);
+  },
+
+    // ── AUTO CHECKLIST VERIFICATION ──────────────────────────────────────────
+  checklist_auto: async ({ body, groq }) => {
+      const { bookTitle, category, chaptersContent, items } = body;
+      const text = (chaptersContent as string).substring(0, 8000);
+      const itemList = (items as { id: string; label: string; desc: string }[])
+        .map(i => `${i.id}: ${i.label} — ${i.desc}`).join("\n");
+      const completion = await groq.chat.completions.create({
+        model: MODEL,
+        messages: [
+          { role: "system", content: "Tu es un éditeur professionnel qui vérifie la qualité des livres numériques. Tu analyses le contenu et renvoies UNIQUEMENT un JSON valide, sans markdown." },
+          { role: "user", content: `Analyse ce livre et vérifie chaque point de la checklist.
+
+LIVRE: "${bookTitle}" (${category})
+CONTENU (extrait):
+${text}
+
+POINTS À VÉRIFIER:
+${itemList}
+
+Pour chaque point, dis si c'est PASS ou FAIL avec une note courte (max 80 chars) expliquant POURQUOI.
+Si FAIL, dis comment corriger en 1 phrase courte.
+
+Réponds UNIQUEMENT avec ce JSON:
+{
+  "results": [
+    { "id": "c1", "pass": true, "note": "raison courte" },
+    { "id": "c2", "pass": false, "note": "problème détecté", "fix": "comment corriger" }
+  ]
+}` },
+        ],
+        temperature: 0.3, max_tokens: 2000, response_format: { type: "json_object" },
+      });
+      const raw = completion.choices[0].message.content?.trim() || "{}";
+      const clean = raw.replace(/```json\n?|\n?```/g, "").trim();
+      return safeJson(clean);
+  },
+
+    // ── EMOTIONAL ARC ANALYZER ────────────────────────────────────────────────
+  emotional_arc: async ({ body, groq }) => {
+      const { bookTitle, chapters } = body;
+      const chapterList = (chapters as { title: string; content: string }[])
+        .map((c, i) => `CH${i + 1}: "${c.title}" — ${(c.content || "").substring(0, 250)}`).join('\n');
+
+      const completion = await groq.chat.completions.create({
+        model: MODEL,
+        messages: [
+          {
+            role: "system",
+            content: "Tu es analyste litteraire expert en psychologie du lecteur, en dramaturgie et en structure narrative. Tu reponds UNIQUEMENT en JSON valide, sans texte autour.",
+          },
+          {
+            role: "user",
+            content: `Analyse complete de l'arc emotionnel du livre "${bookTitle}".
+
+Chapitres:
+${chapterList}
+
+Reponds UNIQUEMENT avec ce JSON (complet, valide):
+{
+  "arcs": [
+    {
+      "chapter": 1,
+      "title": "titre du chapitre",
+      "intensity": 65,
+      "emotion": "espoir",
+      "subEmotion": "melancolie",
+      "note": "une phrase sur ce qui se passe emotionnellement",
+      "isKeyMoment": false,
+      "keyMomentType": null
+    }
+  ],
+  "globalNote": "analyse globale du livre en 2-3 phrases",
+  "pattern": {
+    "name": "ex: Voyage du Heros / Tragedie / Crescendo / Montagne Russe / En U / Chute Libre / Renaissance",
+    "description": "2-3 phrases expliquant pourquoi ce pattern s'applique a ce livre",
+    "coherenceScore": 78,
+    "comparison": "ex: Proche de L'Alchimiste / Rappelle La Metamorphose / Structure similaire a Toni Morrison"
+  },
+  "dynamism": {
+    "score": 72,
+    "label": "ex: Tres dynamique / Dynamique / Moyen / Monotone",
+    "weakChapters": [2, 5],
+    "overloadedChapters": [8],
+    "recommendations": [
+      { "chapter": 2, "issue": "ex: Trop plat, pas de variation d'intensite", "suggestion": "suggestion concrete en 1-2 phrases" }
+    ]
+  },
+  "turningPoints": [
+    {
+      "chapter": 3,
+      "fromEmotion": "colere",
+      "toEmotion": "espoir",
+      "type": "climax",
+      "description": "description de la bascule et son impact narratif"
+    }
+  ]
+}
+
+Regles:
+- intensity entre 0 et 100
+- emotion parmi: espoir, joie, surprise, peur, colere, tristesse, serenite, tension, mystere, revelation, amour, honte, deuil, extase, angoisse
+- subEmotion: une 2eme emotion differente de emotion principale
+- isKeyMoment: true si c'est un climax, nadir, revelation ou retournement majeur
+- keyMomentType: "climax" | "nadir" | "revelation" | "twist" | null
+- turningPoints: les 2-4 moments de bascule emotionnelle les plus importants
+- coherenceScore et dynamism.score entre 0 et 100`,
+          },
+        ],
+        temperature: 0.45,
+        max_tokens: 3500, response_format: { type: "json_object" },
+      });
+      const raw = completion.choices[0].message.content?.trim() || "{}";
+      try {
+        const jsonStr = extractJson(raw);
+        return NextResponse.json(JSON.parse(jsonStr));
+      } catch {
+        return NextResponse.json({ _error: "parse_failed" }, { status: 422 });
+      }
+  },
+
+    // ── READER SENTIMENT MAP ──────────────────────────────────────────────────
+  sentiment_map: async ({ body, groq }) => {
+      const { reviews, bookTitle } = body;
+      const completion = await groq.chat.completions.create({
+        model: MODEL,
+        messages: [
+          { role: "system", content: "Tu es expert en analyse de sentiment lecteur. Réponds en JSON valide." },
+          { role: "user", content: `Analyse ces avis pour "${bookTitle || "ce livre"}":
+${(reviews as string).substring(0, 5000)}
+
+JSON:
+{"positifs":["..."],"negatifs":["..."],"attentes":["..."],"mots_cles":["..."],"profil":"...","score":7.5,"recommandation":"..."}` },
+        ],
+        temperature: 0.4, max_tokens: 1200, response_format: { type: "json_object" },
+      });
+      const raw = completion.choices[0].message.content?.trim() || "{}";
+      return safeJson(raw);
+  },
+
+    // ── READING AGE CALIBRATOR ────────────────────────────────────────────────
+  reading_age: async ({ body, groq }) => {
+      const { content, targetLevel, bookTitle } = body;
+      const levelMap: Record<string, string> = {
+        "enfant": "niveau CE2-CM2 (8-11 ans), phrases courtes, vocabulaire simple",
+        "ado": "niveau collège-lycée (12-17 ans), accessible et engageant",
+        "adulte_general": "grand public adulte, fluide et accessible",
+        "expert": "professionnel/expert, vocabulaire technique assumé",
+      };
+      const completion = await groq.chat.completions.create({
+        model: MODEL,
+        messages: [
+          { role: "system", content: SYSTEM_AUTHOR },
+          { role: "user", content: `Réécris ce contenu de "${bookTitle}" pour un ${levelMap[targetLevel as string] || "adulte général"}.
+Garde les idées, adapte le style et le vocabulaire.
+CONTENU:
+${(content as string).substring(0, 3000)}
+Retourne UNIQUEMENT le texte adapté.` },
+        ],
+        temperature: 0.7, max_tokens: 2000,
+      });
+      return NextResponse.json({ result: cleanText(completion.choices[0].message.content || "") });
+  },
+
+    // ── PLAGIARISM CHECK ──────────────────────────────────────────────────────
+  plagiarism_check: async ({ body, groq }) => {
+      const { bookTitle, content } = body;
+      const completion = await groq.chat.completions.create({
+        model: MODEL,
+        messages: [
+          { role: "system", content: "Tu es expert en originalité du contenu et détection de similarités." },
+          { role: "user", content: `Originalité du livre "${bookTitle}":
+${(content as string).substring(0, 5000)}
+
+1. SCORE D'ORIGINALITÉ /100
+2. PHRASES GÉNÉRIQUES (trop communes)
+3. CONCEPTS TROP SIMILAIRES à des œuvres connues
+4. ZONES À RISQUE
+5. RECOMMANDATIONS pour renforcer l'originalité
+6. POINTS FORTS UNIQUES
+7. VERDICT: Safe / Attention / Risque élevé` },
+        ],
+        temperature: 0.3, max_tokens: 1200,
+      });
+      return NextResponse.json({ result: cleanText(completion.choices[0].message.content || "") });
+  },
+
+    // ── COMPETITOR X-RAY ──────────────────────────────────────────────────────
+  competitor_xray: async ({ body, groq }) => {
+      const { niche, category, titles } = body;
+      const completion = await groq.chat.completions.create({
+        model: MODEL,
+        messages: [
+          { role: "system", content: "Tu es expert en analyse concurrentielle pour l'édition numérique indépendante." },
+          { role: "user", content: `Analyse concurrentielle: niche "${niche}" (${category || "Non-fiction"}).
+Concurrents mentionnés: ${titles || "non spécifiés"}
+
+1. NIVEAU DE SATURATION (Faible/Moyen/Fort)
+2. GAPS DU MARCHÉ: ce que les concurrents ne couvrent pas
+3. 5 ANGLES DIFFÉRENCIANTS
+4. PATTERNS DE TITRES qui fonctionnent
+5. FAIBLESSES COMMUNES (d'après les avis types)
+6. STRATÉGIE DE POSITIONNEMENT recommandée
+7. 3 SOUS-NICHES moins compétitives
+8. SCORE D'OPPORTUNITÉ /10` },
+        ],
+        temperature: 0.65, max_tokens: 1500,
+      });
+      return NextResponse.json({ result: cleanText(completion.choices[0].message.content || "") });
+  },
+
+
+    // ── PRICE OPTIMIZER ───────────────────────────────────────────────────────
+  price_optimizer: async ({ body, groq }) => {
+      const { bookTitle, category, pages, targetMarket } = body;
+      const completion = await groq.chat.completions.create({
+        model: MODEL,
+        messages: [
+          { role: "system", content: "Tu es expert en stratégie de pricing pour l'édition numérique indépendante." },
+          { role: "user", content: `Prix optimal pour: "${bookTitle}" | Catégorie: ${category} | Pages: ${pages || "?"} | Marché: ${targetMarket || "francophone"}
+
+1. PRIX RECOMMANDÉ + PRIX PSYCHOLOGIQUE optimal
+2. ANALYSE CONCURRENCE dans cette catégorie
+3. STRATÉGIE DE LANCEMENT (prix intro vs définitif)
+4. PRIX PAR PLATEFORME (KDP, Kobo, D2D)
+5. IMPACT ROYALTIES à chaque palier de prix
+6. SCORE CONFIANCE /10` },
+        ],
+        temperature: 0.5, max_tokens: 1200,
+      });
+      return NextResponse.json({ result: cleanText(completion.choices[0].message.content || "") });
+  },
+
+    // ── AMS ADS COPY ──────────────────────────────────────────────────────────
+  ams_ads: async ({ body, groq }) => {
+      const { bookTitle, category, targetKeywords, authorName } = body;
+      const completion = await groq.chat.completions.create({
+        model: MODEL,
+        messages: [
+          { role: "system", content: "Tu es expert en publicité Amazon Marketing Services (AMS) pour livres numériques." },
+          { role: "user", content: `Copies AMS pour "${bookTitle}" (${category}) de ${authorName || "l'auteur"}.
+Mots-clés cibles: ${targetKeywords || ""}
+
+1. TITRE PUB (max 50 chars): 3 variantes
+2. DESCRIPTION (max 150 chars): 3 variantes
+3. HEADLINE SPONSORISÉ (max 50 chars): 3 variantes
+4. 20 MOTS-CLÉS EXACTS à cibler
+5. 10 MOTS-CLÉS NÉGATIFS à exclure
+6. BUDGET & CPC recommandé
+7. A/B TEST: quelle variante tester en premier` },
+        ],
+        temperature: 0.7, max_tokens: 1500,
+      });
+      return NextResponse.json({ result: cleanText(completion.choices[0].message.content || "") });
+  },
+
+    // ── ROYALTY FORECAST ──────────────────────────────────────────────────────
+  royalty_forecast: async ({ body, groq }) => {
+      const { bookTitle, price, currentSales, category, platforms } = body;
+      const completion = await groq.chat.completions.create({
+        model: MODEL,
+        messages: [
+          { role: "system", content: "Tu es expert en prévisions financières pour auteurs indépendants. Réponds en JSON valide." },
+          { role: "user", content: `Prévisions royalties pour "${bookTitle}" | Prix: ${price}€ | Ventes actuelles/mois: ${currentSales || 0} | Catégorie: ${category} | Plateformes: ${platforms || "KDP"}
+
+Génère des scénarios sur 12 mois:
+JSON:
+{
+  "scenarios": {
+    "pessimiste": {"mensuel": [10,12,...], "annuel_total": 1200, "description": "..."},
+    "realiste": {"mensuel": [20,25,...], "annuel_total": 3000, "description": "..."},
+    "optimiste": {"mensuel": [50,70,...], "annuel_total": 8000, "description": "..."}
+  },
+  "breakEven": "combien de ventes pour couvrir les coûts",
+  "conseils": ["conseil 1", "conseil 2", "conseil 3"]
+}` },
+        ],
+        temperature: 0.4, max_tokens: 2000, response_format: { type: "json_object" },
+      });
+      const raw = completion.choices[0].message.content?.trim() || "{}";
+      return safeJson(raw);
+  },
+};

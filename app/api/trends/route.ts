@@ -1,13 +1,15 @@
-import { NextResponse } from "next/server";
-import Groq from "groq-sdk";
+import { NextResponse, type NextRequest } from "next/server";
+import { createLlm, MODEL } from "@/lib/llm";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  // Catégorie ciblée optionnelle (bornée : elle part dans le prompt).
+  const category = (req.nextUrl.searchParams.get("category") || "").slice(0, 80);
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) return NextResponse.json({ trends: [] }, { status: 503 });
-  const groq = new Groq({ apiKey });
+  const groq = createLlm(apiKey);
   try {
     const completion = await groq.chat.completions.create({
-      model: "llama-3.3-70b-versatile",
+      model: MODEL,
       messages: [
         {
           role: "system",
@@ -15,18 +17,19 @@ export async function GET() {
         },
         {
           role: "user",
-          content: `Génère 8 sujets viraux actuels sur Facebook et Instagram (mai 2025) avec fort potentiel de livres à vendre.
+          content: `Propose 8 sujets porteurs sur Facebook et Instagram en ${new Date().toLocaleDateString("fr-FR", { month: "long", year: "numeric" })}, avec fort potentiel de livres à vendre${category ? `, dans la catégorie « ${category} »` : ""}. Tu n'as pas accès à des statistiques en temps réel : n'invente AUCUN chiffre.
 
 Réponds UNIQUEMENT avec ce JSON (sans markdown, sans \`\`\`):
 {"trends": [
-  {"topic": "Sujet viral", "engagement": "X millions interactions", "category": "Catégorie", "bookIdea": "Titre de livre accrocheur", "potential": "Viral"}
+  {"topic": "Sujet viral", "engagement": "Pourquoi le sujet est porteur, en une phrase, sans chiffre", "category": "Catégorie", "bookIdea": "Titre de livre accrocheur", "potential": "Viral"}
 ]}
 
-Potentiel = "Viral", "Élevé" ou "Moyen". Sujets variés: business, spiritualité, psychologie, Afrique, famille, santé, IA, argent.`,
+Potentiel = "Viral", "Élevé" ou "Moyen". ${category ? "Reste dans cette catégorie, avec des angles variés." : "Sujets variés: business, spiritualité, psychologie, Afrique, famille, santé, IA, argent."}`,
         },
       ],
       temperature: 0.9,
       max_tokens: 2048,
+      response_format: { type: "json_object" },
     });
 
     const text = completion.choices[0].message.content?.trim() || "{}";

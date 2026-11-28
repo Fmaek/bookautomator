@@ -1,7 +1,8 @@
 ﻿"use client";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { BookMarked, Sparkles, Loader2, Copy, ArrowRight } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
+import { callWrite, errorMessage } from "@/lib/api";
+import { useBooks } from "@/lib/useBooks";
 
 const LEVELS = [
   { id: "enfant",         label: "Enfant",       desc: "CE2-CM2 (8-11 ans)",        color: "text-green-400",  bg: "bg-green-500/15  border-green-500/25" },
@@ -11,16 +12,16 @@ const LEVELS = [
 ];
 
 export default function ReadAgePage() {
-  const [books, setBooks] = useState<Book[]>([]);
+  const books = useBooks();
   const [selectedId, setSelectedId] = useState("");
   const [chapterIdx, setChapterIdx] = useState(0);
   const [targetLevel, setTargetLevel] = useState("adulte_general");
   const [customText, setCustomText] = useState("");
   const [useCustom, setUseCustom] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [result, setResult] = useState("");
 
-  useEffect(() => { setBooks(getBooks()); }, []);
 
   const book = books.find(b => b.id === selectedId);
   const chapter = book?.chapters[chapterIdx];
@@ -30,20 +31,16 @@ export default function ReadAgePage() {
     if (!sourceText.trim()) return;
     setLoading(true);
     setResult("");
+    setError("");
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "reading_age",
-          content: sourceText,
-          targetLevel,
-          bookTitle: book?.title || "ce texte",
-        }),
+      const data = await callWrite<{ result?: string }>({
+        action: "reading_age",
+        content: sourceText,
+        targetLevel,
+        bookTitle: book?.title || "ce texte",
       });
-      const data = await res.json();
       setResult(data.result || "");
-    } catch { }
+    } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };
 
@@ -117,6 +114,7 @@ export default function ReadAgePage() {
             {loading ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
             {loading ? "Adaptation en cours..." : `Adapter pour niveau ${level.label}`}
           </button>
+          {error && <p className="text-red-300 text-sm mt-2">{error}</p>}
         </div>
 
         <div className="space-y-4">

@@ -1,11 +1,12 @@
 "use client";
 import { useState, useEffect } from "react";
-import { Fingerprint, Sparkles, Loader2, Copy, CheckCircle, BookOpen, Save, Trash2, Check } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
+import { Fingerprint, Sparkles, Loader2, Copy, CheckCircle, BookOpen, Save, Trash2, Check, Merge } from "lucide-react";
 import { getSavedStyles, saveStyle, deleteStyle, type SavedStyle } from "@/lib/styles";
+import RichText from "@/components/RichText";
+import { useBooks } from "@/lib/useBooks";
 
 export default function ToneClonerPage() {
-  const [books, setBooks] = useState<Book[]>([]);
+  const books = useBooks();
   const [selectedId, setSelectedId] = useState("");
   const [sampleText, setSampleText] = useState("");
   const [instruction, setInstruction] = useState("");
@@ -18,8 +19,14 @@ export default function ToneClonerPage() {
   const [styleName, setStyleName] = useState("");
   const [justSaved, setJustSaved] = useState(false);
 
+  // Fusion de plusieurs styles en un style maison
+  const [blendIds, setBlendIds] = useState<string[]>([]);
+  const [blendName, setBlendName] = useState("");
+  const [blending, setBlending] = useState(false);
+  const [blendError, setBlendError] = useState("");
+
   useEffect(() => {
-    setBooks(getBooks());
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- lecture initiale après montage (localStorage, URL ou serveur local, absents au rendu serveur)
     setSavedStyles(getSavedStyles());
   }, []);
 
@@ -56,12 +63,13 @@ export default function ToneClonerPage() {
   };
 
   // Parse style analysis and generated text from result
-  const stylePart = result.includes("TEXTE GÉNÉRÉ:")
-    ? result.split("TEXTE GÉNÉRÉ:")[0].replace("STYLE DÉTECTÉ:", "").trim()
+  // Titres en début de ligne, avec ou sans deux-points (« TEXTE GÉNÉRÉ : », « TEXTE GÉNÉRÉ »), séparateur « --- » toléré.
+  const GENERATED_RE = /(?:^|\n)[ \t]*TEXTE G[ÉE]N[ÉE]R[ÉE][ \t]*:?/i;
+  const [rawStyle, rawText] = result.split(GENERATED_RE);
+  const stylePart = rawText !== undefined
+    ? rawStyle.replace(/^\s*STYLE D[ÉE]TECT[ÉE][ \t]*:?/i, "").replace(/-{3,}\s*$/, "").trim()
     : "";
-  const textPart = result.includes("TEXTE GÉNÉRÉ:")
-    ? result.split("TEXTE GÉNÉRÉ:")[1]?.trim()
-    : result;
+  const textPart = rawText !== undefined ? rawText.trim() : result;
 
   const handleSaveStyle = () => {
     if (!stylePart || !styleName.trim()) return;
@@ -76,6 +84,43 @@ export default function ToneClonerPage() {
     setSavedStyles(getSavedStyles());
     setJustSaved(true);
     setTimeout(() => setJustSaved(false), 2000);
+  };
+
+  const toggleBlend = (id: string) =>
+    setBlendIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id].slice(-5));
+
+  const handleBlend = async () => {
+    const chosen = savedStyles.filter(s => blendIds.includes(s.id));
+    if (chosen.length < 2) return;
+    setBlending(true);
+    setBlendError("");
+    try {
+      const res = await fetch("/api/write", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "style_blend", styles: chosen.map(s => ({ name: s.name, styleDescription: s.styleDescription })) }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.styleDescription) throw new Error(data.error || `HTTP ${res.status}`);
+      // Extraits : jusqu'à 2 par influence, 4 au total, pour que le modèle entende chaque voix.
+      const excerpts = chosen.flatMap(s => (s.excerpts?.length ? s.excerpts : [s.sampleText]).slice(0, 2)).filter(Boolean).slice(0, 4);
+      saveStyle({
+        id: `blend-${Date.now()}`,
+        name: blendName.trim() || `Fusion — ${chosen.map(s => s.name.split(" — ")[0]).join(" + ")}`.slice(0, 120),
+        styleDescription: data.styleDescription,
+        sampleText: excerpts.join("\n\n").slice(0, 2000),
+        excerpts,
+        sources: chosen.map(s => s.name),
+        createdAt: new Date().toISOString(),
+      });
+      setSavedStyles(getSavedStyles());
+      setBlendIds([]);
+      setBlendName("");
+    } catch (e) {
+      setBlendError(e instanceof Error ? e.message : "Fusion impossible");
+    } finally {
+      setBlending(false);
+    }
   };
 
   const handleDelete = (id: string) => {
@@ -106,7 +151,7 @@ export default function ToneClonerPage() {
           </div>
           <h1 className="text-2xl md:text-3xl font-bold text-white">Tone Cloner</h1>
         </div>
-        <p className="text-white/50">Analyse ton style · Génère du contenu identique · Sauvegarde pour l'utiliser sur tes livres</p>
+        <p className="text-white/50">Analyse ton style · Génère du contenu identique · Sauvegarde pour l&apos;utiliser sur tes livres</p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-8">
@@ -122,9 +167,15 @@ export default function ToneClonerPage() {
               <div className="space-y-2 max-h-48 overflow-y-auto">
                 {savedStyles.map(s => (
                   <div key={s.id} className="flex items-center gap-2 p-2.5 bg-white/[0.03] border border-white/[0.06] rounded-xl">
+                    <input type="checkbox" checked={blendIds.includes(s.id)} onChange={() => toggleBlend(s.id)}
+                      aria-label={`Sélectionner ${s.name} pour une fusion`} className="accent-pink-500 shrink-0" />
                     <div className="flex-1 min-w-0">
                       <p className="text-white text-xs font-medium truncate">{s.name}</p>
-                      <p className="text-white/30 text-xs">{new Date(s.createdAt).toLocaleDateString("fr-FR")}</p>
+                      <p className="text-white/30 text-xs">
+                        {new Date(s.createdAt).toLocaleDateString("fr-FR")}
+                        {s.excerpts?.length ? ` · ${s.excerpts.length} extraits` : ""}
+                        {s.sources && s.sources.length > 1 ? ` · fusion de ${s.sources.length}` : ""}
+                      </p>
                     </div>
                     <button onClick={() => loadStyle(s)}
                       className="px-2.5 py-1 bg-pink-500/15 border border-pink-500/20 text-pink-300 rounded-lg text-xs hover:bg-pink-500/25 transition-colors whitespace-nowrap">
@@ -137,12 +188,27 @@ export default function ToneClonerPage() {
                   </div>
                 ))}
               </div>
+              {blendIds.length >= 2 && (
+                <div className="pt-2 border-t border-white/[0.06] space-y-2">
+                  <div className="flex gap-2">
+                    <input value={blendName} onChange={e => setBlendName(e.target.value)}
+                      placeholder="Nom du style maison (facultatif)"
+                      className="flex-1 bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-white placeholder-white/25 text-xs focus:outline-none focus:border-pink-500/50" />
+                    <button onClick={handleBlend} disabled={blending}
+                      className="flex items-center gap-1.5 px-3 py-2 bg-pink-500/20 border border-pink-500/30 text-pink-300 rounded-xl text-xs font-medium hover:bg-pink-500/30 disabled:opacity-40 whitespace-nowrap">
+                      {blending ? <Loader2 size={12} className="animate-spin" /> : <Merge size={12} />}
+                      Fusionner ({blendIds.length})
+                    </button>
+                  </div>
+                  {blendError && <p className="text-red-300 text-xs">{blendError}</p>}
+                </div>
+              )}
             </div>
           )}
 
           {/* Sample text */}
           <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 md:p-6 space-y-4">
-            <h2 className="text-white font-semibold">1. Colle ton texte d'exemple</h2>
+            <h2 className="text-white font-semibold">1. Colle ton texte d&apos;exemple</h2>
             <div className="flex gap-2">
               <select value={selectedId} onChange={e => setSelectedId(e.target.value)}
                 className="flex-1 bg-[#111] border border-white/10 rounded-xl px-3 py-2 text-white text-sm focus:outline-none">
@@ -182,11 +248,11 @@ export default function ToneClonerPage() {
               {stylePart && (
                 <div className="bg-purple-500/8 border border-purple-500/15 rounded-2xl p-4 md:p-5">
                   <h3 className="text-purple-300 font-semibold text-sm mb-3">ADN stylistique détecté</h3>
-                  <pre className="text-white/60 text-xs leading-relaxed whitespace-pre-wrap font-sans">{stylePart}</pre>
+                  <RichText text={stylePart} />
 
                   {/* Save this style */}
                   <div className="mt-4 pt-4 border-t border-purple-500/10 space-y-2">
-                    <p className="text-white/40 text-xs">Sauvegarder ce style pour l'utiliser sur tes livres :</p>
+                    <p className="text-white/40 text-xs">Sauvegarder ce style pour l&apos;utiliser sur tes livres :</p>
                     <div className="flex gap-2">
                       <input value={styleName} onChange={e => setStyleName(e.target.value)}
                         placeholder="Nom du style (ex: Mon style coach, Style narratif...)"
@@ -197,7 +263,7 @@ export default function ToneClonerPage() {
                       </button>
                     </div>
                     {justSaved && (
-                      <p className="text-emerald-400 text-xs">✓ Style ajouté à ta bibliothèque — disponible dans le Studio d'Écriture</p>
+                      <p className="text-emerald-400 text-xs">✓ Style ajouté à ta bibliothèque — disponible dans le Studio d&apos;Écriture</p>
                     )}
                   </div>
                 </div>
@@ -222,7 +288,7 @@ export default function ToneClonerPage() {
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-10 text-center flex flex-col items-center justify-center min-h-64">
               <Fingerprint size={48} className="text-white/10 mb-4" />
               <p className="text-white/30 text-sm">Ton style cloné apparaîtra ici</p>
-              <p className="text-white/20 text-xs mt-2">Sauvegarde-le pour l'appliquer à n'importe quel livre</p>
+              <p className="text-white/20 text-xs mt-2">Sauvegarde-le pour l&apos;appliquer à n&apos;importe quel livre</p>
             </div>
           )}
         </div>

@@ -1,15 +1,15 @@
 "use client";
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   Send, Clock, Trash2, Play, CheckCircle, XCircle,
-  Loader2, RefreshCw, BookOpen, Zap,
-  History, List, Copy, Image, Video,
+  Loader2, RefreshCw, Zap,
+  List, Copy, Image as ImageIcon, Video,
   Film, Quote, Megaphone, Clapperboard, Download,
-  Sparkles, RotateCcw, TrendingUp, Check, X,
-  Plus, Wifi, WifiOff, KeyRound, Eye, EyeOff,
-  Settings, AlertTriangle, Terminal
+  Sparkles, TrendingUp, Check, 
+  Wifi, WifiOff, KeyRound, Eye, EyeOff,
+  Terminal
 } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
+import { useBooks } from "@/lib/useBooks";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type Platform = "instagram" | "tiktok" | "twitter" | "facebook";
@@ -22,7 +22,9 @@ interface QueueItem {
   results?: Record<string, { ok: boolean; error?: string }>;
 }
 
-interface Creds { instagram: { username: string; password: string }; tiktok_session: boolean; twitter_session: boolean; facebook_session: boolean; pexelsKey: string; }
+// État des comptes renvoyé par le serveur social (jamais de secret).
+type AccountStatus = Record<string, { connected: boolean; account?: string }>;
+const LEGACY_CREDS_KEY = "ba_creds"; // ancien stockage en clair, migré puis supprimé
 
 // ── Video constants ────────────────────────────────────────────────────────────
 const VIDEO_TYPES = [
@@ -196,18 +198,6 @@ function drawParticles(ctx: CanvasRenderingContext2D, W: number, H: number, acce
   ctx.globalAlpha = 1;
 }
 
-// ── Loader vidéo Pexels ───────────────────────────────────────────────────────
-async function loadBgVideo(url: string): Promise<HTMLVideoElement | null> {
-  return new Promise(resolve => {
-    const v = document.createElement("video");
-    v.crossOrigin = "anonymous"; v.muted = true; v.loop = true; v.playsInline = true;
-    v.oncanplay = () => { v.play().catch(() => {}); resolve(v); };
-    v.onerror = () => resolve(null);
-    v.src = url;
-    v.load();
-    setTimeout(() => resolve(null), 12000); // timeout 12s
-  });
-}
 
 // ── Prompts Wan2.1 par thème / type ───────────────────────────────────────────
 const WAN_CLIENT_PROMPTS: Record<string, string> = {
@@ -496,7 +486,6 @@ async function renderVideoToBlob(
         }
 
         // Texte : reveal mot par mot avec slide-up
-        const textX = hasCover ? W*0.55 : W*0.5;
         const textMaxW = hasCover ? W*0.80 : W*0.88;
         const fs2 = isBig ? W*0.085 : W*0.058;
         const words2=sl.text.split(" "); const shown2=Math.max(1,Math.ceil(words2.length*Math.min(1,p*3)));
@@ -635,7 +624,7 @@ async function renderVideoToBlob(
 // ── Main ───────────────────────────────────────────────────────────────────────
 export default function AutoPostPage() {
   const [tab, setTab] = useState<Tab>("compose");
-  const [books, setBooks] = useState<Book[]>([]);
+  const books = useBooks();
   const [selectedBook, setSelectedBook] = useState("");
   const [connected, setConnected] = useState<boolean | null>(null);
   const [serverInfo, setServerInfo] = useState<Record<string, unknown>>({});
@@ -669,30 +658,96 @@ export default function AutoPostPage() {
   const [loadingQueue, setLoadingQueue] = useState(false);
   const [queueFilter, setQueueFilter] = useState<"all" | "pending" | "done">("all");
 
-  const [useWan, setUseWan] = useState(false);
-  const [wanAvailable, setWanAvailable] = useState<boolean | null>(null);
 
-  // Credentials (stored in localStorage, never server-side)
-  const [creds, setCreds] = useState<Creds>({ instagram: { username: "", password: "" }, tiktok_session: false, twitter_session: false, facebook_session: false, pexelsKey: "" });
+  // Identifiants : stockés côté serveur dans le trousseau de l'OS. Ici, seulement le formulaire
+  // (vidé après envoi) et l'état « connecté » lu depuis le serveur.
+  const [accounts, setAccounts] = useState<AccountStatus>({});
+  const [igUser, setIgUser] = useState("");
+  const [igPwd, setIgPwd] = useState("");
+  const [pexelsInput, setPexelsInput] = useState("");
+  const [credMsg, setCredMsg] = useState("");
+  const [savingCred, setSavingCred] = useState<string | null>(null);
   const [showPwd, setShowPwd] = useState(false);
   const [loginLoading, setLoginLoading] = useState<string | null>(null);
   const [loginMsg, setLoginMsg] = useState("");
 
-  useEffect(() => {
-    setBooks(getBooks());
-    const saved = localStorage.getItem("ba_creds");
-    if (saved) setCreds(JSON.parse(saved));
-    checkConnection();
-  }, []);
 
   // Nettoie un token : garde uniquement ASCII imprimable (pas d'emojis, pas d'espaces cachés)
   const sanitizeToken = (v: string) => v.replace(/[^\x20-\x7E]/g, "").trim();
 
-  const saveCreds = (next: Creds) => {
-    const clean: Creds = { ...next, pexelsKey: sanitizeToken(next.pexelsKey) };
-    setCreds(clean);
-    localStorage.setItem("ba_creds", JSON.stringify(clean));
+  const loadAccounts = useCallback(async () => {
+    try {
+      const res = await fetch(`${SERVER}/api/credentials`, { signal: AbortSignal.timeout(3000) });
+      const data = await res.json() as { platforms?: AccountStatus };
+      setAccounts(data.platforms ?? {});
+    } catch { /* serveur injoignable : l'encart « serveur requis » s'affiche */ }
+  }, []);
+
+  const putCredential = async (platform: string, payload: Record<string, string>): Promise<string | null> => {
+    try {
+      const res = await fetch(`${SERVER}/api/credentials/${platform}`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+      });
+      const data = await res.json() as { ok?: boolean; error?: string };
+      return data.ok ? null : (data.error || "erreur inconnue");
+    } catch (e) { return String(e); }
   };
+
+  const saveCredential = async (platform: "instagram" | "pexels") => {
+    const payload: Record<string, string> = platform === "instagram"
+      ? { username: igUser.trim(), password: igPwd }
+      : { api_key: sanitizeToken(pexelsInput) };
+    if (Object.values(payload).some(v => !v)) { setCredMsg("Remplis tous les champs."); return; }
+    setSavingCred(platform);
+    const err = await putCredential(platform, payload);
+    setSavingCred(null);
+    if (err) { setCredMsg(`Erreur : ${err}`); return; }
+    // Le secret ne reste pas dans la page une fois enregistré.
+    if (platform === "instagram") { setIgPwd(""); setIgUser(""); } else setPexelsInput("");
+    setCredMsg(`✓ ${platform} enregistré dans le trousseau du système`);
+    await loadAccounts();
+  };
+
+  const deleteCredential = async (platform: string) => {
+    try {
+      const res = await fetch(`${SERVER}/api/credentials/${platform}`, { method: "DELETE" });
+      const data = await res.json() as { ok?: boolean; error?: string };
+      setCredMsg(data.ok ? `✓ ${platform} déconnecté` : `Erreur : ${data.error || "inconnue"}`);
+    } catch (e) { setCredMsg(`Erreur : ${String(e)}`); }
+    await loadAccounts();
+  };
+
+  // Migration : l'ancien « ba_creds » (en clair) part vers le trousseau, puis est supprimé.
+  useEffect(() => {
+    let saved: string | null = null;
+    try { saved = localStorage.getItem(LEGACY_CREDS_KEY); } catch { return; }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- lecture initiale après montage (localStorage, URL ou serveur local, absents au rendu serveur)
+    if (!saved) { if (connected) loadAccounts(); return; }
+    if (!connected) {
+      setCredMsg("Anciens identifiants trouvés dans ce navigateur : lance le serveur social pour les mettre en sécurité dans le trousseau du système.");
+      return;
+    }
+    (async () => {
+      let legacy: { instagram?: { username?: string; password?: string }; pexelsKey?: string } = {};
+      try { legacy = JSON.parse(saved) as typeof legacy; } catch { /* illisible : on supprime */ }
+      const errors: string[] = [];
+      if (legacy.instagram?.username && legacy.instagram.password) {
+        const err = await putCredential("instagram", { username: legacy.instagram.username, password: legacy.instagram.password });
+        if (err) errors.push(`instagram : ${err}`);
+      }
+      const key = sanitizeToken(legacy.pexelsKey || "");
+      if (key) {
+        const err = await putCredential("pexels", { api_key: key });
+        if (err) errors.push(`pexels : ${err}`);
+      }
+      if (errors.length) { setCredMsg(`Migration des identifiants échouée (${errors.join(", ")}). Ils restent dans ce navigateur jusqu'à réussite.`); }
+      else {
+        try { localStorage.removeItem(LEGACY_CREDS_KEY); } catch { /* ignore */ }
+        setCredMsg("✓ Identifiants déplacés dans le trousseau du système et effacés du navigateur.");
+      }
+      await loadAccounts();
+    })();
+  }, [connected, loadAccounts]);
 
   const book = books.find(b => b.id === selectedBook);
   const fmt = FORMATS.find(f => f.id === videoFormat) || FORMATS[0];
@@ -705,15 +760,14 @@ export default function AutoPostPage() {
       const res = await fetch(`${SERVER}/api/book/status`, { signal: AbortSignal.timeout(3000) });
       const data = await res.json() as Record<string, unknown>;
       setServerInfo(data); setConnected(true);
-      // Vérifier disponibilité Wan2.1
-      try {
-        const wRes = await fetch(`${SERVER}/api/book/wan-status`, { signal: AbortSignal.timeout(3000) });
-        const wData = await wRes.json() as { available?: boolean };
-        setWanAvailable(wData.available ?? false);
-      } catch { setWanAvailable(false); }
-    } catch { setConnected(false); setWanAvailable(false); }
+    } catch { setConnected(false); }
     setChecking(false);
   }, []);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- lecture initiale après montage (localStorage, URL ou serveur local, absents au rendu serveur)
+    checkConnection();
+  }, [checkConnection]);
 
   const loadQueue = useCallback(async () => {
     if (!connected) return;
@@ -725,6 +779,7 @@ export default function AutoPostPage() {
     setLoadingQueue(false);
   }, [connected]);
 
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- lecture initiale après montage (localStorage, URL ou serveur local, absents au rendu serveur)
   useEffect(() => { if (tab === "queue") loadQueue(); }, [tab, loadQueue]);
 
   // ── Login sessions (open browser window for one-time login) ──────────────────
@@ -735,7 +790,7 @@ export default function AutoPostPage() {
       const res = await fetch(`${SERVER}/api/login/${platform}`, { method: "POST", signal: AbortSignal.timeout(300_000) });
       const data = await res.json() as Record<string, string>;
       if (data.ok) {
-        saveCreds({ ...creds, [`${platform}_session`]: true } as Creds);
+        await loadAccounts();
         setLoginMsg(`✓ Session ${platform} sauvegardée — publication automatique activée`);
       } else {
         setLoginMsg(`Erreur: ${data.message || "inconnue"}`);
@@ -751,7 +806,6 @@ export default function AutoPostPage() {
     try {
       const body: Record<string, unknown> = {
         text: postText, platforms: selectedPlatforms,
-        credentials: { instagram: creds.instagram },
       };
       if (includeCover && book?.coverDataUrl) body.image_base64 = book.coverDataUrl;
       const res = await fetch(`${SERVER}/api/book/post`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -770,7 +824,6 @@ export default function AutoPostPage() {
         const body: Record<string, unknown> = {
           title: book?.title || "Post",
           text: postText, platforms: selectedPlatforms,
-          credentials: { instagram: creds.instagram },
           scheduled_at: scheduleAt || null,
         };
         if (includeCover && book?.coverDataUrl) body.image_base64 = book.coverDataUrl;
@@ -873,56 +926,6 @@ export default function AutoPostPage() {
     if (!slides.length) slides = [{ text: book?.title || "", duration: 3, style: "title" }];
     slides.push({ text: book?.title || "", duration: 4, style: "title" });
     return slides;
-  };
-
-  // ── Génération HD via serveur Python (imageio + Pillow → vrai MP4) ─────────
-  const renderVideoHD = async (slides: Slide[]) => {
-    setRenderStage("🎵 Génération musique IA (MusicGen)…");
-    let musicB64: string | null = null;
-    try {
-      const totalSec = slides.reduce((s, sl) => s + sl.duration, 0);
-      const mRes = await fetch("/api/generate-music", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ videoType, theme: videoTheme, duration: totalSec }),
-        signal: AbortSignal.timeout(130_000),
-      });
-      if (mRes.ok) {
-        const ab = await mRes.arrayBuffer();
-        musicB64 = "data:audio/flac;base64," + btoa(String.fromCharCode(...new Uint8Array(ab)));
-      }
-    } catch (e) { console.warn("MusicGen:", e); }
-    setRenderProgress(20);
-    setRenderStage(useWan ? "🤖 Génération fond Wan2.1 (peut prendre 1-3 min)…" : "🎬 Rendu vidéo HD côté serveur…");
-
-    const body = {
-      slides,
-      theme: videoTheme,
-      format: videoFormat,
-      book_title: book?.title || "",
-      book_category: book?.category || "",
-      cover_base64: book?.coverDataUrl || null,
-      pexels_key: creds.pexelsKey || null,
-      music_base64: musicB64,
-      use_wan: useWan && wanAvailable,
-    };
-
-    const ticker = setInterval(() => setRenderProgress(p => Math.min(90, p + 2)), 800);
-    const res = await fetch(`${SERVER}/api/book/generate-video`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(300_000),
-    });
-    clearInterval(ticker);
-
-    if (!res.ok) {
-      const err = await res.json() as { error?: string };
-      throw new Error(err.error || `Erreur serveur ${res.status}`);
-    }
-    setRenderProgress(95);
-    const videoBlob = await res.blob();
-    return URL.createObjectURL(videoBlob);
   };
 
   // ── Génération Canvas (Wan2.1 IA + texte slides) ─────────────────────────
@@ -1044,6 +1047,7 @@ export default function AutoPostPage() {
               </select>
               {book && (
                 <div className="flex items-center gap-3 p-2.5 bg-white/5 rounded-xl">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- couverture en data URL locale : rien à optimiser */}
                   {book.coverDataUrl ? <img src={book.coverDataUrl} alt="" className="w-8 h-11 object-cover rounded" /> : <div className="w-8 h-11 bg-white/10 rounded" />}
                   <div className="flex-1"><p className="text-white text-sm font-medium">{book.title}</p></div>
                   <button onClick={generateCaption} className="flex items-center gap-1.5 px-3 py-1.5 bg-purple-500/20 border border-purple-500/30 text-purple-300 rounded-xl text-xs hover:bg-purple-500/30 transition-colors">
@@ -1112,7 +1116,7 @@ export default function AutoPostPage() {
             </div>
             <button onClick={() => setIncludeCover(v => !v)}
               className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl border text-sm font-medium transition-all ${includeCover ? "bg-violet-500/20 border-violet-500/30 text-violet-300" : "bg-white/[0.02] border-white/[0.06] text-white/30"}`}>
-              <Image size={16} /> <span className="flex-1 text-left">Inclure la couverture</span>
+              <ImageIcon size={16} /> <span className="flex-1 text-left">Inclure la couverture</span>
               {includeCover && <Check size={14} />}
             </button>
 
@@ -1436,18 +1440,23 @@ export default function AutoPostPage() {
             <div className="flex items-center gap-2 mb-1">
               <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-pink-500 to-orange-500 flex items-center justify-center"><span className="text-white text-xs font-bold">IG</span></div>
               <p className="text-white font-semibold text-sm">Instagram</p>
-              {creds.instagram.username && <span className="text-xs text-emerald-400 bg-emerald-500/20 px-2 py-0.5 rounded-full">Configuré</span>}
+              {accounts.instagram?.connected && <span className="text-xs text-emerald-400 bg-emerald-500/20 px-2 py-0.5 rounded-full">Connecté{accounts.instagram.account ? ` (${accounts.instagram.account})` : ""}</span>}
+              {accounts.instagram?.connected && <button onClick={() => deleteCredential("instagram")} className="ml-auto text-xs text-white/40 hover:text-red-300">Déconnecter</button>}
             </div>
             <p className="text-white/40 text-xs">Identifiant + mot de passe → publication directe via instagrapi (sans API officielle)</p>
-            <input value={creds.instagram.username} onChange={e => saveCreds({ ...creds, instagram: { ...creds.instagram, username: e.target.value } })}
+            <input value={igUser} onChange={e => setIgUser(e.target.value)} autoComplete="off"
               placeholder="Nom d'utilisateur Instagram" className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none" />
             <div className="relative">
-              <input type={showPwd ? "text" : "password"} value={creds.instagram.password}
-                onChange={e => saveCreds({ ...creds, instagram: { ...creds.instagram, password: e.target.value } })}
+              <input type={showPwd ? "text" : "password"} value={igPwd} autoComplete="new-password"
+                onChange={e => setIgPwd(e.target.value)}
                 placeholder="Mot de passe Instagram" className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none pr-10" />
-              <button onClick={() => setShowPwd(v => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-white/30">{showPwd ? <EyeOff size={14} /> : <Eye size={14} />}</button>
+              <button onClick={() => setShowPwd(v => !v)} aria-label={showPwd ? "Masquer le mot de passe" : "Afficher le mot de passe"} className="absolute right-3 top-1/2 -translate-y-1/2 text-white/30">{showPwd ? <EyeOff size={14} /> : <Eye size={14} />}</button>
             </div>
-            <p className="text-white/25 text-xs">Stocké uniquement dans ton navigateur, jamais envoyé à un serveur externe.</p>
+            <button onClick={() => saveCredential("instagram")} disabled={!connected || savingCred === "instagram" || !igUser.trim() || !igPwd}
+              className="w-full py-2.5 bg-pink-500/20 border border-pink-500/30 text-pink-200 hover:bg-pink-500/30 rounded-xl text-sm font-medium disabled:opacity-40 transition-colors">
+              {savingCred === "instagram" ? "Enregistrement…" : accounts.instagram?.connected ? "Remplacer le compte" : "Enregistrer"}
+            </button>
+            <p className="text-white/25 text-xs">Enregistré chiffré dans le trousseau de ton ordinateur (Gestionnaire d&apos;identifiants Windows), jamais dans le navigateur.</p>
           </div>
 
           {/* TikTok */}
@@ -1455,7 +1464,7 @@ export default function AutoPostPage() {
             <div className="flex items-center gap-2">
               <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-red-500 to-pink-500 flex items-center justify-center"><span className="text-white text-xs font-bold">TK</span></div>
               <p className="text-white font-semibold text-sm">TikTok</p>
-              {creds.tiktok_session && <span className="text-xs text-emerald-400 bg-emerald-500/20 px-2 py-0.5 rounded-full">Session active</span>}
+              {accounts.tiktok?.connected &&<span className="text-xs text-emerald-400 bg-emerald-500/20 px-2 py-0.5 rounded-full">Session active</span>}
             </div>
             <p className="text-white/40 text-xs">Le serveur ouvre Chrome, tu te connectes une fois → la session est sauvegardée automatiquement pour les prochains posts.</p>
             <button onClick={() => loginSession("tiktok")} disabled={!connected || loginLoading === "tiktok"}
@@ -1470,7 +1479,7 @@ export default function AutoPostPage() {
             <div className="flex items-center gap-2">
               <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-sky-500 to-blue-600 flex items-center justify-center"><span className="text-white text-xs font-bold">X</span></div>
               <p className="text-white font-semibold text-sm">Twitter / X</p>
-              {creds.twitter_session && <span className="text-xs text-emerald-400 bg-emerald-500/20 px-2 py-0.5 rounded-full">Session active</span>}
+              {accounts.twitter?.connected &&<span className="text-xs text-emerald-400 bg-emerald-500/20 px-2 py-0.5 rounded-full">Session active</span>}
             </div>
             <p className="text-white/40 text-xs">Même principe — le navigateur s&apos;ouvre, tu te connectes une fois, la session est sauvegardée.</p>
             <button onClick={() => loginSession("twitter")} disabled={!connected || loginLoading === "twitter"}
@@ -1485,7 +1494,7 @@ export default function AutoPostPage() {
             <div className="flex items-center gap-2">
               <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-600 to-blue-400 flex items-center justify-center"><span className="text-white text-xs font-bold">FB</span></div>
               <p className="text-white font-semibold text-sm">Facebook</p>
-              {creds.facebook_session && <span className="text-xs text-emerald-400 bg-emerald-500/20 px-2 py-0.5 rounded-full">Session active</span>}
+              {accounts.facebook?.connected &&<span className="text-xs text-emerald-400 bg-emerald-500/20 px-2 py-0.5 rounded-full">Session active</span>}
             </div>
             <button onClick={() => loginSession("facebook")} disabled={!connected || loginLoading === "facebook"}
               className="w-full flex items-center justify-center gap-2 py-2.5 bg-blue-500/20 border border-blue-500/30 text-blue-300 hover:bg-blue-500/30 rounded-xl text-sm font-medium disabled:opacity-40 transition-colors">
@@ -1493,6 +1502,12 @@ export default function AutoPostPage() {
               {loginLoading === "facebook" ? "Ouverture du navigateur…" : "Connecter Facebook (une seule fois)"}
             </button>
           </div>
+
+          {credMsg && (
+            <div className={`p-3 rounded-xl border text-sm ${credMsg.startsWith("✓") ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-300" : "bg-amber-500/10 border-amber-500/20 text-amber-200"}`}>
+              {credMsg}
+            </div>
+          )}
 
           {loginMsg && (
             <div className={`p-3 rounded-xl border text-sm ${loginMsg.startsWith("✓") ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-300" : "bg-white/5 border-white/10 text-white/60"}`}>
@@ -1505,14 +1520,24 @@ export default function AutoPostPage() {
             <div>
               <p className="text-white font-semibold text-sm mb-0.5">🎬 Pexels — Fond vidéo réel</p>
               <p className="text-white/40 text-xs mb-2">Compte gratuit → <a href="https://www.pexels.com/api/" target="_blank" className="text-blue-400 underline">pexels.com/api</a> · Copie ta clé ici</p>
-              <input
-                type="password"
-                placeholder="Clé API Pexels (gratuit)"
-                value={creds.pexelsKey}
-                onChange={e => saveCreds({ ...creds, pexelsKey: e.target.value })}
-                className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-white text-sm focus:outline-none focus:border-blue-500/50"
-              />
-              {creds.pexelsKey
+              <div className="flex gap-2">
+                <input
+                  type="password"
+                  autoComplete="off"
+                  placeholder={accounts.pexels?.connected ? "Clé enregistrée — colle une nouvelle clé pour la remplacer" : "Clé API Pexels (gratuit)"}
+                  value={pexelsInput}
+                  onChange={e => setPexelsInput(e.target.value)}
+                  className="flex-1 min-w-0 bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-white text-sm focus:outline-none focus:border-blue-500/50"
+                />
+                <button onClick={() => saveCredential("pexels")} disabled={!connected || savingCred === "pexels" || !pexelsInput.trim()}
+                  className="px-3 py-2 bg-blue-500/20 border border-blue-500/30 text-blue-200 hover:bg-blue-500/30 rounded-xl text-sm font-medium disabled:opacity-40 transition-colors">
+                  {savingCred === "pexels" ? "…" : "Enregistrer"}
+                </button>
+                {accounts.pexels?.connected && (
+                  <button onClick={() => deleteCredential("pexels")} className="px-3 py-2 text-xs text-white/40 hover:text-red-300">Retirer</button>
+                )}
+              </div>
+              {accounts.pexels?.connected
                 ? <p className="text-emerald-400 text-xs mt-1">✓ Fonds cinématiques Pexels activés</p>
                 : <p className="text-white/30 text-xs mt-1">Sans Pexels : gradient animé (déjà beau). Avec : vraies vidéos cinématiques 🎬</p>
               }
