@@ -1,0 +1,15 @@
+# Rendus et caches régénérables
+out/
+**/node_modules/
+hyperframes/.hyperframes/
+hyperframes/renders/
+motion-canvas/output/
+manim/media/
+manim/cache/
+hf-ia/clips/
+
+# Copies des médias de video-remotion/public/demo, faites par build.mjs / prepare.mjs
+hyperframes/assets/s*.jpg
+hyperframes/assets/s*.mp3
+motion-canvas/src/assets/
+motion-canvas/public/narration.wav

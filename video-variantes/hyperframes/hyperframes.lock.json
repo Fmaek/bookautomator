@@ -1,0 +1,11 @@
+{
+  "assets/baked/caveat-pen.js": "d7fff8f92e60c6901b3db8b9c0e0f5e1ea4df81f1ea5075b4b8224bbf12b5b0a",
+  "assets/fonts/Caveat-700-latin.woff2": "891951df5e8b5b0f0bc760d31375405e795c666b5add70437de12d4a6482b33f",
+  "compositions/cinematic-zoom.html": "fd166bab4f2de159513ad061bf48878f797944c80ede49a11a264394ffedb7bc",
+  "compositions/components/caption-weight-shift.html": "8a5294debec3eadeb7ca0a8688c31a6e8c517ebb1c55ff410aa81df3807daa55",
+  "compositions/components/grain-overlay.html": "97a0da8f26feca9574abcf08b8186cef10ea4819b2aeabc30547ae16ed9ae80d",
+  "compositions/hw-write-title.html": "33539023003ac474847bbc5904c51ec0851459f227766b03556e6950b5994611",
+  "compositions/light-leak.html": "6f3961d0b875f5c5e0ff5a423dab636613fad0d486e23c5da315ef5d1183359a",
+  "compositions/organic-light-leak-overlay.html": "a7cf27b41d5fc99dea3748e94fe93ab04b94ad744aa5eefe030e756b54e495f0",
+  "compositions/ridged-burn.html": "0185fd5f9651d9c92b54b287b1e3a681655969c0fd541df40d4bbe92e8832b4a"
+}

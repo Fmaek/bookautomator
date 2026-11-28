@@ -13,6 +13,8 @@ const MERGED: [string, string][] = [
 ];
 
 const nextConfig: NextConfig = {
+  // Rendu des livres animés : Remotion lance son propre empaqueteur et un navigateur, à charger tels quels par Node.
+  serverExternalPackages: ["@remotion/bundler", "@remotion/renderer"],
   async redirects() {
     return MERGED.map(([source, destination]) => ({ source, destination, permanent: false }));
   },

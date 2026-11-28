@@ -1,0 +1,398 @@
+[
+ [
+  {
+   "text": "Le",
+   "startMs": 0,
+   "endMs": 360
+  },
+  {
+   "text": "wagon",
+   "startMs": 360,
+   "endMs": 600
+  },
+  {
+   "text": "siffle,",
+   "startMs": 600,
+   "endMs": 1400
+  },
+  {
+   "text": "le",
+   "startMs": 1400,
+   "endMs": 1540
+  },
+  {
+   "text": "souffle",
+   "startMs": 1540,
+   "endMs": 1880
+  },
+  {
+   "text": "du",
+   "startMs": 1880,
+   "endMs": 2020
+  },
+  {
+   "text": "crépuscule",
+   "startMs": 2020,
+   "endMs": 3100
+  },
+  {
+   "text": "s'engouffre",
+   "startMs": 3100,
+   "endMs": 3680
+  },
+  {
+   "text": "entre",
+   "startMs": 3680,
+   "endMs": 3940
+  },
+  {
+   "text": "les",
+   "startMs": 3940,
+   "endMs": 4140
+  },
+  {
+   "text": "vitres",
+   "startMs": 4140,
+   "endMs": 4440
+  },
+  {
+   "text": "ternies.",
+   "startMs": 4440,
+   "endMs": 5800
+  },
+  {
+   "text": "Awa",
+   "startMs": 5800,
+   "endMs": 6385
+  },
+  {
+   "text": "Ndiaye",
+   "startMs": 6385,
+   "endMs": 6820
+  },
+  {
+   "text": "franchit",
+   "startMs": 6820,
+   "endMs": 7520
+  },
+  {
+   "text": "le",
+   "startMs": 7520,
+   "endMs": 7700
+  },
+  {
+   "text": "seuil",
+   "startMs": 7700,
+   "endMs": 8020
+  },
+  {
+   "text": "du",
+   "startMs": 8020,
+   "endMs": 8140
+  },
+  {
+   "text": "dernier",
+   "startMs": 8140,
+   "endMs": 8360
+  },
+  {
+   "text": "wagon,",
+   "startMs": 8360,
+   "endMs": 8780
+  },
+  {
+   "text": "dans",
+   "startMs": 8780,
+   "endMs": 9480
+  },
+  {
+   "text": "l'obscurité",
+   "startMs": 9480,
+   "endMs": 10140
+  },
+  {
+   "text": "d'une",
+   "startMs": 10140,
+   "endMs": 10360
+  },
+  {
+   "text": "nuit",
+   "startMs": 10360,
+   "endMs": 10580
+  },
+  {
+   "text": "qui",
+   "startMs": 10580,
+   "endMs": 10760
+  },
+  {
+   "text": "ne",
+   "startMs": 10760,
+   "endMs": 10840
+  },
+  {
+   "text": "fait",
+   "startMs": 10840,
+   "endMs": 11040
+  },
+  {
+   "text": "que",
+   "startMs": 11040,
+   "endMs": 11160
+  },
+  {
+   "text": "commencer.",
+   "startMs": 11160,
+   "endMs": 11620
+  }
+ ],
+ [
+  {
+   "text": "Le",
+   "startMs": 0,
+   "endMs": 300
+  },
+  {
+   "text": "corps",
+   "startMs": 300,
+   "endMs": 660
+  },
+  {
+   "text": "de",
+   "startMs": 660,
+   "endMs": 840
+  },
+  {
+   "text": "Mamadou",
+   "startMs": 840,
+   "endMs": 1540
+  },
+  {
+   "text": "Diarra",
+   "startMs": 1540,
+   "endMs": 1900
+  },
+  {
+   "text": "repose,",
+   "startMs": 1900,
+   "endMs": 2800
+  },
+  {
+   "text": "figé,",
+   "startMs": 2800,
+   "endMs": 3480
+  },
+  {
+   "text": "au",
+   "startMs": 3480,
+   "endMs": 3580
+  },
+  {
+   "text": "centre",
+   "startMs": 3580,
+   "endMs": 3760
+  },
+  {
+   "text": "du",
+   "startMs": 3760,
+   "endMs": 3980
+  },
+  {
+   "text": "compartiment.",
+   "startMs": 3980,
+   "endMs": 4960
+  },
+  {
+   "text": "Le",
+   "startMs": 4960,
+   "endMs": 5040
+  },
+  {
+   "text": "silence",
+   "startMs": 5040,
+   "endMs": 5360
+  },
+  {
+   "text": "est",
+   "startMs": 5360,
+   "endMs": 5640
+  },
+  {
+   "text": "brisé",
+   "startMs": 5640,
+   "endMs": 6060
+  },
+  {
+   "text": "par",
+   "startMs": 6060,
+   "endMs": 6480
+  },
+  {
+   "text": "le",
+   "startMs": 6480,
+   "endMs": 6640
+  },
+  {
+   "text": "souffle",
+   "startMs": 6640,
+   "endMs": 7000
+  },
+  {
+   "text": "irrégulier",
+   "startMs": 7000,
+   "endMs": 7580
+  },
+  {
+   "text": "de",
+   "startMs": 7580,
+   "endMs": 7700
+  },
+  {
+   "text": "la",
+   "startMs": 7700,
+   "endMs": 7820
+  },
+  {
+   "text": "locomotive",
+   "startMs": 7820,
+   "endMs": 8460
+  },
+  {
+   "text": "qui",
+   "startMs": 8460,
+   "endMs": 8680
+  },
+  {
+   "text": "file",
+   "startMs": 8680,
+   "endMs": 8940
+  },
+  {
+   "text": "vers",
+   "startMs": 8940,
+   "endMs": 9160
+  },
+  {
+   "text": "Saint-Louis.",
+   "startMs": 9160,
+   "endMs": 9640
+  }
+ ],
+ [
+  {
+   "text": "Awa",
+   "startMs": 0,
+   "endMs": 740
+  },
+  {
+   "text": "ouvre",
+   "startMs": 740,
+   "endMs": 1600
+  },
+  {
+   "text": "le",
+   "startMs": 1600,
+   "endMs": 1780
+  },
+  {
+   "text": "carnet",
+   "startMs": 1780,
+   "endMs": 2200
+  },
+  {
+   "text": "de",
+   "startMs": 2200,
+   "endMs": 2320
+  },
+  {
+   "text": "bord,",
+   "startMs": 2320,
+   "endMs": 2880
+  },
+  {
+   "text": "la",
+   "startMs": 2880,
+   "endMs": 3000
+  },
+  {
+   "text": "main",
+   "startMs": 3000,
+   "endMs": 3136
+  },
+  {
+   "text": "tremblante.",
+   "startMs": 3136,
+   "endMs": 4680
+  },
+  {
+   "text": "Un",
+   "startMs": 4680,
+   "endMs": 4960
+  },
+  {
+   "text": "parfum",
+   "startMs": 4960,
+   "endMs": 5360
+  },
+  {
+   "text": "de",
+   "startMs": 5360,
+   "endMs": 5520
+  },
+  {
+   "text": "jasmin",
+   "startMs": 5520,
+   "endMs": 6060
+  },
+  {
+   "text": "flotte",
+   "startMs": 6060,
+   "endMs": 6580
+  },
+  {
+   "text": "dans",
+   "startMs": 6580,
+   "endMs": 6800
+  },
+  {
+   "text": "l'air,",
+   "startMs": 6800,
+   "endMs": 7180
+  },
+  {
+   "text": "et",
+   "startMs": 7180,
+   "endMs": 7900
+  },
+  {
+   "text": "le",
+   "startMs": 7900,
+   "endMs": 8020
+  },
+  {
+   "text": "train",
+   "startMs": 8020,
+   "endMs": 8320
+  },
+  {
+   "text": "s'enfonce",
+   "startMs": 8320,
+   "endMs": 9040
+  },
+  {
+   "text": "dans",
+   "startMs": 9040,
+   "endMs": 9280
+  },
+  {
+   "text": "la",
+   "startMs": 9280,
+   "endMs": 9420
+  },
+  {
+   "text": "nuit.",
+   "startMs": 9420,
+   "endMs": 9640
+  }
+ ]
+]
