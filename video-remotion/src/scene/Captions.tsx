@@ -10,17 +10,19 @@ import { chunkWords } from "./chunk";
 
 const ACTIVE = "#f3c969";
 
-export const Captions: React.FC<{ readonly words: readonly Word[] }> = ({
-  words,
-}) => {
+export const Captions: React.FC<{
+  readonly words: readonly Word[];
+  /** Image où démarre la voix : les horodatages des mots en partent. */
+  readonly voiceFrom: number;
+}> = ({ words, voiceFrom }) => {
   const frame = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
   const portrait = height > width;
-  const ms = (frame / fps) * 1000;
+  const ms = ((frame - voiceFrom) / fps) * 1000;
   const pages = chunkWords(words, portrait ? 5 : 8);
   const page =
     [...pages].reverse().find((pg) => pg[0].startMs <= ms) ?? pages[0];
-  if (!page) return null;
+  if (!page || ms < page[0].startMs - 200) return null; // rien avant la voix (pendant la transition)
 
   const pageAge = ms - page[0].startMs;
   const enter = interpolate(pageAge, [0, 220], [0, 1], {

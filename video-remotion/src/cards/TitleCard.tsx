@@ -82,24 +82,32 @@ export const TitleCard: React.FC<Props> = ({
             maxWidth: portrait ? 600 : 1100,
           }}
         >
-          {[...title].map((ch, i) => {
-            const s = spring({
-              frame: frame - 18 - i * 1.6,
-              fps,
-              config: { damping: 18, mass: 0.6 },
-            });
+          {/* Lettres groupées par mot : le titre ne se coupe qu'entre deux mots (format vertical). */}
+          {title.split(" ").map((word, w, words) => {
+            const offset = words.slice(0, w).join(" ").length + (w ? 1 : 0);
             return (
-              <span
-                key={i}
-                style={{
-                  display: "inline-block",
-                  whiteSpace: "pre",
-                  opacity: s,
-                  transform: `translateY(${(1 - s) * 40}px) rotate(${(1 - s) * -8}deg)`,
-                  filter: `blur(${(1 - s) * 8}px)`,
-                }}
-              >
-                {ch}
+              <span key={w} style={{ display: "inline-block", whiteSpace: "nowrap" }}>
+                {[...(w < words.length - 1 ? `${word} ` : word)].map((ch, k) => {
+                  const s = spring({
+                    frame: frame - 18 - (offset + k) * 1.6,
+                    fps,
+                    config: { damping: 18, mass: 0.6 },
+                  });
+                  return (
+                    <span
+                      key={k}
+                      style={{
+                        display: "inline-block",
+                        whiteSpace: "pre",
+                        opacity: s,
+                        transform: `translateY(${(1 - s) * 40}px) rotate(${(1 - s) * -8}deg)`,
+                        filter: `blur(${(1 - s) * 8}px)`,
+                      }}
+                    >
+                      {ch}
+                    </span>
+                  );
+                })}
               </span>
             );
           })}

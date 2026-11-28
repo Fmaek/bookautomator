@@ -16,7 +16,7 @@ npm run dev            # Remotion Studio : aperçu interactif, timeline, rendu
 npm run render:16x9    # -> out/livre-anime-16x9.mp4 (1280×720)
 npm run render:9x16    # -> out/livre-anime-9x16.mp4 (720×1280)
 npm run words          # recalcule src/demo/words.json (faster-whisper, CPU)
-npx tsx --test src/scene/chunk.test.ts
+npx tsx --test src/scene/chunk.test.ts src/cuts.test.ts
 ```
 
 Entrée : `src/demo/scenes.json` = liste de `{narration, imageSrc, audioSrc}`
@@ -33,7 +33,7 @@ mot à mot : Whisper donne les temps, le texte affiché reste celui du livre
 | Parallaxe 2,5D : fond flou qui glisse dans un sens, plan net masqué qui zoome dans l'autre, mouvement de caméra différent par scène, étalonnage teinté, balayage lumineux | `src/scene/ParallaxImage.tsx` |
 | Poussières sur 3 profondeurs (proches = grosses, floues, rapides) | `src/scene/Particles.tsx` |
 | Sous-titres mot à mot : mot dit en blanc, mot en cours doré avec « pop », mots à venir estompés ; une phrase par page, coupée en parts égales | `src/scene/Captions.tsx`, `chunk.ts` |
-| Transitions variées : fondu, volet, horloge, volet diagonal, iris | `src/LivreAnime.tsx` |
+| Transitions qui ont un sens, choisies d'après le texte de la scène qui arrive (`cuts.ts`) : **plongée** (par défaut), **choc** (mort, cri, coup : éclair + secousse), **page** (carnet, lettre : page tournée en 3D), **souvenir** (parfum, rêve : fuite de lumière + flou), **fouet** (train, course : panoramique éclair au flou directionnel), **nuit** (nuit, silence : fondu au noir avec un temps). Chacune a son son (générés avec earshot, `public/sfx/`), calé sur la coupe ; la voix démarre après la transition. | `src/cuts.ts`, `src/transitions/CutPresentation.tsx` |
 | Grain argentique animé + vignettage | `src/fx/FilmGrain.tsx` |
 | Carton de fin (« Fin du chapitre 1 », « À suivre… » tapé) | `src/cards/EndCard.tsx` |
 | 16:9 et 9:16 : même composant, mise en page selon le ratio (sous-titres plus gros et remontés hors de la zone d'interface des réseaux en vertical) | `src/Root.tsx` |

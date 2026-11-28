@@ -8,12 +8,15 @@ type Props = {
   readonly scene: Scene;
   readonly index: number;
   readonly durationInFrames: number;
+  /** Image où démarre la voix (après la transition d'entrée) : les sous-titres s'y calent. */
+  readonly voiceFrom: number;
 };
 
 export const StoryScene: React.FC<Props> = ({
   scene,
   index,
   durationInFrames,
+  voiceFrom,
 }) => (
   <AbsoluteFill style={{ backgroundColor: "#07060a", overflow: "hidden" }}>
     <ParallaxImage
@@ -22,6 +25,6 @@ export const StoryScene: React.FC<Props> = ({
       durationInFrames={durationInFrames}
     />
     <Particles seed={`scene-${index}`} />
-    <Captions words={scene.words} />
+    <Captions words={scene.words} voiceFrom={voiceFrom} />
   </AbsoluteFill>
 );
