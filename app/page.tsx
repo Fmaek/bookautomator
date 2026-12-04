@@ -53,7 +53,8 @@ export default function Dashboard() {
     { label: "Prêts / Publiés", value: String(ready), icon: Star, color: "from-cyan-500 to-blue-600" },
   ];
 
-  const recentBooks = books.slice(0, 5);
+  // Les plus récemment modifiés d'abord (la liste est rangée par date de création).
+  const recentBooks = [...books].sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt)).slice(0, 5);
 
   return (
     <div className="p-4 md:p-8 min-h-screen">

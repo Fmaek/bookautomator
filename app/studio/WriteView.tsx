@@ -3,6 +3,7 @@
 import { BookOpen, Zap, Copy, ChevronRight, Loader2, CheckCircle, Save, Sparkles, FileDown, RefreshCw, Mic, History, MessageSquare, BarChart3, AlertTriangle, Repeat2, Newspaper } from "lucide-react";
 import { readabilityScore, readabilityLabel } from "./shared";
 import type { Studio } from "./useStudio";
+import BiblePanel from "./BiblePanel";
 
 export default function WriteView({ s }: { s: Studio }) {
   const { checking, chapterIssues, openChapterIssues, router, title, chapters, setChapters, step, editingChapter, setEditingChapter, currentBookId, saved, regenIdx, generatingDesc, wordTarget, continueIdx, setContinueIdx, continueInstruction, setContinueInstruction, continueLoading, setDialogueIdx, setDialogueParagraph, setDialogueInstruction, consistencyLoading, stopRef, stopNow, pausing, setPausing, writeError, duplicatesLoading, booktokLoading, newsletterIdx, newsletterLoading, isPoem, isKids, isColoring, fetchIllustration, writeChapters, saveCurrentBook, updateChapterContent, regenerateChapter, continueChapter, openVersions, checkConsistency, checkDuplicates, generateBooktok, generateNewsletter, generateDescription } = s;
@@ -54,6 +55,8 @@ export default function WriteView({ s }: { s: Studio }) {
               {step === "done" && writeError && !chapters.some(c => c.status === "pending") && (
                 <p className="mb-4 text-amber-200 text-xs">{writeError}</p>
               )}
+
+              <BiblePanel s={s} />
 
               {/* Progress bar */}
               <div className="w-full bg-white/5 rounded-full h-2 mb-3">

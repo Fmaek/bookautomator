@@ -89,7 +89,7 @@ export default function AvatarPage() {
         chapters: book.chapters?.map(c => ({ title: c.title, content: c.content })) || [],
       });
       if (data._error || !data.avatars?.length) setError("Génération échouée — réessaie.");
-      else setAvatars(data.avatars);
+      else setAvatars(data.avatars.slice(0, SEGMENTS.length)); // une couleur par persona : au-delà de 3, SEGMENTS[i] plantait
     } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };
@@ -127,7 +127,7 @@ export default function AvatarPage() {
               {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
             </select>
             {book && (
-              <p className="text-white/30 text-xs">{book.category} · {book.chapters?.length || 0} chapitres analysés</p>
+              <p className="text-white/30 text-xs">{book.category} · {book.chapters?.length ? `début des ${Math.min(6, book.chapters.length)} premiers chapitres envoyé à l'IA` : "aucun chapitre : analyse sur le titre et la catégorie"}</p>
             )}
             <div>
               <label className="text-white/50 text-xs mb-1.5 block">Précisions audience (optionnel)</label>
@@ -153,7 +153,7 @@ export default function AvatarPage() {
           {/* Segment selector */}
           {avatars.length > 0 && (
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 space-y-2">
-              <p className="text-white/40 text-xs font-semibold uppercase tracking-wider mb-3">3 personas générés</p>
+              <p className="text-white/40 text-xs font-semibold uppercase tracking-wider mb-3">{avatars.length} persona{avatars.length > 1 ? "s" : ""} généré{avatars.length > 1 ? "s" : ""}</p>
               {avatars.map((a, i) => (
                 <button key={i} onClick={() => { setActiveIdx(i); setActiveSection("profil"); }}
                   className={`w-full flex items-center gap-3 px-3 py-3 rounded-xl text-left transition-all border ${i === activeIdx ? SEGMENTS[i].border + " " + SEGMENTS[i].bg : "border-white/[0.05] hover:border-white/10"}`}>

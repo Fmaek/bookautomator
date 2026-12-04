@@ -2,6 +2,10 @@
 import { NextResponse } from "next/server";
 import { MODEL } from "@/lib/llm";
 import { type ActionHandler, cleanText, extractJson, safeJson, SYSTEM_AUTHOR } from "../shared";
+import { chunkParagraphs } from "@/lib/paragraphEdits";
+
+const READING_AGE_CHUNK = 3000; // caractères par appel : le texte adapté tient dans max_tokens
+const ARC_PROMPT_CHARS = 10000; // extraits de tout le livre : reste sous le quota Groq par minute
 
 export const analysisActions: Record<string, ActionHandler> = {
 
@@ -125,8 +129,11 @@ Réponds UNIQUEMENT avec ce JSON:
     // ── EMOTIONAL ARC ANALYZER ────────────────────────────────────────────────
   emotional_arc: async ({ body, groq }) => {
       const { bookTitle, chapters } = body;
-      const chapterList = (chapters as { title: string; content: string }[])
-        .map((c, i) => `CH${i + 1}: "${c.title}" — ${(c.content || "").substring(0, 250)}`).join('\n');
+      // Avant : seuls les 250 premiers caractères de chaque chapitre étaient lus (la fin, souvent le climax, ignorée).
+      const list = chapters as { title: string; content: string }[];
+      const per = Math.max(250, Math.min(1200, Math.floor(ARC_PROMPT_CHARS / Math.max(list.length, 1))));
+      const excerpt = (t: string) => t.length <= per ? t : `${t.slice(0, per / 2)} […] ${t.slice(-per / 2)}`;
+      const chapterList = list.map((c, i) => `CH${i + 1}: "${c.title}" — ${excerpt(c.content || "")}`).join('\n');
 
       const completion = await groq.chat.completions.create({
         model: MODEL,
@@ -246,19 +253,24 @@ JSON:
         "adulte_general": "grand public adulte, fluide et accessible",
         "expert": "professionnel/expert, vocabulaire technique assumé",
       };
-      const completion = await groq.chat.completions.create({
-        model: MODEL,
-        messages: [
-          { role: "system", content: SYSTEM_AUTHOR },
-          { role: "user", content: `Réécris ce contenu de "${bookTitle}" pour un ${levelMap[targetLevel as string] || "adulte général"}.
+      // Avant : seuls les 3 000 premiers caractères étaient adaptés, le reste du chapitre disparaissait.
+      const adapted: string[] = [];
+      for (const part of chunkParagraphs(String(content || ""), READING_AGE_CHUNK)) {
+        const completion = await groq.chat.completions.create({
+          model: MODEL,
+          messages: [
+            { role: "system", content: SYSTEM_AUTHOR },
+            { role: "user", content: `Réécris ce passage de "${bookTitle}" pour un ${levelMap[targetLevel as string] || "adulte général"}.
 Garde les idées, adapte le style et le vocabulaire.
 CONTENU:
-${(content as string).substring(0, 3000)}
+${part}
 Retourne UNIQUEMENT le texte adapté.` },
-        ],
-        temperature: 0.7, max_tokens: 2000,
-      });
-      return NextResponse.json({ result: cleanText(completion.choices[0].message.content || "") });
+          ],
+          temperature: 0.7, max_tokens: 2000,
+        });
+        adapted.push(cleanText(completion.choices[0].message.content || ""));
+      }
+      return NextResponse.json({ result: adapted.filter(Boolean).join("\n\n") });
   },
 
     // ── PLAGIARISM CHECK ──────────────────────────────────────────────────────
@@ -362,7 +374,7 @@ Mots-clés cibles: ${targetKeywords || ""}
           { role: "system", content: "Tu es expert en prévisions financières pour auteurs indépendants. Réponds en JSON valide." },
           { role: "user", content: `Prévisions royalties pour "${bookTitle}" | Prix: ${price}€ | Ventes actuelles/mois: ${currentSales || 0} | Catégorie: ${category} | Plateformes: ${platforms || "KDP"}
 
-Génère des scénarios sur 12 mois:
+Génère des scénarios sur 12 mois. "mensuel" (12 valeurs) et "annuel_total" sont des NOMBRES DE VENTES (exemplaires), jamais des euros : l'interface calcule les revenus.
 JSON:
 {
   "scenarios": {

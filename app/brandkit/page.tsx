@@ -56,7 +56,7 @@ export default function BrandKitPage() {
           </div>
           <h1 className="text-2xl md:text-3xl font-bold text-white">Brand Kit</h1>
         </div>
-        <p className="text-white/50">Définis tes couleurs et ton nom d&apos;auteur : ils deviennent le modèle « Mon Brand Kit » et l&apos;auteur par défaut dans Couvertures (la police reste indicative)</p>
+        <p className="text-white/50">Définis tes couleurs et ton nom d&apos;auteur : ils deviennent le modèle « Mon Brand Kit » et l&apos;auteur par défaut dans Couvertures (police, tagline et logo restent indicatifs)</p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-8">
@@ -177,7 +177,7 @@ export default function BrandKitPage() {
 
           <div className="p-4 bg-purple-500/8 border border-purple-500/15 rounded-xl">
             <p className="text-purple-300 text-xs font-medium mb-1">Utilisation du Brand Kit</p>
-            <p className="text-white/40 text-xs leading-relaxed">Tes couleurs et polices sont sauvegardées localement et seront disponibles dans le générateur de couvertures pour créer des designs cohérents.</p>
+            <p className="text-white/40 text-xs leading-relaxed">Sauvegardé dans ce navigateur. Le générateur de couvertures reprend ta couleur de fond, ta couleur principale, ta couleur d&apos;accent et ton nom d&apos;auteur. La police, la couleur secondaire, la tagline et le logo ne servent qu&apos;à cet aperçu.</p>
           </div>
         </div>
       </div>

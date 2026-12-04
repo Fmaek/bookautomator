@@ -82,6 +82,10 @@ function parseMethodsIdeas(parsed: Record<string, unknown>) {
 }
 
 type Idea = ReturnType<typeof parseMethodsIdeas>["ideas"][number];
+
+/** Catégorie choisie sur la page Inspiration : toutes les idées y sont rangées (le modèle s'en écarte parfois). */
+const forceCategory = (ideas: Idea[], wanted: unknown): Idea[] =>
+  CATEGORIES.includes(String(wanted)) ? ideas.map(i => ({ ...i, category: String(wanted) })) : ideas;
 type Groq = Parameters<ActionHandler>[0]["groq"];
 
 /** Livres choisis comme sources, avec le profil de style mesuré quand il existe. */
@@ -142,7 +146,7 @@ export const ideasActions: Record<string, ActionHandler> = {
           { role: "system", content: "Tu es éditeur, critique littéraire et professeur d'écriture. Tu connais très bien les écrivains, leurs œuvres et leurs méthodes. Tu ne cites QUE des écrivains et des titres qui existent réellement et dont tu es sûr ; dans le doute, tu t'abstiens. Réponds uniquement en JSON valide, en français." },
           { role: "user", content: `IDÉE DE L'AUTEUR :
 ${userIdea}
-${newCategory ? `\nCatégorie souhaitée : ${String(newCategory).slice(0, 80)}` : ""}${newAudience ? `\nAudience cible : ${String(newAudience).slice(0, 200)}` : ""}
+${newCategory ? `\nCatégorie imposée pour TOUTES les idées : ${String(newCategory).slice(0, 80)}` : ""}${newAudience ? `\nAudience cible : ${String(newAudience).slice(0, 200)}` : ""}
 ${chosen ? `\nLIVRES CHOISIS PAR L'AUTEUR COMME MODÈLES (leurs auteurs DOIVENT figurer dans "authors" et "methods", avec ces titres) :\n${chosen}\n` : ""}
 1. "styles" : 4 à 6 styles d'écriture qui serviraient le mieux cette idée ; pour chacun, "name", "how" (comment écrire concrètement : narration, phrases, rythme, procédés) et "why" (pourquoi il convient à cette idée).
 2. "authors" : 5 à 8 écrivains réels dont l'œuvre suit cette veine (thème, forme ou ton) ; pour chacun, "name", "works" (2 à 4 titres réels écrits par CET auteur, dans leur langue de publication d'origine, les plus proches de l'idée ; chaque titre sera vérifié dans un catalogue de bibliothèque) et "why" (le lien précis avec l'idée).
@@ -174,7 +178,7 @@ JSON :
         const known = new Set(authors.map(a => a.name.toLowerCase()));
         const methods = verified ? parsedAll.methods.filter(m => known.has(m.author.toLowerCase())) : parsedAll.methods;
         const ideas = await topUpIdeas(groq, parsedAll.ideas, `IDÉE DE L'AUTEUR :\n${userIdea}\n\nMÉTHODES : ${methods.map(m => `${m.author} (${m.signature.join(", ")})`).join(" ; ")}`);
-        return NextResponse.json({ styles, authors, authorsVerified: verified, methods, ideas });
+        return NextResponse.json({ styles, authors, authorsVerified: verified, methods, ideas: forceCategory(ideas, newCategory) });
       } catch {
         return NextResponse.json({ error: "Réponse illisible renvoyée par l'IA, réessaie." }, { status: 502 });
       }
@@ -430,7 +434,7 @@ Pour chaque produit: revenus estimés, effort (1-5), priorité (Haute/Moyenne/Ba
 
 ${bookList}
 
-${newCategory ? `Catégorie souhaitée : ${newCategory}` : ""}
+${newCategory ? `Catégorie imposée pour TOUTES les idées : ${String(newCategory).slice(0, 80)}` : ""}
 ${newAudience ? `Audience cible : ${newAudience}` : ""}
 
 ${books.length > 8 ? `(${books.length} sources : une méthode par AUTEUR, pas par livre ; chaque champ en une phrase, 3 procédés signature au plus.)
@@ -449,7 +453,7 @@ JSON :
         const { methods, ideas: first } = parseMethodsIdeas(parsed);
         if (!first.length) throw new Error("vide");
         const ideas = await topUpIdeas(groq, first, `SOURCES :\n${bookList}\n\nMÉTHODES : ${methods.map(m => `${m.author || m.source} (${m.signature.join(", ")})`).join(" ; ")}`);
-        return NextResponse.json({ methods, ideas });
+        return NextResponse.json({ methods, ideas: forceCategory(ideas, newCategory) });
       } catch {
         return NextResponse.json({ error: "Réponse illisible renvoyée par l'IA, réessaie." }, { status: 502 });
       }
@@ -474,7 +478,8 @@ Chapitres: ${chapterList}
 5. PRIX RECOMMANDÉ
 6. PLATEFORME RECOMMANDÉE (Teachable, Kajabi, Gumroad...)` },
         ],
-        temperature: 0.75, max_tokens: 3000,
+        // ~450 jetons par module (leçons, exercice, quiz) : 3000 fixes coupaient la formation après 6-8 chapitres.
+        temperature: 0.75, max_tokens: Math.min(7500, Math.max(3000, 1200 + (chapters as unknown[]).length * 450)),
       });
       return NextResponse.json({ course: cleanText(completion.choices[0].message.content || "") });
   },

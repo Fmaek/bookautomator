@@ -30,8 +30,9 @@ export default function PersonaPage() {
   };
 
   const generatePhoto = async () => {
-    const descMatch = result.match(/DESCRIPTION PHOTO[:\s]+([^\n]+(?:\n[^\n]+)*?)(?=\n\d+\.|$)/i);
-    const desc = descMatch?.[1]?.trim() || `Professional author headshot, ${style}, confident, neutral background`;
+    // Texte sous « 6. DESCRIPTION PHOTO (…) », même sur la ligne suivante ou séparé par une ligne vide, jusqu'à la rubrique numérotée suivante.
+    const descMatch = result.match(/DESCRIPTION PHOTO\s*(?:\([^)\n]*\))?\s*:?\s*([\s\S]*?)(?=\n\s*\d+\.\s|$)/i);
+    const desc = descMatch?.[1]?.trim().slice(0, 600) ||`Professional author headshot, ${style}, confident, neutral background`;
     setGeneratingImg(true);
     setError("");
     try {

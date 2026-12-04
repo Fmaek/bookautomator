@@ -88,7 +88,7 @@ export default function TranslatePage() {
 
             <div>
               <label className="text-white/60 text-xs mb-1.5 block">Livre</label>
-              <select value={selectedId} onChange={e => { setSelectedId(e.target.value); setTranslations({}); }}
+              <select value={selectedId} onChange={e => { setSelectedId(e.target.value); setChapterIdx(0); setTranslations({}); }}
                 className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:outline-none">
                 <option value="">Choisir un livre...</option>
                 {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
@@ -160,7 +160,7 @@ export default function TranslatePage() {
                       <button onClick={() => navigator.clipboard.writeText(t)}
                         className="text-white/30 hover:text-white text-xs transition-colors"><Copy size={11} /></button>
                     </div>
-                    <p className="text-white/50 text-sm leading-relaxed">{t}</p>
+                    <p className="text-white/50 text-sm leading-relaxed whitespace-pre-wrap">{t}</p>
                     {Number(i) < Object.keys(translations).length - 1 && <div className="mt-4 border-t border-white/5" />}
                   </div>
                 ))}

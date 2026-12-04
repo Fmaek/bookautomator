@@ -251,7 +251,7 @@ export default function SalesTool() {
               <h3 className="text-white font-semibold mb-5 text-sm">Revenus mensuels</h3>
               <div className="flex items-end gap-2 h-32">
                 {monthlyData.map(([month, rev]) => (
-                  <div key={month} className="flex-1 flex flex-col items-center gap-1">
+                  <div key={month} className="flex-1 h-full flex flex-col items-center justify-end gap-1">
                     <span className="text-white/40 text-xs">{rev.toFixed(0)}€</span>
                     <div className="w-full bg-gradient-to-t from-purple-500 to-pink-500 rounded-t-lg transition-all"
                       style={{ height: `${(rev / maxMonthly) * 100}%`, minHeight: 4 }} />

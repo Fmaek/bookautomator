@@ -93,10 +93,11 @@ async function callQwen(
 function extractJson(raw: string): string {
   // Retire les blocs markdown
   const clean = raw.replace(/```json\s*/gi, "").replace(/```\s*/g, "").trim();
-  // Essaie tableau d'abord, puis objet
-  const arr = clean.match(/\[[\s\S]*\]/);
-  if (arr) { try { JSON.parse(arr[0]); return arr[0]; } catch { /* continue */ } }
+  // Objet d'abord : tous les scripts sont des objets. Essayer le tableau d'abord renvoyait
+  // `variants` ou `scenes` seuls (Citation et Book Trailer échouaient toujours).
   const obj = clean.match(/\{[\s\S]*\}/);
+  const arr = clean.match(/\[[\s\S]*\]/);
+  if (!obj && arr) { try { JSON.parse(arr[0]); return arr[0]; } catch { /* continue */ } }
   if (obj) { try { JSON.parse(obj[0]); return obj[0]; } catch {
     // Tente réparations courantes : virgules traînantes, clés non quotées
     const fixed = obj[0]
@@ -274,6 +275,7 @@ export async function POST(req: NextRequest) {
     // Si le JSON extrait est vide (aucun champ utile) → erreur explicite
     const hasContent = Object.keys(result).length > 0 && (
       result.slides || result.scenes || result.variants || result.segments || result.hooks
+      || result.angle_a || result.angle_b // Promo Reel : slides rangés par angle
     );
     if (!hasContent) {
       console.error("[video-script] Résultat vide pour type:", body.type, "result:", JSON.stringify(result).slice(0, 100));

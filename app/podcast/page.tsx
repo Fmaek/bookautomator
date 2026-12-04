@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useRef, Suspense } from "react";
+import { useState, useEffect, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   Mic, Play, Square, Copy, FileDown, Loader2, BookOpen,
@@ -8,6 +8,7 @@ import {
 import { callWrite, errorMessage } from "@/lib/api";
 import RichText from "@/components/RichText";
 import { useBooks } from "@/lib/useBooks";
+import { useBrowserVoices, useReadAloud } from "@/lib/useReadAloud";
 
 type Tab = "plan" | "script";
 type PodMode = "chapter" | "full";
@@ -25,65 +26,29 @@ function PodcastInner() {
   const [episodeTitle, setEpisodeTitle] = useState("");
   const [tab, setTab] = useState<Tab>("plan");
 
-  const [playing, setPlaying] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const utterRef = useRef<SpeechSynthesisUtterance | null>(null);
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  // Lecture ligne par ligne : un seul long énoncé est coupé au bout de ~15 s par certaines voix de Chrome.
+  const voices = useBrowserVoices();
+  const reader = useReadAloud(voices);
+  const playing = reader.status !== "idle";
+  const progress = reader.progress;
   const [selectedVoice, setSelectedVoice] = useState("");
   const [rate, setRate] = useState(0.95);
   const [copied, setCopied] = useState(false);
 
-  useEffect(() => {
-    const load = () => setVoices(window.speechSynthesis.getVoices());
-    load();
-    window.speechSynthesis.onvoiceschanged = load;
-    return () => {
-      window.speechSynthesis.onvoiceschanged = null;
-      window.speechSynthesis.cancel();
-      if (intervalRef.current) clearInterval(intervalRef.current);
-    };
-  }, []);
+  const { stop } = reader;
+  useEffect(() => stop, [stop]); // couper la voix en quittant la page
 
   const book = books.find(b => b.id === selectedId);
   const chapter = book?.chapters[chapterIdx];
   const frVoices = voices.filter(v => v.lang.startsWith("fr"));
   const allVoices = voices.slice(0, 12);
 
-  const stopAudio = () => {
-    window.speechSynthesis.cancel();
-    setPlaying(false);
-    setProgress(0);
-    if (intervalRef.current) clearInterval(intervalRef.current);
-  };
+  const stopAudio = () => reader.stop();
 
   const speakScript = () => {
     if (!script) return;
-    window.speechSynthesis.cancel();
-    const text = script.replace(/\[PAUSE\]/g, "...").replace(/\[EMPHASE\]/g, "");
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = "fr-FR";
-    utter.rate = rate;
-    utter.pitch = 1.0;
-    const voice = voices.find(v => v.name === selectedVoice)
-      || frVoices[0]
-      || undefined;
-    if (voice) utter.voice = voice;
-    const wordCount = text.split(/\s+/).length;
-    const duration = (wordCount / (rate * 150)) * 1000;
-    // eslint-disable-next-line react-hooks/purity -- appelé dans un gestionnaire d'événement, pas pendant le rendu
-    const start = Date.now();
-    utter.onend = () => { setPlaying(false); setProgress(100); if (intervalRef.current) clearInterval(intervalRef.current); };
-    utter.onerror = () => { setPlaying(false); if (intervalRef.current) clearInterval(intervalRef.current); };
-    utterRef.current = utter;
-    window.speechSynthesis.speak(utter);
-    setPlaying(true);
-    setProgress(0);
-    intervalRef.current = setInterval(() => {
-      const pct = Math.min(99, Math.round(((Date.now() - start) / duration) * 100));
-      setProgress(pct);
-    }, 300);
+    const lines = script.replace(/\[PAUSE\]/g, "...").replace(/\[EMPHASE\]/g, "").split(/\n+/).map(l => l.trim()).filter(Boolean);
+    reader.speak(lines, { lang: "fr-FR", voiceName: selectedVoice || frVoices[0]?.name, rate, pitch: 1 });
   };
 
   const generate = async () => {
@@ -94,7 +59,6 @@ function PodcastInner() {
     setScript("");
     setEpisodeTitle("");
     setTab("plan");
-    setProgress(0);
     try {
       const payload = mode === "full"
         ? {
@@ -201,7 +165,8 @@ function PodcastInner() {
 
             {book && mode === "full" && (
               <p className="text-white/30 text-xs">
-                {book.chapters.length} chapitres · épisode complet ~{Math.round(book.chapters.reduce((s, c) => s + c.content.split(/\s+/).length, 0) / 150)} min
+                {/* Le serveur ne lit que le début de chaque chapitre et vise un épisode de 12 à 18 min. */}
+                {book.chapters.length} chapitres · épisode de synthèse de 12 à 18 min (début de chaque chapitre)
               </p>
             )}
           </div>
@@ -230,7 +195,10 @@ function PodcastInner() {
           </div>
 
           {/* Generate button */}
-          <button onClick={generate} disabled={!book || generating}
+          {book && mode === "chapter" && !chapter?.content.trim() && (
+            <p className="text-amber-300/80 text-xs">Ce chapitre est vide : écris-le d&apos;abord dans le Studio.</p>
+          )}
+          <button onClick={generate} disabled={!book || generating || (mode === "chapter" && !chapter?.content.trim())}
             className="w-full flex items-center justify-center gap-2 py-3 rounded-xl font-semibold text-sm transition-all bg-gradient-to-r from-pink-500 to-rose-600 hover:from-pink-600 hover:to-rose-700 text-white disabled:opacity-40 disabled:cursor-not-allowed shadow-lg shadow-pink-900/20">
             {generating ? (
               <><Loader2 size={15} className="animate-spin" /> Génération…</>

@@ -56,7 +56,10 @@ const coverSize = (url?: string) => new Promise<{ w: number; h: number } | undef
   img.src = url;
 });
 
-const ASK_LABELS: Record<QcAsk, string> = { authorName: "Nom d'auteur", price: "Prix (€)", isbn: "ISBN (laisser vide : Draft2Digital en donne un)" };
+// L'IA ne lit que le texte : elle ne peut pas juger la lisibilité de la couverture en miniature, l'auteur la coche lui-même.
+const MANUAL_CHECK_IDS = ["cv2"];
+
+const ASK_LABELS:Record<QcAsk, string> = { authorName: "Nom d'auteur", price: "Prix (€)", isbn: "ISBN (laisser vide : Draft2Digital en donne un)" };
 
 const CATEGORY_COLORS: Record<string, string> = {
   "Contenu": "text-purple-400", "Couverture": "text-pink-400",
@@ -127,11 +130,14 @@ export default function ChecklistPage() {
         bookTitle: target.title,
         category: target.category,
         chaptersContent: getBookContent(target),
-        items: INITIAL_CHECKLIST.filter(i => !LOCAL_CHECK_IDS.includes(i.id)).map(i => ({ id: i.id, label: i.label, desc: i.desc })),
+        items: INITIAL_CHECKLIST.filter(i => !LOCAL_CHECK_IDS.includes(i.id) && !MANUAL_CHECK_IDS.includes(i.id)).map(i => ({ id: i.id, label: i.label, desc: i.desc })),
       });
-      const all = [...local, ...(data.results ?? []).filter(r => !LOCAL_CHECK_IDS.includes(r.id))];
+      const all = [...local, ...(data.results ?? []).filter(r => !LOCAL_CHECK_IDS.includes(r.id) && !MANUAL_CHECK_IDS.includes(r.id))];
       if (run === checkRun.current) setAiResults(all);
-      const passed = new Set(all.filter(r => r.pass).map(r => r.id));
+      // Points sans résultat (ex. lisibilité de la miniature) : on garde ce que l'auteur a coché.
+      let manualDone: string[] = [];
+      try { manualDone = JSON.parse(localStorage.getItem(storeKey(target.id)) || "[]"); } catch { /* aucun coché */ }
+      const passed = new Set([...all.filter(r => r.pass).map(r => r.id), ...manualDone.filter(id => !all.some(r => r.id === id))]);
       // Progression enregistrée sur le livre le plus récent (le remplissage vient peut-être de le modifier).
       const fresh = getBook(target.id) ?? target;
       const status = INITIAL_CHECKLIST.every(i => !i.critical || passed.has(i.id)) && fresh.status === "brouillon" ? "prêt" : fresh.status;
@@ -238,14 +244,20 @@ export default function ChecklistPage() {
     setLoadingGenre(false);
   };
 
-  const toggle = (id: string) => applyItems(items.map(i => i.id === id ? { ...i, done: !i.done } : i));
+  // En mode IA, le point affiché est le résultat IA : c'est lui qu'on bascule (avant : le clic ne changeait rien à l'écran).
+  const toggle = (id: string) => {
+    const r = aiMode ? aiResults.find(x => x.id === id) : undefined;
+    const done = r ? !r.pass : !items.find(i => i.id === id)?.done;
+    if (r) setAiResults(prev => prev.map(x => x.id === id ? { ...x, pass: done } : x));
+    applyItems(items.map(i => i.id === id ? { ...i, done } : i));
+  };
   const toggleFix = (id: string) => setExpandedFixes(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const toggleGenreItem = (i: number) => setExpandedGenreItems(prev => { const n = new Set(prev); if (n.has(i)) n.delete(i); else n.add(i); return n; });
 
   const getAiResult = (id: string) => aiResults.find(r => r.id === id);
 
   const effectiveDone = aiMode
-    ? aiResults.filter(r => r.pass).length
+    ? items.filter(i => getAiResult(i.id)?.pass ?? i.done).length
     : items.filter(i => i.done).length;
   const total = items.length;
   const aiAnalyzed = aiResults.length > 0;

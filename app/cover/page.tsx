@@ -28,6 +28,8 @@ const AI_MODELS = [
 ];
 
 const W = 512, H = 768;
+// Export : KDP exige au moins 1600×2560 px (Contrôle qualité). Le dessin est refait à cette échelle, texte net.
+const EXPORT_SCALE = 2560 / H; // 1707×2560
 
 function wrapText(ctx: CanvasRenderingContext2D, text: string, maxW: number): string[] {
   const words = text.split(" ");
@@ -52,12 +54,14 @@ function drawCover(
   author: string,
   subtitle: string,
   tpl: typeof TEMPLATES[0],
-  deco: typeof DECOS[number]
+  deco: typeof DECOS[number],
+  scale = 1
 ) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = Math.round(W * scale);
+  canvas.height = Math.round(H * scale);
+  ctx.scale(scale, scale);
 
   const bg = ctx.createLinearGradient(0, 0, 0, H);
   bg.addColorStop(0, tpl.c1);
@@ -236,6 +240,7 @@ export default function CoverPage() {
   const books = useBooks();
   const [assignTarget, setAssignTarget] = useState("");
   const [assigned, setAssigned]   = useState(false);
+  const [assignError, setAssignError] = useState("");
   const [show3D, setShow3D]       = useState(false);
   const [abVariants, setAbVariants] = useState<{ blob: string; seed: number }[]>([]);
   const [abLoading, setAbLoading] = useState(false);
@@ -294,29 +299,48 @@ export default function CoverPage() {
     img.src = aiUrl;
   }, [title, author, aiReady, aiUrl]);
 
+  /** Couverture finale au format KDP : redessinée (modèle) ou agrandie (image IA, QR code compris). */
+  const exportCanvas = (from: "canvas" | "ai") => {
+    const out = document.createElement("canvas");
+    if (from === "canvas") { drawCover(out, title, author, subtitle, tpl, deco, EXPORT_SCALE); return out; }
+    const src = aiCanvasRef.current;
+    const ctx = out.getContext("2d");
+    if (!src || !ctx) return null;
+    out.width = Math.round(W * EXPORT_SCALE);
+    out.height = Math.round(H * EXPORT_SCALE);
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(src, 0, 0, out.width, out.height);
+    return out;
+  };
+
   const downloadCanvas = () => {
-    if (!canvasRef.current) return;
+    const out = exportCanvas("canvas");
+    if (!out) return;
     const a = document.createElement("a");
     a.download = `couverture-${title || "livre"}.png`;
-    a.href = canvasRef.current.toDataURL("image/png");
+    a.href = out.toDataURL("image/png");
     a.click();
   };
 
   const downloadAiCanvas = () => {
-    if (!aiCanvasRef.current) return;
+    const out = exportCanvas("ai");
+    if (!out) return;
     const a = document.createElement("a");
     a.download = `couverture-ia-${title || "livre"}.png`;
-    a.href = aiCanvasRef.current.toDataURL("image/png");
+    a.href = out.toDataURL("image/png");
     a.click();
   };
 
   const assignCoverToBook = (fromCanvas: "canvas" | "ai") => {
-    const ref = fromCanvas === "ai" ? aiCanvasRef.current : canvasRef.current;
-    if (!assignTarget || !ref) return;
-    const dataUrl = ref.toDataURL("image/png");
+    const out = exportCanvas(fromCanvas);
+    if (!assignTarget || !out) return;
+    const dataUrl = out.toDataURL("image/jpeg", 0.9); // JPEG : une PNG à cette taille alourdirait toute la bibliothèque
     const book = books.find(b => b.id === assignTarget);
     if (!book) return;
-    saveBook({ ...book, hasCover: true, coverDataUrl: dataUrl, updatedAt: new Date().toISOString() });
+    setAssignError("");
+    try {
+      saveBook({ ...book, hasCover: true, coverDataUrl: dataUrl, updatedAt: new Date().toISOString() });
+    } catch (e) { setAssignError(e instanceof Error ? e.message : "Sauvegarde impossible."); return; }
     setAssigned(true);
     setTimeout(() => setAssigned(false), 2500);
   };
@@ -454,6 +478,7 @@ export default function CoverPage() {
         </button>
       </div>
       {assigned && <p className="text-emerald-400 text-xs mt-1.5">✓ Couverture sauvegardée dans la bibliothèque</p>}
+      {assignError && <p className="text-red-400 text-xs mt-1.5">{assignError}</p>}
     </div>
   ) : null;
 
@@ -532,7 +557,7 @@ export default function CoverPage() {
 
             <button onClick={downloadCanvas}
               className="w-full flex items-center justify-center gap-2 py-3 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white rounded-xl font-medium transition-all">
-              <Download size={16} /> Télécharger PNG (512×768)
+              <Download size={16} /> Télécharger PNG (1707×2560, format KDP)
             </button>
           </div>
 
@@ -568,7 +593,7 @@ export default function CoverPage() {
                 )}
               </div>
             </div>
-            <p className="text-white/20 text-xs mt-4">512 × 768 px · Format livre standard</p>
+            <p className="text-white/20 text-xs mt-4">Aperçu réduit · export et assignation en 1707 × 2560 px (KDP)</p>
           </div>
         </div>
       )}
@@ -605,7 +630,7 @@ export default function CoverPage() {
             </div>
 
             <div>
-              <label className="text-white/60 text-sm mb-2 block">Modèle IA</label>
+              <label className="text-white/60 text-sm mb-2 block">Style de rendu <span className="text-white/30">(générateur FLUX)</span></label>
               <div className="grid grid-cols-2 gap-2">
                 {AI_MODELS.map(m => (
                   <button key={m.id} onClick={() => setAiModel(m.id)}

@@ -102,6 +102,7 @@ export default function CalendarTool() {
         launchDate,
         authorName: selectedBookData?.authorName || "",
         platforms: platforms.join(", "),
+        contentTypes: CONTENT_TYPES.map(c => c.label).join(", "),
       });
       setRawCalendar(data.calendar || "");
       setParsedDays(parseCalendarText(data.calendar || ""));
@@ -117,7 +118,7 @@ export default function CalendarTool() {
 
   const exportCSV = () => {
     const csv = ["Jour,Phase,Plateforme,Type,Idée", ...parsedDays.map(d =>
-      `${d.day},${phaseLabels[d.phase]},${d.platform},"${d.type}","${d.idea}"`)].join("\n");
+      `${d.day},${phaseLabels[d.phase]},"${d.platform.replace(/"/g, '""')}","${d.type.replace(/"/g, '""')}","${d.idea.replace(/"/g, '""')}"`)].join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a"); a.href = url;

@@ -139,7 +139,7 @@ export default function ReadAgePage() {
                 </button>
               </div>
               <div className="overflow-y-auto max-h-[55vh]">
-                <p className="text-white/75 text-sm leading-relaxed">{result}</p>
+                <p className="text-white/75 text-sm leading-relaxed whitespace-pre-wrap">{result}</p>
               </div>
             </div>
           ) : !loading && (

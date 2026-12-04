@@ -2,6 +2,7 @@
 // Plan éditable avant l'écriture (étape « plan »).
 import { Zap, Plus, Trash2, ArrowUp, ArrowDown } from "lucide-react";
 import type { Studio } from "./useStudio";
+import BiblePanel from "./BiblePanel";
 
 export default function PlanView({ s }: { s: Studio }) {
   const { title, chapters, setChapters, step, oneByOne, setOneByOne, checkEach, setCheckEach, isPoem, writeChapters, moveChapter } = s;
@@ -33,6 +34,7 @@ export default function PlanView({ s }: { s: Studio }) {
                   </button>
                 </div>
               </div>
+              <BiblePanel s={s} />
               <div className="space-y-2">
                 {chapters.map((ch, i) => (
                   <div key={i}>

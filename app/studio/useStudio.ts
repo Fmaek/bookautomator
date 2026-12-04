@@ -2,6 +2,7 @@
 // Toute la logique du Studio (état, génération, analyses) ; l'affichage est dans page.tsx et ses composants.
 import { useState, useRef, useCallback, useEffect } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
+import { mergeBible } from "@/lib/bible";
 import { saveBook, newBook, getBook, saveChapterVersion, getChapterVersions, type Book, type ChapterVersion } from "@/lib/books";
 import { saveIllustration } from "@/lib/illustrations";
 import { getSavedStyles, type SavedStyle } from "@/lib/styles";
@@ -156,7 +157,7 @@ export function useStudio() {
       const beats: unknown[] = Array.isArray(data.beats) ? data.beats : [];
       const parts: unknown[] = Array.isArray(data.parts) ? data.parts : [];
       const partOf: unknown[] = Array.isArray(data.partOf) ? data.partOf : [];
-      if (data.bible) setNovelBible(data.bible);
+      if (typeof data.bible === "string" && data.bible.trim()) setNovelBible(data.bible);
       setChapters((data.chapters as unknown[]).map((t, i) => ({
         title: String(t),
         content: "",
@@ -185,6 +186,8 @@ export function useStudio() {
     const book = saved ?? newBook(title, category);
     setCurrentBookId(book.id);
     const updated: Chapter[] = chapters.map(c => (c.status === "writing" ? { ...c, status: c.content.trim() ? "done" : "pending" } : c));
+    // Bible du livre : variable locale, car elle grandit pendant la boucle (l'état React n'est pas relu entre deux chapitres).
+    let bible = novelBible;
     // Sauvegarde après chaque chapitre : un onglet fermé ne perd plus tout le livre.
     const persist = (): boolean => {
       try {
@@ -195,6 +198,7 @@ export function useStudio() {
           chapters: updated.map(c => ({ title: c.title, content: c.content, part: c.part })),
           authorName: authorName.trim() || book.authorName,
           genre: isNovel ? novelGenre : book.genre,
+          bible: bible || book.bible,
           pages: countPages(updated),
           checklistPct: Math.max(book.checklistPct, 30),
           updatedAt: new Date().toISOString(),
@@ -221,8 +225,8 @@ export function useStudio() {
       const previousEnding = updated[i - 1]?.status === "done" ? updated[i - 1].content.slice(-1200) : "";
       try {
         const chPayload: Record<string, unknown> = { action: "chapter", title, chapterTitle: updated[i].title, chapterIndex: i + 1, totalChapters: updated.length, category, style: writingStyle, description: description || bookDescription, themes: themes || description, beat: updated[i].beat || "", part: updated[i].part || "", structure: structureId, scenario, savedStyleDescription: selectedStyleDescription, styleExcerpts: selectedStyleExcerpts, storySoFar, previousEnding, previousOpenings: openings, categoryFocus, categorySubStyles, styleBrief };
+        chPayload.novelBible = bible; // tous les types de livre (le serveur la place selon la catégorie)
         if (isNovel) {
-          chPayload.novelBible = novelBible;
           chPayload.novelGenre = novelGenre;
           chPayload.novelTwists = novelTwists.filter(t => t.trim());
         }
@@ -260,10 +264,15 @@ export function useStudio() {
             const sumRes = await fetch("/api/write", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ action: "chapter_summary", content: text, chapterTitle: updated[i].title }),
+              body: JSON.stringify({ action: "chapter_summary", content: text, chapterTitle: updated[i].title, bible }),
             });
             const sum = await sumRes.json();
             if (sumRes.ok && sum.summary) updated[i] = { ...updated[i], summary: sum.summary };
+            // Ce que le chapitre vient d'inventer (personnage, lieu, règle…) rejoint la bible des chapitres suivants.
+            if (sumRes.ok) {
+              const grown = mergeBible(bible, sum.bibleAdditions);
+              if (grown !== bible) { bible = grown; setNovelBible(grown); }
+            }
           } catch { /* résumé facultatif */ }
         }
         // Vérifié tout de suite contre ce qui précède : les incohérences se corrigent avant d'être recopiées plus loin.
@@ -345,6 +354,7 @@ export function useStudio() {
       chapters: chapters.map(c => ({ title: c.title, content: c.content, part: c.part })),
       authorName: authorName.trim() || existing.authorName,
       genre: isNovel ? novelGenre : existing.genre,
+      bible: novelBible || existing.bible,
       description: bookDescription || existing.description,
       updatedAt: new Date().toISOString(),
     };
@@ -361,7 +371,7 @@ export function useStudio() {
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
     return id;
-  }, [title, category, chapters, currentBookId, step, authorName, isNovel, novelGenre, bookDescription]);
+  }, [title, category, chapters, currentBookId, step, authorName, isNovel, novelGenre, bookDescription, novelBible]);
 
   const updateChapterContent = (idx: number, content: string) => {
     setChapters(prev => prev.map((c, i) => i === idx ? { ...c, content } : c));
@@ -398,8 +408,8 @@ export function useStudio() {
         styleBrief,
         instruction: instruction.trim(),
       };
+      regenPayload.novelBible = novelBible;
       if (isNovel) {
-        regenPayload.novelBible = novelBible;
         regenPayload.novelGenre = novelGenre;
         regenPayload.novelTwists = novelTwists.filter(t => t.trim());
       }
@@ -444,7 +454,7 @@ export function useStudio() {
     if (!chapters[idx]?.content) return;
     setContinueLoading(true);
     try {
-      const data = await callWrite<Record<string, string | undefined>>({ action: "continue", bookTitle: title, chapterTitle: chapters[idx].title, existingContent: chapters[idx].content, instruction: continueInstruction, style: writingStyle, language });
+      const data = await callWrite<Record<string, string | undefined>>({ action: "continue", bookTitle: title, chapterTitle: chapters[idx].title, existingContent: chapters[idx].content, instruction: continueInstruction, style: writingStyle, language, bible: novelBible });
       if (data.continuation) {
         const continuation = data.continuation;
         // Ajout au texte actuel (pas à celui d'avant l'appel) : ce qui a été tapé pendant la génération est gardé.
@@ -498,6 +508,7 @@ export function useStudio() {
     setCategory(b.category);
     setAuthorName(b.authorName || "");
     setBookDescription(b.description || "");
+    setNovelBible(b.bible || "");
     const loaded: Chapter[] = b.chapters.map(c => ({ title: c.title, content: c.content, part: c.part, status: c.content.trim() ? "done" : "pending" }));
     setChapters(loaded);
     setStep("done");

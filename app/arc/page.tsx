@@ -303,7 +303,7 @@ export default function ArcPage() {
             {book && (
               <div className="p-3 bg-rose-500/10 border border-rose-500/20 rounded-xl">
                 <p className="text-rose-300 text-xs font-semibold">{book.title}</p>
-                <p className="text-white/35 text-xs">{book.chapters.length} chapitres · analyse complète</p>
+                <p className="text-white/35 text-xs">{book.chapters.length} chapitres · extraits du début et de la fin de chaque chapitre</p>
               </div>
             )}
             <button onClick={analyze} disabled={loading || !book}
@@ -550,7 +550,7 @@ export default function ArcPage() {
 
                   {/* Weak + overloaded chapters */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {result.dynamism.weakChapters.length > 0 && (
+                    {result.dynamism.weakChapters?.length > 0 && (
                       <div className="bg-blue-500/[0.06] border border-blue-500/20 rounded-2xl p-4">
                         <p className="text-blue-300 text-xs font-semibold uppercase tracking-wide mb-2 flex items-center gap-1.5">
                           <AlertTriangle size={11} /> Chapitres trop plats
@@ -564,7 +564,7 @@ export default function ArcPage() {
                         </div>
                       </div>
                     )}
-                    {result.dynamism.overloadedChapters.length > 0 && (
+                    {result.dynamism.overloadedChapters?.length > 0 && (
                       <div className="bg-red-500/[0.06] border border-red-500/20 rounded-2xl p-4">
                         <p className="text-red-300 text-xs font-semibold uppercase tracking-wide mb-2 flex items-center gap-1.5">
                           <AlertTriangle size={11} /> Chapitres surchargés
@@ -581,7 +581,7 @@ export default function ArcPage() {
                   </div>
 
                   {/* Recommendations */}
-                  {result.dynamism.recommendations.length > 0 && (
+                  {result.dynamism.recommendations?.length > 0 && (
                     <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 space-y-2">
                       <div className="flex items-center justify-between gap-3 mb-1">
                         <h3 className="text-white font-semibold text-sm">Recommandations</h3>

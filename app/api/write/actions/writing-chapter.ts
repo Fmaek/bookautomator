@@ -20,6 +20,9 @@ export const writingChapterActions: Record<string, ActionHandler> = {
       // Conte ou nouvelle : chaque section est une histoire autonome, sans structure de roman ni enchaînement avec la précédente.
       const standalone = ["Contes", "Nouvelles"].includes(formatFor(category)?.unit || "");
       const continuityBlock = [
+        // Fiction : la bible passe déjà dans le prompt du roman (novelBible) ; ici pour tous les autres livres.
+        !isNovel && typeof body.novelBible === "string" && body.novelBible.trim()
+          ? `BIBLE DU LIVRE (référence de cohérence — termes, personnes, cas, ton, adresse au lecteur : ne jamais la contredire):\n${body.novelBible.slice(0, 6000)}` : "",
         !standalone && body.structure && body.structure !== "auto"
           ? `STRUCTURE DU LIVRE: ${chStructure.label} — ${chStructure.guide}\nPHASE ACTUELLE: ${phaseAt(chStructure, Number(chapterIndex) || 1, Number(totalChapters) || 1)}` : "",
         typeof part === "string" && part.trim() ? `PARTIE / SAISON EN COURS: ${part.slice(0, 120)}` : "",
@@ -359,6 +362,10 @@ Intelligence émotionnelle chez l'enfant : reconnaître, nommer, gérer ses émo
 RÈGLES ABSOLUES — NE JAMAIS ENFREINDRE:
 Varie l'attaque de chaque paragraphe : jamais deux paragraphes qui commencent par le même mot ou la même tournure (alterne dialogue, action, détail sensoriel, pensée, ellipse de temps, nom d'un autre personnage).
 Aucun astérisque (*gras* ou **titre**). Aucun dièse (# ou ##). Aucun tiret de liste (- item). Aucun sous-titre visible dans le texte. Prose continue uniquement, paragraphes naturels, exactement comme un livre publié chez un grand éditeur.`;
+      // Bible placée en fin de prompt pour primer : sinon une consigne de style (« Tutoie… ») l'emporte sur elle.
+      const bibleRule = !isNovel && typeof body.novelBible === "string" && body.novelBible.trim()
+        ? "\nLA BIBLE DU LIVRE PRIME SUR TOUTE CONSIGNE DE STYLE : garde dans tout le chapitre l'adresse au lecteur qu'elle fixe (tu OU vous, jamais les deux), ses noms exacts, ses termes et sa méthode."
+        : "";
 
       // Multi-style fusion system
       const matchingGuides = categorySubStyleArr.filter(s => categorySubStyleGuides[s]).map(s => categorySubStyleGuides[s]);
@@ -370,7 +377,7 @@ Aucun astérisque (*gras* ou **titre**). Aucun dièse (# ou ##). Aucun tiret de 
           model: MODEL,
           messages: [
             { role: "system", content: `${SYSTEM_AUTHOR} Tu maîtrises les conventions de ces genres : ${categorySubStyleArr.join(", ")}. Tu les fusionne en une voix cohérente et originale.` },
-            { role: "user", content: fusedInstruction + (themeContext ? `\n\n${themeContext}` : "") + (categoryFocus ? `\n\nFOCUS: ${categoryFocus}` : "") + noMarkdownReminder },
+            { role: "user", content: fusedInstruction + (themeContext ? `\n\n${themeContext}` : "") + (categoryFocus ? `\n\nFOCUS: ${categoryFocus}` : "") + noMarkdownReminder + bibleRule },
           ],
           temperature: 0.88, max_tokens: CHAPTER_MAX_TOKENS,
         });
@@ -443,7 +450,7 @@ Prose fluide, paragraphes de 3-5 lignes, rythme naturel. Longueur adaptée au co
       };
       let categoryGuide = category && CATEGORY_GUIDES[category] ? `\n\n${CATEGORY_GUIDES[category]}` : "";
       if (categoryFocus) categoryGuide += `\n\nFOCUS SPECIFIQUE: ${categoryFocus}`;
-      const chapterPrompt = basePrompt + (themeContext ? `\n\n${themeContext}` : "") + categoryGuide + noMarkdownReminder;
+      const chapterPrompt = basePrompt + (themeContext ? `\n\n${themeContext}` : "") + categoryGuide + noMarkdownReminder + bibleRule;
 
       const completion = await groq.chat.completions.create({
         model: MODEL,
@@ -470,6 +477,9 @@ Prose fluide, paragraphes de 3-5 lignes, rythme naturel. Longueur adaptée au co
 
       // Build continuity context
       const contextBlock = [
+        // Roman avec bible : elle a sa place dans le prompt dédié plus bas.
+        !(isNovel && novelBible) && typeof novelBible === "string" && novelBible.trim()
+          ? `BIBLE DU LIVRE (ne jamais la contredire):\n${novelBible.slice(0, 6000)}` : "",
         allChapterTitles?.length
           ? `PLAN COMPLET:\n${(allChapterTitles as string[]).map((t: string, i: number) => `${i + 1}. ${t}${i + 1 === chapterIndex ? " ← (chapitre à réécrire)" : ""}`).join("\n")}`
           : "",

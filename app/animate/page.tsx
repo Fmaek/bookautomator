@@ -6,7 +6,7 @@ import { Clapperboard, Loader2, Sparkles, Trash2, Download, RotateCcw, X, Film }
 import { useBooks } from "@/lib/useBooks";
 import { callWrite, errorMessage } from "@/lib/api";
 import { fetchStudioVoices, type StudioVoice } from "@/lib/voiceClient";
-import { CAMERAS, MUSICS, type Camera, type Music, type Scene, type VideoFormat } from "@/lib/animation";
+import { CAMERAS, MAX_CHAPTER_CHARS, MUSICS, type Camera, type Music, type Scene, type VideoFormat } from "@/lib/animation";
 
 interface JobView {
   id: string; bookId: string; chapterIndex: number; chapterTitle: string; format: VideoFormat;
@@ -156,7 +156,7 @@ export default function AnimatePage() {
           <div className="space-y-4">
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 space-y-3">
               <label className="block text-white/50 text-xs">Livre
-                <select value={book?.id} onChange={e => { setBookId(e.target.value); setChapterIdx(0); setScenes([]); }} className={`${field} w-full mt-1`}>
+                <select value={book?.id} onChange={e => { setBookId(e.target.value); setChapterIdx(0); setScenes([]); setBookFilm({ state: "idle" }); }} className={`${field} w-full mt-1`}>
                   {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
                 </select>
               </label>
@@ -175,7 +175,7 @@ export default function AnimatePage() {
                 <fieldset className="text-white/50 text-xs">
                   <legend className="mb-1">Format</legend>
                   {([["16:9", "Horizontal 16:9"], ["9:16", "Vertical 9:16 (Reels, TikTok)"]] as const).map(([v, l]) => (
-                    <label key={v} className="flex items-center gap-2 text-white/80 text-sm"><input type="radio" name="format" checked={format === v} onChange={() => setFormat(v)} className="accent-fuchsia-500" /> {l}</label>
+                    <label key={v} className="flex items-center gap-2 text-white/80 text-sm"><input type="radio" name="format" checked={format === v} onChange={() => { setFormat(v); setBookFilm({ state: "idle" }); }} className="accent-fuchsia-500" /> {l}</label>
                   ))}
                 </fieldset>
               </div>
@@ -199,6 +199,9 @@ export default function AnimatePage() {
                 {planning ? <Loader2 size={16} className="animate-spin" /> : scope === "book" ? <Film size={16} /> : <Sparkles size={16} />}
                 {planning ? (progress || "Découpage en scènes…") : scope === "book" ? `Lancer le film de tout le livre (${book?.chapters.filter(c => c.content.trim()).length ?? 0} chapitres)` : "Créer le storyboard"}
               </button>
+              {scope === "chapter" && (chapter?.content.length ?? 0) > MAX_CHAPTER_CHARS && (
+                <p className="text-amber-300/80 text-xs">Chapitre très long : seuls les {MAX_CHAPTER_CHARS.toLocaleString("fr-FR")} premiers caractères seront lus. Découpe-le dans le Studio pour tout garder.</p>
+              )}
               {scope === "book" && !planning && <p className="text-white/35 text-xs">Un film par chapitre, lu en entier, rendu à la suite en arrière-plan.</p>}
               {error && <p className="text-red-300 text-sm">{error}</p>}
             </div>

@@ -153,9 +153,10 @@ async function searchArchive(query: string, type: "author" | "title" | "subject"
 }
 
 // ── Wikisource : textes du domaine public transcrits (lecture et export PDF) ──
-async function searchWikisource(query: string, lang: "fr" | "en"): Promise<BookResult[]> {
+async function searchWikisource(query: string, lang: "fr" | "en", type: "author" | "title" | "subject"): Promise<BookResult[]> {
   // Sans les pages d'homonymie (listes de liens, pas des textes).
-  const srsearch = `${query} -hastemplate:Homonymie -hastemplate:Disambiguation`;
+  // « Par titre » : le titre de la page doit contenir les mots cherchés (sinon toute page qui les cite remonte).
+  const srsearch = `${type === "title" ? `intitle:${query.replace(/[()":]/g, " ")}` : query} -hastemplate:Homonymie -hastemplate:Disambiguation`;
   const params = new URLSearchParams({ action: "query", list: "search", srsearch, srnamespace: "0", srlimit: "15", format: "json" });
   const res = await fetch(`https://${lang}.wikisource.org/w/api.php?${params}`, { headers: WIKIMEDIA_HEADERS, signal: AbortSignal.timeout(10_000) });
   if (!res.ok) throw new Error(`Wikisource HTTP ${res.status}`);
@@ -206,10 +207,10 @@ export async function GET(req: NextRequest) {
     const sources: [string, Promise<BookResult[]>][] = [
       ask("Gutenberg", () => searchGutenberg(query, type, frenchOnly)),
       ask("Internet Archive", () => searchArchive(query, type, frenchOnly)),
-      ask("Wikisource", () => searchWikisource(query, "fr")),
+      ask("Wikisource", () => searchWikisource(query, "fr", type)),
       ask("Open Library", () => searchOpenLibrary(query, type)),
     ];
-    if (!frenchOnly) sources.push(ask("Wikisource (anglais)", () => searchWikisource(query, "en")));
+    if (!frenchOnly) sources.push(ask("Wikisource (anglais)", () => searchWikisource(query, "en", type)));
     const settled = await Promise.allSettled(sources.map(([, p]) => p));
     const failed = sources.map(([name]) => name).filter((_, i) => settled[i].status === "rejected");
 
@@ -221,6 +222,9 @@ export async function GET(req: NextRequest) {
       if (!seen.has(key)) { seen.add(key); books.push(b); }
     }
 
+    // « Livres en français en priorité » : Open Library et Wikisource ne filtrent pas la langue, on trie donc ici.
+    const isFrench = (b: BookResult) => /^(fr|fre|fra|french|fran[cç]ais)$/i.test(b.language);
+    if (frenchOnly) books.sort((a, b) => Number(isFrench(b)) - Number(isFrench(a)));
     return NextResponse.json({ books: books.slice(0, 60), unavailable: failed });
   } catch (err: unknown) {
     return NextResponse.json({ books: [], error: String(err) });

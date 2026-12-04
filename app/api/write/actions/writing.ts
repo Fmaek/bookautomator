@@ -104,9 +104,9 @@ RÈGLES:
 - Si le brief décrit un roman ou personnages, adapte en conséquence
 ${scenarioBlock ? `${scenarioBlock}\n` : ""}${(body.categorySubStyles as string[] | undefined)?.length ? `- GENRE(S)/STYLE(S) CHOISI(S): "${(body.categorySubStyles as string[]).join(" + ")}" — adapte la structure et les titres de chapitres à ces conventions littéraires` : ""}\n${body.styleBrief ? `- BRIEF D'ÉCRITURE DE L'AUTEUR: ${body.styleBrief}` : ""}
 ${body.categoryFocus ? `- FOCUS DEMANDÉ: ${body.categoryFocus}` : ""}
-Réponds UNIQUEMENT avec ce JSON (autant de beats que de chapitres): {"chapters": ["Titre 1", "Titre 2", ...], ${partsJson} "beats": ["Ce que le chapitre 1 doit couvrir en 2-3 phrases : idée clé, exemple ou histoire, exercice ou action", ...]}` },
+Réponds UNIQUEMENT avec ce JSON (autant de beats que de chapitres): {"chapters": ["Titre 1", "Titre 2", ...], ${partsJson} "beats": ["Ce que le chapitre 1 doit couvrir en 2-3 phrases : idée clé, exemple ou histoire, exercice ou action", ...], "bible": "BIBLE DU LIVRE (référence de cohérence pour tous les chapitres, 150 à 300 mots) : promesse faite au lecteur ; lecteur visé ; ton et adresse (tu ou vous, une seule fois pour tout le livre) ; termes clés et leur définition ; personnes, cas ou exemples récurrents (noms exacts) ; méthode ou fil conducteur ; ce qu'on ne dit jamais"}` },
         ],
-        temperature: 0.8, max_tokens: Math.max(3000, chapterTarget * 220), response_format: { type: "json_object" },
+        temperature: 0.8, max_tokens: Math.max(3000, chapterTarget * 220) + (isPoem ? 0 : 800), response_format: { type: "json_object" },
       });
       const text = completion.choices[0].message.content?.trim() || "{}";
       try {
@@ -148,7 +148,7 @@ ${langNote}
 Instruction: ${instruction || "Continue naturellement dans le même style et ton."}
 Style: ${style || "Motivant"}
 
-Texte existant (continue directement après):
+${typeof body.bible === "string" && body.bible.trim() ? `BIBLE DU LIVRE (personnages, lieux, règles, termes — ne jamais la contredire):\n${body.bible.slice(0, 6000)}\n\n` : ""}Texte existant (continue directement après):
 ${String(existingContent || "").slice(-6000)}
 
 Écris 200 à 400 mots supplémentaires qui s'enchaînent parfaitement. Aucun astérisque, aucun tiret, prose continue.` },
@@ -183,15 +183,26 @@ Retourne uniquement le paragraphe réécrit, sans commentaire ni explication.` }
       const { content, chapterTitle } = body;
       if (typeof content !== "string" || !content.trim())
         return NextResponse.json({ error: "content manquant" }, { status: 400 });
+      // Bible du livre fournie : on relève aussi ce que ce chapitre invente et qu'elle ne contient pas encore.
+      const bible = typeof body.bible === "string" ? body.bible.slice(0, 8000) : "";
       const completion = await groq.chat.completions.create({
         model: LIGHT_MODEL, // tâche légère : petit modèle, quota séparé
         messages: [
-          { role: "system", content: "Tu résumes des chapitres pour la mémoire d'un auteur. Factuel, dense, sans style." },
-          { role: "user", content: `Résume le chapitre "${chapterTitle || ""}" en 3 à 5 phrases : personnages présents (noms exacts), événements, révélations, idées ou conseils clés déjà donnés, état final de la situation. Rien d'autre.\n\n${content.slice(0, 12000)}` },
+          { role: "system", content: "Tu résumes des chapitres pour la mémoire d'un auteur. Factuel, dense, sans style. Tu réponds UNIQUEMENT en JSON valide." },
+          { role: "user", content: `Chapitre "${chapterTitle || ""}" :\n\n${content.slice(0, 12000)}\n\n${bible ? `BIBLE ACTUELLE DU LIVRE :\n${bible}\n\n` : ""}Réponds avec ce JSON :
+{"summary": "3 à 5 phrases : personnages présents (noms exacts), événements, révélations, idées ou conseils clés déjà donnés, état final de la situation",
+ "bibleAdditions": ["Fait nouveau à retenir pour la suite, une ligne chacun : personnage apparu (nom, rôle, trait), lieu, objet, règle du monde, terme défini, promesse faite au lecteur, changement durable (mort, alliance, secret révélé). Seulement ce qui n'est PAS déjà dans la bible ; 0 à 6 éléments ; [] si rien"]}` },
         ],
-        temperature: 0.2, max_tokens: 260,
+        temperature: 0.2, max_tokens: 600, response_format: { type: "json_object" },
       });
-      return NextResponse.json({ summary: cleanText(completion.choices[0].message.content || "") });
+      const raw = completion.choices[0].message.content || "";
+      try {
+        const data = JSON.parse(extractJson(raw)) as { summary?: unknown; bibleAdditions?: unknown };
+        const additions = Array.isArray(data.bibleAdditions) ? data.bibleAdditions.filter((a): a is string => typeof a === "string").slice(0, 6) : [];
+        return NextResponse.json({ summary: typeof data.summary === "string" ? cleanText(data.summary) : "", bibleAdditions: additions });
+      } catch {
+        return NextResponse.json({ summary: cleanText(raw), bibleAdditions: [] }); // JSON raté : le texte sert quand même de résumé
+      }
   },
 
     // ── BOOK INSPIRATION ──────────────────────────────────────────────────────

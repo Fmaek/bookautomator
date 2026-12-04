@@ -242,7 +242,11 @@ export default function MarketingTexts() {
                   <input value={authorName} onChange={e => setAuthorName(e.target.value)} placeholder="Nom de l'auteur" className={ic} />
                 </div>
               )}
-              <button onClick={generateContent} disabled={loading || (!book && !nicheInput && !authorName)}
+              <button onClick={generateContent} disabled={loading || !(
+                contentTool === "bio" ? authorName.trim()
+                : contentTool === "niche" ? (nicheInput.trim() || book)
+                : contentTool === "quotes" ? book?.chapters?.some(c => c.content?.trim())
+                : book)}
                 className="w-full flex items-center justify-center gap-2 py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 disabled:opacity-50 text-white rounded-xl text-sm font-medium transition-all">
                 {loading ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
                 Générer

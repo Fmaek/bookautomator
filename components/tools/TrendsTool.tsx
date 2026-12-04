@@ -145,8 +145,8 @@ export default function TrendsTool() {
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50">
           <div className="bg-white/[0.06] border border-white/10 backdrop-blur-xl rounded-2xl p-8 text-center">
             <div className="w-12 h-12 border-2 border-orange-500 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-            <p className="text-white font-medium">Claude analyse les tendances Meta...</p>
-            <p className="text-white/40 text-sm mt-1">Scan Facebook · Instagram · Reels</p>
+            <p className="text-white font-medium">L&apos;IA propose des pistes…</p>
+            <p className="text-white/40 text-sm mt-1">À partir de ses connaissances : aucun réseau social n&apos;est consulté</p>
           </div>
         </div>
       )}

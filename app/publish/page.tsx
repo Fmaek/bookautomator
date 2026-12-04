@@ -359,7 +359,7 @@ export default function PublishPage() {
                 placeholder="Reprise automatiquement si tu l'as générée dans le Studio (bouton « Générer description »)…"
                 className={`${ic} resize-none text-xs leading-relaxed`} />
               <p className="text-white/25 text-xs mt-1">
-                💡 Va dans le Studio → génère ton livre → clique &quot;Générer description&quot; → copie la version Medium ici
+                💡 Pas de description ? Dans le Studio, clique &quot;Générer description&quot; : elle est enregistrée dans le livre et reprise ici.
               </p>
             </div>
           </div>

@@ -135,7 +135,7 @@ export default function ResearchTool() {
             <currentTab.icon size={16} /> {currentTab.label}
           </h2>
           {renderForm()}
-          <button onClick={run} disabled={loading}
+          <button onClick={run} disabled={loading || !(tab === "competitor" ? niche : tab === "sentiment" ? reviews : plagContent).trim()}
             className="w-full flex items-center justify-center gap-2 py-3 bg-gradient-to-r from-cyan-500 to-blue-500 hover:from-cyan-600 hover:to-blue-600 disabled:opacity-40 text-white rounded-xl font-medium transition-all">
             {loading ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
             {loading ? "Analyse en cours..." : "Analyser"}

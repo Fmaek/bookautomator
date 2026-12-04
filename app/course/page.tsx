@@ -75,7 +75,7 @@ export default function CoursePage() {
 
             <div className="p-4 bg-white/[0.02] border border-white/[0.06] rounded-xl">
               <p className="text-white/40 text-xs leading-relaxed">
-                L&apos;IA va créer: titre de formation, promesse de transformation, structure par modules, leçons vidéo, exercices pratiques, quiz de validation et recommandations de plateformes.
+                L&apos;IA va créer: titre de formation, promesse de transformation, structure par modules, leçons, exercices pratiques, quiz de validation et recommandations de plateformes.
               </p>
             </div>
 

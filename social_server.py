@@ -858,6 +858,25 @@ async def post_facebook_playwright(text: str, image_base64: Optional[str] = None
             return {"ok": False, "error": f"Erreur Facebook: {str(e)}"}
 
 # ── TikTok ────────────────────────────────────────────────────────────────────
+def _image_to_video(raw: bytes, seconds: int = 6) -> Optional[str]:
+    """Image fixe → MP4 H.264 de quelques secondes (None si ffmpeg absent ou échec)."""
+    if not HAS_VIDGEN:
+        return None
+    stem = COVERS_DIR / f"tiktok_{uuid.uuid4().hex}"
+    img_path, vid_path = stem.with_suffix(".img"), stem.with_suffix(".mp4")
+    img_path.write_bytes(raw)
+    try:
+        r = subprocess.run([
+            imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loop", "1", "-i", str(img_path),
+            "-t", str(seconds), "-r", "30", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(vid_path),
+        ], capture_output=True, timeout=120)
+        return str(vid_path) if r.returncode == 0 and vid_path.exists() else None
+    except Exception:
+        return None
+    finally:
+        img_path.unlink(missing_ok=True)
+
 async def post_tiktok_playwright(text: str, image_base64: Optional[str] = None) -> dict:
     """
     TikTok exige un fichier vidéo. Si image_base64 contient une vidéo (.webm/.mp4),
@@ -874,12 +893,15 @@ async def post_tiktok_playwright(text: str, image_base64: Optional[str] = None) 
     if image_base64:
         try:
             raw = base64.b64decode(image_base64.split(",")[-1])
-            ext = "webm" if image_base64.startswith("data:video/webm") else \
-                  "mp4"  if image_base64.startswith("data:video/mp4")  else "webm"
-            video_path = str(COVERS_DIR / f"tiktok_{uuid.uuid4().hex}.{ext}")
-            Path(video_path).write_bytes(raw)
-            tmp_created = True
-        except Exception:
+            if image_base64.startswith("data:image"):
+                video_path = _image_to_video(raw)  # TikTok n'accepte que des vidéos
+            else:
+                ext = "mp4" if image_base64.startswith("data:video/mp4") else "webm"
+                video_path = str(COVERS_DIR / f"tiktok_{uuid.uuid4().hex}.{ext}")
+                Path(video_path).write_bytes(raw)
+            tmp_created = video_path is not None
+        except Exception as e:
+            print(f"TikTok: préparation du média impossible: {type(e).__name__}")
             video_path = None
 
     async with async_playwright() as p:
@@ -1052,10 +1074,8 @@ async def post_now(req: PostRequest):
             c = get_credential("instagram")
             if HAS_INSTA and c.get("username") and c.get("password"):
                 results["instagram"] = post_instagram(text, c["username"], c["password"], img)
-            elif HAS_PLAYWRIGHT:
-                results["instagram"] = await post_tiktok_playwright(text, img)  # fallback
-            else:
-                results["instagram"] = {"ok": False, "error": "Non configuré"}
+            else:  # jamais publier ailleurs à la place d'Instagram
+                results["instagram"] = {"ok": False, "error": "Instagram non configuré (identifiants ou instagrapi manquants)"}
 
         elif p == "tiktok":
             if HAS_PLAYWRIGHT:
@@ -1114,19 +1134,42 @@ def delete_from_queue(item_id: str):
 def get_history():
     return [_public(i) for i in load_queue() if i.get("status") == "done"]
 
+def _is_due(item: dict, now: datetime) -> bool:
+    """Sans date : publiable à la main. Date illisible : jamais publiée automatiquement."""
+    s = item.get("scheduled_at")
+    if not s:
+        return True
+    try:
+        return datetime.fromisoformat(s) <= now
+    except ValueError:
+        return False
+
 @app.post("/api/book/post-next")
-async def post_next_in_queue():
+async def post_next_in_queue(item_id: Optional[str] = None):
     q = load_queue()
-    pending = [i for i in q if i["status"] == "pending"]
-    if not pending:
-        return {"ok": False, "message": "File vide"}
-    item = pending[0]
+    if item_id:
+        item = next((i for i in q if i["id"] == item_id and i["status"] == "pending"), None)
+        if not item:
+            return {"ok": False, "message": "Post introuvable ou déjà traité"}
+    else:
+        # La file est rangée du plus récent au plus ancien (insert(0)) : on prend le plus ancien dont l'heure est venue.
+        now = datetime.now()
+        item = next((i for i in reversed(q) if i["status"] == "pending" and _is_due(i, now)), None)
+        if not item:
+            return {"ok": False, "message": "Rien à publier maintenant (file vide ou posts programmés plus tard)"}
+    # Statut transitoire : le minuteur ne relance pas une publication en cours (plus de double post).
+    item["status"] = "posting"
+    save_queue(q)
     req = PostRequest(
         text=item["text"],
         platforms=item["platforms"],
         image_base64=item.get("image_base64"),
     )
-    result = await post_now(req)
+    try:
+        result = await post_now(req)
+    except Exception as e:
+        result = {"ok": False, "results": {}, "error": str(e)}
+    q = load_queue()  # relire : la file a pu changer pendant la publication
     for i2 in q:
         if i2["id"] == item["id"]:
             i2["status"] = "done" if result.get("ok") else "error"
@@ -1185,12 +1228,12 @@ def run_scheduler():
         try:
             q = load_queue()
             now = datetime.now()
-            for item in q:
-                if item["status"] == "pending" and item.get("scheduled_at"):
-                    sched = datetime.fromisoformat(item["scheduled_at"])
-                    if now >= sched:
-                        requests.post("http://localhost:8001/api/book/post-next")
-                        break
+            # Plus ancien d'abord ; seuls les posts programmés partent tout seuls.
+            for item in reversed(q):
+                if item["status"] == "pending" and item.get("scheduled_at") and _is_due(item, now):
+                    requests.post("http://localhost:8001/api/book/post-next",
+                                  params={"item_id": item["id"]}, timeout=600)
+                    break
         except Exception as e:
             print(f"Scheduler error: {e}")
 
@@ -1374,5 +1417,12 @@ if __name__ == "__main__":
     print("  📌 Ouvre http://localhost:3001 → Studio Social")
     print("═"*55 + "\n")
 
+    # Publication interrompue par un arrêt : on ne sait pas si elle est partie, on ne la relance pas.
+    _q = load_queue()
+    if any(i.get("status") == "posting" for i in _q):
+        for i in _q:
+            if i.get("status") == "posting":
+                i["status"], i["results"] = "error", {"_": {"ok": False, "error": "Interrompu par un arrêt du serveur : vérifie le réseau puis reprogramme"}}
+        save_queue(_q)
     threading.Thread(target=run_scheduler, daemon=True).start()
     uvicorn.run(app, host="127.0.0.1", port=8001)

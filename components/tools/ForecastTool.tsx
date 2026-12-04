@@ -57,8 +57,11 @@ export default function ForecastTool() {
 
       const data = await callWrite<Partial<Forecast> & { result?: string }>(body);
 
-      if (tool === "forecast" && data.scenarios) setForecast(data as Forecast);
-      else setTextResult(data.result || "");
+      if (tool === "forecast") {
+        if (data.scenarios?.[activeScenario]?.mensuel) setForecast(data as Forecast);
+        else setError("L'IA n'a pas renvoyé de scénarios lisibles, réessaie.");
+      } else if (data.result) setTextResult(data.result);
+      else setError("L'IA n'a rien renvoyé, réessaie.");
     } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };
@@ -175,7 +178,7 @@ export default function ForecastTool() {
                   {/* Bar chart */}
                   <div className="flex items-end gap-1.5 h-32">
                     {scenarioData.mensuel.slice(0, 12).map((val, i) => (
-                      <div key={i} className="flex-1 flex flex-col items-center gap-1">
+                      <div key={i} className="flex-1 h-full flex flex-col items-center justify-end gap-1">
                         <div className="w-full rounded-t-sm relative" style={{ height: `${Math.round((val / maxVal) * 100)}%`, minHeight: "4px" }}>
                           <div className={`absolute inset-0 rounded-t-sm bg-gradient-to-t ${SCENARIO_COLORS[activeScenario]}`} />
                         </div>

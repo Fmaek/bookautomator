@@ -10,6 +10,7 @@ import {
   Terminal
 } from "lucide-react";
 import { useBooks } from "@/lib/useBooks";
+import ChapterPoster from "./ChapterPoster";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type Platform = "instagram" | "tiktok" | "twitter" | "facebook";
@@ -887,7 +888,7 @@ export default function AutoPostPage() {
       if (msg.includes("ByteString") || msg.includes("greater than 255")) {
         setScriptError("TOKEN_CORRUPT");
       } else if (msg.includes("AbortError") || msg.includes("timeout")) {
-        setScriptError("Timeout (60s) — le modèle est peut-être surchargé, réessaie dans quelques secondes.");
+        setScriptError("Timeout (90s) — le modèle est peut-être surchargé, réessaie dans quelques secondes.");
       } else {
         setScriptError(msg);
       }
@@ -1059,6 +1060,11 @@ export default function AutoPostPage() {
                 </div>
               )}
             </div>
+
+            {book && (
+              <ChapterPoster book={book} server={SERVER} platforms={selectedPlatforms} includeCover={includeCover}
+                connected={!!connected} onResults={setPostResult} onQueued={loadQueue} />
+            )}
 
             {/* Text */}
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 space-y-2">
@@ -1423,8 +1429,9 @@ export default function AutoPostPage() {
                     <video src={videoBlobUrl} controls className="w-full rounded-xl bg-black" style={{ maxHeight: videoFormat === "portrait" ? "400px" : "auto" }} />
                     <div className="flex gap-2">
                       <button onClick={downloadVideo} className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 rounded-xl text-sm font-medium hover:bg-emerald-500/30 transition-colors"><Download size={14} /> Télécharger</button>
-                      <button onClick={() => { setPostText(videoCaption); setTab("compose"); }} className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-violet-500/20 border border-violet-500/30 text-violet-300 rounded-xl text-sm font-medium hover:bg-violet-500/30 transition-colors"><Send size={14} /> Poster</button>
+                      <button onClick={() => { setPostText(videoCaption); setTab("compose"); }} className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-violet-500/20 border border-violet-500/30 text-violet-300 rounded-xl text-sm font-medium hover:bg-violet-500/30 transition-colors"><Send size={14} /> Légende → Composer</button>
                     </div>
+                    <p className="text-white/30 text-xs">La vidéo n&apos;est pas envoyée par « Composer & Poster » (seule la couverture l&apos;est) : télécharge-la puis publie-la toi-même.</p>
                   </div>
                 )}
               </>
@@ -1541,17 +1548,16 @@ export default function AutoPostPage() {
                 )}
               </div>
               {accounts.pexels?.connected
-                ? <p className="text-emerald-400 text-xs mt-1">✓ Fonds cinématiques Pexels activés</p>
-                : <p className="text-white/30 text-xs mt-1">Sans Pexels : gradient animé (déjà beau). Avec : vraies vidéos cinématiques 🎬</p>
+                ? <p className="text-emerald-400 text-xs mt-1">✓ Clé enregistrée dans le serveur social</p>
+                : <p className="text-white/30 text-xs mt-1">Clé gardée pour le serveur social. Les vidéos de l&apos;onglet « Vidéos IA » ne l&apos;utilisent pas : leur fond vient de FLUX.1 (ou d&apos;un dégradé si FLUX échoue).</p>
               }
             </div>
             <div className="flex items-center gap-2 p-3 bg-purple-500/5 border border-purple-500/15 rounded-xl">
               <span className="text-lg">🎵</span>
               <div>
-                <p className="text-white text-xs font-semibold">MusicGen IA — Toujours actif</p>
-                <p className="text-white/40 text-xs">Musique cinématique générée automatiquement à chaque vidéo</p>
+                <p className="text-white text-xs font-semibold">MusicGen IA — automatique</p>
+                <p className="text-white/40 text-xs">Musique générée à chaque vidéo si HuggingFace répond ; sinon nappe sonore synthétique.</p>
               </div>
-              <span className="ml-auto text-emerald-400 text-xs font-bold">✓ ON</span>
             </div>
           </div>
 

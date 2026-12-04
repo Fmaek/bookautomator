@@ -15,6 +15,7 @@ export interface Book {
   chapters: { title: string; content: string; part?: string }[];
   genre?: string;
   frontMatter?: { title: string; content: string }[]; // préface, introduction, personnages…
+  bible?: string; // personnages, lieux, règles, termes : envoyée avec chaque chapitre (Studio), enrichie à chaque chapitre écrit
   tags?: string[];
   authorName?: string;
   language?: string;

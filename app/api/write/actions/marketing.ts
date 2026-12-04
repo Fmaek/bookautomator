@@ -64,6 +64,7 @@ Description: ${description}
 Tweet 1: accroche virale. Tweets 2-9: conseils/idées de valeur. Tweet 10: CTA.
 Numéroter 1/ 2/ etc. Ton: ${tone || "direct et percutant"}.`,
         tiktok: `Crée 5 scripts courts TikTok/Reels (30-45 secondes) pour le livre "${title}".
+Description: ${description}
 Chaque script: accroche choc (3 sec) + développement rapide + CTA final.
 Format: ACCROCHE: ... | CONTENU: ... | CTA: ...
 Ton: ${tone || "dynamique et authentique"}.`,
@@ -83,6 +84,33 @@ Sépare par ---`,
       return NextResponse.json({ posts: completion.choices[0].message.content || "" });
   },
 
+    // ── POST D'UN CHAPITRE (TikTok, Instagram, Facebook, X) ────────────────────
+  chapter_post: async ({ body, groq }) => {
+      const { bookTitle, category, chapterIndex, chapterTitle, content } = body;
+      if (typeof content !== "string" || !content.trim())
+        return NextResponse.json({ error: "Chapitre vide" }, { status: 400 });
+      const completion = await groq.chat.completions.create({
+        model: MODEL,
+        messages: [
+          { role: "system", content: "Tu écris des posts de réseaux sociaux qui donnent envie de lire un livre. En français. Pas de markdown." },
+          { role: "user", content: `Écris UN post pour présenter le chapitre ${Number(chapterIndex) + 1} « ${chapterTitle} » du livre « ${bookTitle} » (${category || "livre"}).
+
+Structure, 120 à 180 mots au total :
+1. Première ligne : une accroche de moins de 200 caractères (elle doit se suffire seule : sur X, seuls les 280 premiers caractères sont publiés).
+2. Un court extrait recopié MOT POUR MOT du chapitre, entre « », 1 à 3 phrases. N'invente aucune phrase.
+3. Une ligne qui donne envie de lire la suite (sans dévoiler la fin).
+4. 5 à 8 hashtags pertinents sur la dernière ligne.
+
+Chapitre :
+${content.slice(0, 4000)}` },
+        ],
+        temperature: 0.8, max_tokens: 900,
+      });
+      const text = cleanText(completion.choices[0].message.content || "").slice(0, 2200);
+      if (!text) return NextResponse.json({ error: "Réponse vide de l'IA" }, { status: 502 });
+      return NextResponse.json({ text });
+  },
+
     // ── EMAIL MARKETING ────────────────────────────────────────────────────────
   email: async ({ body, groq }) => {
       const { title, description, type, authorName } = body;
@@ -98,10 +126,10 @@ Email 3 (J+4): témoignage/résultat + offre
 Email 4 (J+6): lever une objection + garantie
 Email 5 (J+8): dernière chance + urgence
 Chaque email: OBJET: + CORPS: (200-300 mots). Sépare par ---`,
-        review: `Écris un email pour demander un avis/témoignage sur le livre "${title}" à un lecteur.
+        review: `Écris un email pour demander un avis/témoignage sur le livre "${title}" à un lecteur, signé par ${authorName || "l'auteur"}.
 Ton: chaleureux, non intrusif, reconnaissant. 150-200 mots.
 Format: OBJET: [objet] | [corps]`,
-        podcast: `Écris un email de pitch pour devenir invité dans un podcast en parlant du livre "${title}".
+        podcast: `Écris un email de pitch pour devenir invité dans un podcast en parlant du livre "${title}", signé par ${authorName || "l'auteur"}.
 Description: ${description}
 Ton: professionnel, confiant, valeur pour l'audience. 200-250 mots.
 Format: OBJET: [objet] | [corps]`,
@@ -197,7 +225,7 @@ PROMESSE: [ce que le livre va changer, 100 mots]
 CE QUE TU VAS APPRENDRE: [6-8 bullet points]
 POUR QUI: [profil idéal du lecteur, 80 mots]
 À PROPOS DE L'AUTEUR: [bio courte, 80 mots]
-TÉMOIGNAGES: [3 avis fictifs réalistes à remplacer]
+TÉMOIGNAGES: [3 emplacements « [Avis lecteur à coller ici] » — n'invente AUCUN avis ni nom de lecteur]
 PRIX + CTA: [argument de valeur + bouton d'achat]
 FAQ: [5 questions/réponses courtes]
 GARANTIE: [texte de garantie 30 jours]` },
@@ -292,7 +320,7 @@ PRÉ-HEADER: [texte de prévisualisation]
 
     // ── PROMO CALENDAR (30 days) ──────────────────────────────────────────────
   promo_calendar: async ({ body, groq }) => {
-      const { bookTitle, launchDate, authorName, platforms } = body;
+      const { bookTitle, launchDate, authorName, platforms, contentTypes } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
@@ -300,6 +328,7 @@ PRÉ-HEADER: [texte de prévisualisation]
           { role: "user", content: `Crée un calendrier de promotion 30 jours détaillé pour "${bookTitle}" de ${authorName || "l'auteur"}.
 Date de lancement: ${launchDate || "J+14"}
 Plateformes: ${platforms || "Instagram, Facebook, TikTok"}
+Types de contenu à varier (colonne TYPE): ${contentTypes || "Post image, Reel/Vidéo, Extrait livre, Newsletter, Offre spéciale"}
 
 Phases:
 - J-14 à J-1: Pré-lancement (teasing, extraits, behind-the-scenes)

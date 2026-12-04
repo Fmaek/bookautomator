@@ -19,6 +19,7 @@ const LANG_OPTIONS = [
 ];
 
 type Engine = "voicestudio" | "browser";
+const BUSY_RETRY_MS = 10_000;
 
 export default function AudiobookPage() {
   const books = useBooks();
@@ -142,6 +143,15 @@ export default function AudiobookPage() {
           body: JSON.stringify({ text: parts[i], voice: studioVoice, speed: rate, language: lang.split("-")[0] }),
           signal: controller.signal,
         });
+        if (res.status === 429) {
+          // VoiceStudio occupé (une synthèse à la fois, ex. file en arrière-plan) : on attend puis on refait ce morceau.
+          setStudioError("VoiceStudio est occupé (génération en arrière-plan ?) : nouvel essai dans 10 s…");
+          await new Promise(r => setTimeout(r, BUSY_RETRY_MS));
+          if (controller.signal.aborted) return;
+          i--;
+          continue;
+        }
+        setStudioError("");
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
           throw new Error(data.error || `HTTP ${res.status}`);
