@@ -48,9 +48,12 @@ export function useStudio() {
   const [dialogueInstruction, setDialogueInstruction] = useState("");
   const [dialogueLoading, setDialogueLoading] = useState(false);
   const [versionIdx, setVersionIdx] = useState<number | null>(null);
+  const [diffIdx, setDiffIdx] = useState<number | null>(null); // version de l'historique dont on montre l'avant / après
   const [versions, setVersions] = useState<ChapterVersion[]>([]);
   const autoCheckDone = useRef(false);
   const stopRef = useRef(false); // « Pause » : finit le chapitre en cours puis s'arrête
+  const abortRef = useRef<AbortController | null>(null); // « Arrêter maintenant » : coupe le chapitre en cours
+  const stopNow = () => { stopRef.current = true; setPausing(true); abortRef.current?.abort(); };
   const [pausing, setPausing] = useState(false);
   const [oneByOne, setOneByOne] = useState(false);
   const [checkEach, setCheckEach] = useState(true); // vérifier la cohérence de chaque chapitre dès qu'il est écrit
@@ -213,6 +216,7 @@ export function useStudio() {
       if (written >= limit || stopRef.current) break;
       updated[i] = { ...updated[i], status: "writing" };
       setChapters([...updated]);
+      let latestDraft = "";
       const storySoFar = updated.slice(0, i).map((c, j) => (c.status === "done" ? memoryOf(c, j) : "")).filter(Boolean).join("\n");
       const previousEnding = updated[i - 1]?.status === "done" ? updated[i - 1].content.slice(-1200) : "";
       try {
@@ -224,12 +228,14 @@ export function useStudio() {
         }
         // Le chapitre s'affiche pendant qu'il s'écrit (rafraîchi toutes les 150 ms au plus, pour rester fluide).
         let lastPaint = 0;
+        abortRef.current = new AbortController();
         const data = await streamWrite<{ content?: string }>(chPayload, draft => {
+          latestDraft = draft;
           const now = Date.now();
           if (now - lastPaint < DRAFT_PAINT_MS) return;
           lastPaint = now;
           setChapters(prev => prev.map((c, j) => (j === i ? { ...c, draft } : c)));
-        });
+        }, abortRef.current.signal);
         if (!data.content) throw new Error("Chapitre vide renvoyé par l'IA");
         let text: string = data.content;
         // Attaques de paragraphe répétées : une seule relance ciblée, on garde la version la moins répétitive.
@@ -267,6 +273,18 @@ export function useStudio() {
           setChecking(null);
         }
       } catch (e) {
+        // « Arrêter maintenant » : le texte déjà écrit est gardé ; « Continuer » pourra le compléter.
+        if (abortRef.current?.signal.aborted) {
+          failed++; // garde le message ci-dessous affiché après la boucle
+          const kept = latestDraft.trim();
+          updated[i] = kept ? { ...updated[i], content: kept, status: "done" } : { ...updated[i], content: "", status: "pending" };
+          setChapters([...updated]);
+          persist();
+          setWriteError(kept
+            ? `Chapitre ${i + 1} arrêté : ${kept.split(/\s+/).length} mots gardés. Le bouton « Continuer » de ce chapitre le complète.`
+            : `Chapitre ${i + 1} arrêté avant le premier mot : il reste à écrire.`);
+          break;
+        }
         // Chapitre laissé « à écrire » plutôt que marqué terminé avec un texte vide ; on s'arrête pour ne pas
         // enchaîner les échecs (quota épuisé) : le bouton « Écrire les chapitres restants » relance d'ici.
         failed++;
@@ -404,9 +422,12 @@ export function useStudio() {
           saveBook({ ...saved, chapters: saved.chapters.map((c, i) => i === idx ? { ...c, content: data.content } : c), updatedAt: new Date().toISOString() });
         } catch (e) { alert(e instanceof Error ? e.message : "Sauvegarde impossible."); }
       }
+      // Ce qui a changé : l'historique s'ouvre sur l'avant / après de la version remplacée.
+      if (currentBookId && previous) { openVersions(idx); setDiffIdx(0); }
       // Regenerate illustration too if enabled
       if (withImages || isColoring) {
         const chTitle = chapters[idx].title;
+        // eslint-disable-next-line react-hooks/purity -- appelé dans un gestionnaire d'événement, pas pendant le rendu
         fetchIllustration(chTitle, Math.floor(Math.random() * 99999), currentBookId, idx).then(url => {
           setChapters(prev => prev.map((c, i) => i === idx ? { ...c, imageUrl: url || undefined, generatingImage: false } : c));
         });
@@ -454,6 +475,7 @@ export function useStudio() {
     if (!currentBookId) return;
     setVersions(getChapterVersions(currentBookId, idx));
     setVersionIdx(idx);
+    setDiffIdx(null);
   };
 
   const restoreVersion = (v: ChapterVersion) => {
@@ -636,11 +658,14 @@ export function useStudio() {
     dialogueLoading,
     setDialogueLoading,
     versionIdx,
+    diffIdx,
+    setDiffIdx,
     setVersionIdx,
     versions,
     setVersions,
     autoCheckDone,
     stopRef,
+    stopNow,
     pausing,
     setPausing,
     oneByOne,

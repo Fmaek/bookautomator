@@ -5,7 +5,7 @@ import { readabilityScore, readabilityLabel } from "./shared";
 import type { Studio } from "./useStudio";
 
 export default function WriteView({ s }: { s: Studio }) {
-  const { checking, chapterIssues, openChapterIssues, router, title, chapters, setChapters, step, editingChapter, setEditingChapter, currentBookId, saved, regenIdx, generatingDesc, wordTarget, continueIdx, setContinueIdx, continueInstruction, setContinueInstruction, continueLoading, setDialogueIdx, setDialogueParagraph, setDialogueInstruction, consistencyLoading, stopRef, pausing, setPausing, writeError, duplicatesLoading, booktokLoading, newsletterIdx, newsletterLoading, isPoem, isKids, isColoring, fetchIllustration, writeChapters, saveCurrentBook, updateChapterContent, regenerateChapter, continueChapter, openVersions, checkConsistency, checkDuplicates, generateBooktok, generateNewsletter, generateDescription } = s;
+  const { checking, chapterIssues, openChapterIssues, router, title, chapters, setChapters, step, editingChapter, setEditingChapter, currentBookId, saved, regenIdx, generatingDesc, wordTarget, continueIdx, setContinueIdx, continueInstruction, setContinueInstruction, continueLoading, setDialogueIdx, setDialogueParagraph, setDialogueInstruction, consistencyLoading, stopRef, stopNow, pausing, setPausing, writeError, duplicatesLoading, booktokLoading, newsletterIdx, newsletterLoading, isPoem, isKids, isColoring, fetchIllustration, writeChapters, saveCurrentBook, updateChapterContent, regenerateChapter, continueChapter, openVersions, checkConsistency, checkDuplicates, generateBooktok, generateNewsletter, generateDescription } = s;
   return (
     <>
           {(step === "write" || step === "done") && (
@@ -19,6 +19,12 @@ export default function WriteView({ s }: { s: Studio }) {
                   <button onClick={() => { stopRef.current = true; setPausing(true); }} disabled={pausing}
                     className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm bg-white/5 hover:bg-white/10 border border-white/10 text-white/70 disabled:opacity-50">
                     {pausing ? <><Loader2 size={14} className="animate-spin" /> Pause après ce chapitre…</> : "Pause"}
+                  </button>
+                )}
+                {step === "write" && (
+                  <button onClick={stopNow} title="Coupe le chapitre en cours et garde ce qui est déjà écrit"
+                    className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-200">
+                    Arrêter maintenant
                   </button>
                 )}
                 {step === "done" && (

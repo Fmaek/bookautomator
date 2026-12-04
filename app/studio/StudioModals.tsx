@@ -3,10 +3,11 @@
 import { Copy, Loader2, CheckCircle, Sparkles, Undo2 } from "lucide-react";
 import RichText from "@/components/RichText";
 import { Modal } from "./shared";
+import { paragraphDiff } from "@/lib/paragraphEdits";
 import type { Studio } from "./useStudio";
 
 export default function StudioModals({ s }: { s: Studio }) {
-  const { fixProgress, appliedFixes, undoFix, chapters, dialogueIdx, setDialogueIdx, dialogueParagraph, setDialogueParagraph, dialogueInstruction, setDialogueInstruction, dialogueLoading, versionIdx, setVersionIdx, versions, consistencyResult, setConsistencyResult, consistencyLoading, showConsistency, setShowConsistency, consistencyIssues, selectedFixes, setSelectedFixes, applyingFixes, fixReport, duplicatesResult, setDuplicatesResult, duplicatesLoading, showDuplicates, setShowDuplicates, booktokContent, setBooktokContent, booktokLoading, showBooktok, setShowBooktok, newsletterIdx, setNewsletterIdx, newsletterContent, setNewsletterContent, newsletterLoading, runDialogue, restoreVersion, applySelectedFixes } = s;
+  const { fixProgress, appliedFixes, undoFix, chapters, dialogueIdx, setDialogueIdx, dialogueParagraph, setDialogueParagraph, dialogueInstruction, setDialogueInstruction, dialogueLoading, versionIdx, setVersionIdx, versions, diffIdx, setDiffIdx, consistencyResult, setConsistencyResult, consistencyLoading, showConsistency, setShowConsistency, consistencyIssues, selectedFixes, setSelectedFixes, applyingFixes, fixReport, duplicatesResult, setDuplicatesResult, duplicatesLoading, showDuplicates, setShowDuplicates, booktokContent, setBooktokContent, booktokLoading, showBooktok, setShowBooktok, newsletterIdx, setNewsletterIdx, newsletterContent, setNewsletterContent, newsletterLoading, runDialogue, restoreVersion, applySelectedFixes } = s;
   return (
     <>
       {/* Dialogue IA modal */}
@@ -59,6 +60,26 @@ export default function StudioModals({ s }: { s: Studio }) {
                     </button>
                   </div>
                   <p className="text-white/50 text-xs font-serif line-clamp-3">{v.content.substring(0, 300)}...</p>
+                  <button onClick={() => setDiffIdx(diffIdx === i ? null : i)} aria-expanded={diffIdx === i}
+                    className="mt-2 text-xs text-purple-300 hover:text-purple-200">
+                    {diffIdx === i ? "Masquer les changements" : "Voir les changements avec le texte actuel"}
+                  </button>
+                  {diffIdx === i && (() => {
+                    const changes = paragraphDiff(v.content, chapters[versionIdx]?.content || "");
+                    return changes.length === 0
+                      ? <p className="mt-2 text-white/40 text-xs">Identique au texte actuel.</p>
+                      : (
+                        <div className="mt-2 space-y-2" aria-label="Avant / après">
+                          <p className="text-white/40 text-xs">{changes.length} paragraphe{changes.length > 1 ? "s" : ""} différent{changes.length > 1 ? "s" : ""} — en rouge cette version, en vert le texte actuel</p>
+                          {changes.map((c, k) => (
+                            <div key={k} className="grid gap-1 text-xs leading-relaxed">
+                              {c.before !== null && <p className="px-2 py-1 rounded bg-red-500/10 text-red-200/80 line-through decoration-red-300/40">{c.before}</p>}
+                              {c.after !== null && <p className="px-2 py-1 rounded bg-emerald-500/10 text-emerald-100/90">{c.after}</p>}
+                            </div>
+                          ))}
+                        </div>
+                      );
+                  })()}
                 </div>
               ))}
             </div>

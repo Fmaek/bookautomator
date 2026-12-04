@@ -61,11 +61,16 @@ function errorReply(err: unknown): { error: string; status: number } {
  */
 function streamAction(handler: ActionHandler, body: Record<string, unknown>, groq: ReturnType<typeof createLlm>): Response {
   const encoder = new TextEncoder();
+  let cancelled = false; // le navigateur a coupé (bouton « Arrêter ») : on arrête de générer pour ne pas gaspiller le quota
   const stream = new ReadableStream<Uint8Array>({
+    cancel() { cancelled = true; },
     async start(controller) {
       const send = (line: object) => { try { controller.enqueue(encoder.encode(`${JSON.stringify(line)}\n`)); } catch { /* lecteur parti */ } };
       const live: typeof groq = {
-        chat: { completions: { create: params => { send({ reset: true }); return groq.chat.completions.create(params, t => send({ t })); } } },
+        chat: { completions: { create: params => {
+          send({ reset: true });
+          return groq.chat.completions.create(params, t => { if (cancelled) throw new Error("Génération arrêtée"); send({ t }); });
+        } } },
       };
       try {
         const res = await handler({ body, groq: live });

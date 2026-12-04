@@ -23,15 +23,17 @@ export async function callWrite<T = Record<string, unknown>>(payload: Record<str
  * Comme callWrite, mais le texte arrive au fil de l'eau : `onDraft` reçoit le brouillon cumulé à chaque morceau
  * (remis à zéro si l'IA relance un essai). Renvoie la réponse finale habituelle.
  */
-export async function streamWrite<T = Record<string, unknown>>(payload: Record<string, unknown>, onDraft: (draft: string) => void): Promise<T> {
+export async function streamWrite<T = Record<string, unknown>>(payload: Record<string, unknown>, onDraft: (draft: string) => void, signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {
     res = await fetch("/api/write", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...payload, stream: true }),
+      signal,
     });
-  } catch {
+  } catch (e) {
+    if (signal?.aborted) throw e; // arrêt demandé : l'appelant garde le brouillon
     throw new Error("Impossible de joindre le serveur de l'app. Est-elle bien lancée ?");
   }
   if (!res.ok || !res.body) {
