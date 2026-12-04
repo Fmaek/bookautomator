@@ -194,7 +194,8 @@ Regles:
           },
         ],
         temperature: 0.45,
-        max_tokens: 3500, response_format: { type: "json_object" },
+        // ~120 jetons par chapitre dans "arcs" + le reste : à 3500 fixes, le JSON d'un long livre était coupé (422).
+        max_tokens: Math.max(3500, 1500 + (chapters as unknown[]).length * 120), response_format: { type: "json_object" },
       });
       const raw = completion.choices[0].message.content?.trim() || "{}";
       try {
@@ -220,8 +221,20 @@ JSON:
         ],
         temperature: 0.4, max_tokens: 1200, response_format: { type: "json_object" },
       });
-      const raw = completion.choices[0].message.content?.trim() || "{}";
-      return safeJson(raw);
+      // La page Études lit `result` (texte) : on met en forme le JSON au lieu de le renvoyer brut (avant : « rien renvoyé »).
+      try {
+        const p = JSON.parse(extractJson(completion.choices[0].message.content || "{}"));
+        const list = (v: unknown) => (Array.isArray(v) ? v : []).map(x => `- ${String(x)}`).join("\n");
+        const result = [
+          ["CE QUE LES LECTEURS AIMENT", list(p.positifs)], ["CE QU'ILS REPROCHENT", list(p.negatifs)],
+          ["CE QU'ILS ATTENDENT", list(p.attentes)], ["MOTS-CLÉS", list(p.mots_cles)],
+          ["PROFIL DU LECTEUR", p.profil ? String(p.profil) : ""], ["SCORE", p.score != null ? `${p.score}/10` : ""],
+          ["RECOMMANDATION", p.recommandation ? String(p.recommandation) : ""],
+        ].filter(([, v]) => v).map(([k, v]) => `${k}:\n${v}`).join("\n\n");
+        return NextResponse.json({ ...p, result: cleanText(result) });
+      } catch {
+        return NextResponse.json({ error: "Réponse de l'IA illisible, réessaie." }, { status: 502 });
+      }
   },
 
     // ── READING AGE CALIBRATOR ────────────────────────────────────────────────

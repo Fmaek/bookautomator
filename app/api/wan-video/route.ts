@@ -57,10 +57,14 @@ function getImagePrompt(theme: string, videoType: string): string {
 
 // ── Image de fond : FLUX.1-schnell (Space Hugging Face, sans filigrane) ─────────
 export async function POST(req: NextRequest) {
-  const body = await req.json() as { theme?: string; videoType?: string; customPrompt?: string; width?: number; height?: number };
-  const prompt = body.customPrompt || getImagePrompt(body.theme || "dark", body.videoType || "teaser");
-  const width  = body.width  || 768;
-  const height = body.height || 1344; // portrait 9:16 par défaut
+  const body = await req.json().catch(() => null) as { theme?: unknown; videoType?: unknown; customPrompt?: unknown; width?: unknown; height?: unknown } | null;
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "Corps JSON invalide" }, { status: 400 });
+  const prompt = (typeof body.customPrompt === "string" && body.customPrompt.trim())
+    || getImagePrompt(typeof body.theme === "string" ? body.theme : "dark", typeof body.videoType === "string" ? body.videoType : "teaser");
+  // Dimensions venues du client : un nombre positif, sinon le défaut (NaN casserait le calcul des côtés).
+  const dim = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : fallback);
+  const width  = dim(body.width, 768);
+  const height = dim(body.height, 1344); // portrait 9:16 par défaut
   try {
     const { image, type } = await generateImage(prompt, width, height, undefined, req.signal);
     return NextResponse.json({ imageBase64: image.toString("base64"), contentType: type, model: "FLUX.1-schnell", width, height });

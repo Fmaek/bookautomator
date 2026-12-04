@@ -230,7 +230,8 @@ export function useReadAloud(voices: SpeechSynthesisVoice[]) {
   }, []);
   const resume = useCallback(() => {
     paused.current = false;
-    if (audio.current) { if (audio.current.src) audio.current.play().catch(() => {}); } else window.speechSynthesis.resume();
+    // Morceau précédent déjà fini (le suivant se prépare encore) : ne pas le rejouer, play() en cours le lancera.
+    if (audio.current) { if (audio.current.src && !audio.current.ended) audio.current.play().catch(() => {}); } else window.speechSynthesis.resume();
     setStatus("playing");
   }, []);
   /** Vitesse VoiceStudio modifiable en pleine lecture (sans resynthèse). */

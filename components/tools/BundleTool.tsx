@@ -51,6 +51,7 @@ export default function BundleTool() {
   const exportBundle = async () => {
     if (selectedBooks.length === 0) return;
     setGeneratingEpub(true);
+    setError("");
     try {
       // Merge all books into a single virtual book
       const allChapters = selectedBooks.flatMap((b, bi) => [
@@ -75,7 +76,7 @@ export default function BundleTool() {
       downloadEpub(blob, bundleBook.title);
       setGenerated(true);
       setTimeout(() => setGenerated(false), 3000);
-    } catch (e) { console.error(e); }
+    } catch (e) { setError(`Export EPUB impossible : ${errorMessage(e)}`); }
     setGeneratingEpub(false);
   };
 

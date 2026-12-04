@@ -161,7 +161,9 @@ export default function StudioModals({ s }: { s: Studio }) {
                       </li>
                     ))}
                   </ul>
-                  <button onClick={applySelectedFixes} disabled={applyingFixes || selectedFixes.length === 0}
+                  {/* Pendant l'écriture, la boucle réécrit chapitres et sauvegarde : la correction serait écrasée. */}
+                  <button onClick={applySelectedFixes} disabled={applyingFixes || selectedFixes.length === 0 || s.step === "write"}
+                    title={s.step === "write" ? "Disponible quand l'écriture est finie ou en pause" : undefined}
                     className="flex items-center gap-2 px-4 py-2 bg-violet-500 hover:bg-violet-600 disabled:opacity-40 text-white rounded-xl text-sm font-medium transition-colors">
                     {applyingFixes ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle size={14} />}
                     {applyingFixes ? `Correction en cours… ${fixProgress}` : `Appliquer la sélection (${selectedFixes.length})`}

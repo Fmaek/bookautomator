@@ -6,7 +6,12 @@ import { Lock } from "lucide-react";
 // N'accepte qu'un chemin interne, pour ne pas servir de redirection ouverte.
 function safeNext(): string {
   const next = new URLSearchParams(window.location.search).get("next") || "/";
-  return next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/";
+  if (!next.startsWith("/")) return "/";
+  // Résolu comme le ferait le navigateur (« /\t/site.com », « /\\site.com »… deviennent un autre domaine) : même origine seulement.
+  try {
+    const url = new URL(next, window.location.origin);
+    return url.origin === window.location.origin ? url.pathname + url.search + url.hash : "/";
+  } catch { return "/"; }
 }
 
 export default function LoginPage() {

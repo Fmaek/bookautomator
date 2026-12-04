@@ -58,7 +58,9 @@ export default function BookPrintPage({ params }: { params: Promise<{ id: string
       });
       const data = await res.json();
       if (!res.ok || !Array.isArray(data.pieces) || !data.pieces.length) throw new Error(data.error || `HTTP ${res.status}`);
-      const updated: Book = { ...book, frontMatter: [...(book.frontMatter || []), ...data.pieces], updatedAt: new Date().toISOString() };
+      // Relu après l'appel IA : le livre a pu être modifié entre-temps (liseuse, Studio), on n'écrase pas ces changements.
+      const current = getBook(book.id) ?? book;
+      const updated: Book = { ...current, frontMatter: [...(current.frontMatter || []), ...data.pieces], updatedAt: new Date().toISOString() };
       saveBook(updated);
       setBook(updated);
     } catch (e) {

@@ -18,7 +18,10 @@ export async function readAll(): Promise<Record<string, string>> {
   for (const name of names) {
     if (!name.endsWith(".json") || name.endsWith(".prev.json")) continue;
     const key = name.slice(0, -".json".length);
-    if (isStoreKey(key)) out[key] = await fs.readFile(path.join(ROOT, name), "utf8");
+    if (!isStoreKey(key)) continue;
+    try { out[key] = await fs.readFile(path.join(ROOT, name), "utf8"); } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; // supprimée entre readdir et la lecture : elle n'existe plus
+    }
   }
   return out;
 }

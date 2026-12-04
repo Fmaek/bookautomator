@@ -179,7 +179,7 @@ export default function ReadAloudBar({ reader, voices, paragraphs, lang, book, c
         className="flex items-center gap-1.5 px-3 py-1.5 bg-white/5 hover:bg-white/10 disabled:opacity-30 text-white/60 rounded-lg">
         <Square size={11} /> Stop
       </button>
-      {reader.status === "idle" && resumePos && resumePos.para > 0 && (resumePos.chapter === chapterIdx ? resumePos.para < paragraphs.length : !!onJumpToChapter) && (
+      {reader.status === "idle" && resumePos && (resumePos.chapter === chapterIdx ? resumePos.para > 0 && resumePos.para < paragraphs.length : !!onJumpToChapter) && (
         <button onClick={() => {
           if (resumePos.chapter === chapterIdx) start(resumePos.para);
           else { resumeAt.current = resumePos.para; onJumpToChapter!(resumePos.chapter); }

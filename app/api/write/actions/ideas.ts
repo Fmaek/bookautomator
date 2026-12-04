@@ -384,8 +384,9 @@ Reponds UNIQUEMENT avec ce JSON (3 objets complets):
       try {
         const jsonStr = extractJson(raw);
         const parsed = JSON.parse(jsonStr);
-        const avatars = Array.isArray(parsed) ? parsed : [parsed];
-        if (avatars.length === 0 || !avatars[0].prenom) throw new Error("invalid");
+        // Le modèle enveloppe parfois le tableau ({"personas":[…]}) : on prend le premier tableau trouvé.
+        const avatars = Array.isArray(parsed) ? parsed : (Object.values(parsed ?? {}).find(Array.isArray) as unknown[] | undefined) ?? [parsed];
+        if (avatars.length === 0 || !(avatars[0] as { prenom?: unknown })?.prenom) throw new Error("invalid");
         return NextResponse.json({ avatars });
       } catch {
         return NextResponse.json({ _error: "parse_failed", raw: raw.substring(0, 300) }, { status: 422 });

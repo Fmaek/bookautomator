@@ -250,11 +250,13 @@ RÉPONDS UNIQUEMENT EN JSON VALIDE.`
 export async function POST(req: NextRequest) {
   const hfToken = process.env.HF_TOKEN || "";
 
-  const body = await req.json() as {
+  const body = await req.json().catch(() => null) as {
     type: string; bookTitle: string; category?: string; description?: string;
     targetAudience?: string; themes?: string; price?: number;
     chapters?: { title: string; content?: string }[];
-  };
+  } | null;
+  if (!body || typeof body !== "object" || (body.chapters !== undefined && !Array.isArray(body.chapters)))
+    return NextResponse.json({ error: "Corps JSON invalide" }, { status: 400 });
 
   const ctx = buildBookContext(body);
   const triggers = getTriggers(body.category || "");

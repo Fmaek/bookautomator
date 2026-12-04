@@ -40,6 +40,7 @@ function PodcastInner() {
     load();
     window.speechSynthesis.onvoiceschanged = load;
     return () => {
+      window.speechSynthesis.onvoiceschanged = null;
       window.speechSynthesis.cancel();
       if (intervalRef.current) clearInterval(intervalRef.current);
     };

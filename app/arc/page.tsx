@@ -222,6 +222,7 @@ export default function ArcPage() {
         chapters: book.chapters.map(c => ({ title: c.title, content: c.content })),
       });
       if (data.arcs) setResult(data);
+      else setError("L'IA n'a pas renvoyé de courbe, réessaie.");
     } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };
@@ -247,7 +248,8 @@ export default function ArcPage() {
         });
         if (!data.changed) { failed.push(`ch. ${chapter} (aucun changement proposé)`); continue; }
         saveChapterVersion(book.id, idx, ch.content, "Avant recommandation de dynamisme");
-        saveBook({ ...current, chapters: current.chapters.map((c, i) => i === idx ? { ...c, content: data.content } : c), updatedAt: new Date().toISOString() });
+        const latest = getBook(book.id) ?? current; // relu après l'appel : ne pas écraser ce qui a changé entre-temps
+        saveBook({ ...latest, chapters: latest.chapters.map((c, i) => i === idx ? { ...c, content: data.content } : c), updatedAt: new Date().toISOString() });
         done.push(`ch. ${chapter}`);
         setAppliedRecs(prev => [...new Set([...prev, ...recIdx])]);
       } catch (e) { failed.push(`ch. ${chapter} (${errorMessage(e)})`); }

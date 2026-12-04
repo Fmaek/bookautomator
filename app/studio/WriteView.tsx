@@ -50,6 +50,11 @@ export default function WriteView({ s }: { s: Studio }) {
                 </div>
               )}
 
+              {/* Arrêt sur le dernier chapitre (texte gardé) : plus rien « à écrire », le message reste visible. */}
+              {step === "done" && writeError && !chapters.some(c => c.status === "pending") && (
+                <p className="mb-4 text-amber-200 text-xs">{writeError}</p>
+              )}
+
               {/* Progress bar */}
               <div className="w-full bg-white/5 rounded-full h-2 mb-3">
                 <div className="bg-gradient-to-r from-purple-500 to-pink-500 h-2 rounded-full transition-all duration-500"
@@ -101,7 +106,8 @@ export default function WriteView({ s }: { s: Studio }) {
                           <AlertTriangle size={11} /> {chapterIssues[i + 1].length} à revoir
                         </button>
                       )}
-                      {ch.status === "done" && (
+                      {/* Pendant l'écriture, la boucle réécrit la liste des chapitres : une modification ici serait perdue. */}
+                      {ch.status === "done" && step !== "write" && (
                         <div className="flex items-center gap-1">
                           <button onClick={e => { e.stopPropagation(); const id = saveCurrentBook(); if (id) router.push(`/podcast?bookId=${id}&chapter=${i}`); }}
                             className="p-1 hover:bg-white/10 rounded-lg transition-colors" title="Podcast de ce chapitre (ouvre le Podcast Studio)">
@@ -162,7 +168,7 @@ export default function WriteView({ s }: { s: Studio }) {
                             {(() => { const rs = readabilityScore(ch.content); const rl = readabilityLabel(rs); return <span className={rl.color}>{rl.label}</span>; })()}
                           </div>
                         </div>
-                        <textarea value={ch.content} onChange={e => updateChapterContent(i, e.target.value)} rows={14}
+                        <textarea value={ch.content} onChange={e => updateChapterContent(i, e.target.value)} rows={14} readOnly={step === "write"}
                           className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white/90 text-sm focus:outline-none focus:border-purple-500/50 resize-none leading-relaxed font-serif" />
                         <div className="flex justify-end gap-2 mt-2">
                           <button onClick={() => setEditingChapter(null)} className="px-3 py-1.5 bg-white/5 hover:bg-white/10 text-white/60 rounded-lg text-xs transition-colors">Fermer</button>

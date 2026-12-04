@@ -44,6 +44,7 @@ export default function AudiobookPage() {
   const [gen, setGen] = useState({ running: false, done: 0, total: 0 });
   const blobsRef = useRef<Blob[]>([]);
   const abortRef = useRef<AbortController | null>(null);
+  const clipUrlsRef = useRef<string[]>([]); // URLs des morceaux, libérées au changement et en quittant la page
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   // ── Voix off en arrière-plan (file serveur, survit au rechargement) ──
@@ -75,7 +76,7 @@ export default function AudiobookPage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- lecture initiale après montage (localStorage, URL ou serveur local, absents au rendu serveur)
     loadStudioVoices();
     loadJobs();
-    return () => { abortRef.current?.abort(); };
+    return () => { abortRef.current?.abort(); clipUrlsRef.current.forEach(url => URL.revokeObjectURL(url)); };
   }, []);
 
   // Suivi des tâches : toutes les 5 s tant qu'une tâche est en file ou en cours.
@@ -113,7 +114,8 @@ export default function AudiobookPage() {
   const resetStudio = () => {
     abortRef.current?.abort();
     abortRef.current = null;
-    clips.forEach(url => URL.revokeObjectURL(url));
+    clipUrlsRef.current.forEach(url => URL.revokeObjectURL(url));
+    clipUrlsRef.current = [];
     blobsRef.current = [];
     setClips([]);
     setPlayIdx(0);
@@ -146,7 +148,9 @@ export default function AudiobookPage() {
         }
         const blob = await res.blob();
         blobsRef.current.push(blob);
-        setClips(prev => [...prev, URL.createObjectURL(blob)]);
+        const url = URL.createObjectURL(blob);
+        clipUrlsRef.current.push(url);
+        setClips(prev => [...prev, url]);
         setGen(g => ({ ...g, done: i + 1 }));
       } catch (e) {
         if (controller.signal.aborted) return;

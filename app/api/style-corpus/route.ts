@@ -86,10 +86,14 @@ async function loadArchive(id: string): Promise<Loaded> {
   if (!txt) return { error: "Aucune version texte pour ce livre", status: 404 };
   const res = await fetch(`https://archive.org/download/${id}/${encodeURIComponent(txt.name)}`, { signal: AbortSignal.timeout(30_000) });
   if (!res.ok) return { error: `Téléchargement impossible (HTTP ${res.status})`, status: 502 };
+  // La taille annoncée dans les métadonnées peut manquer : on borne aussi ce qui arrive vraiment.
+  if (Number(res.headers.get("content-length") || 0) > MAX_BYTES) return { error: "Texte trop volumineux", status: 413 };
+  const buf = await res.arrayBuffer();
+  if (buf.byteLength > MAX_BYTES) return { error: "Texte trop volumineux", status: 413 };
   const asText = (v: unknown) => (Array.isArray(v) ? v.join(", ") : String(v || ""));
   const title = asText(m.title) || id;
   const author = asText(m.creator) || "Auteur inconnu";
-  return { title, author, text: await res.text(), source: `${title} (${author}), Internet Archive ${id}` };
+  return { title, author, text: new TextDecoder().decode(buf), source: `${title} (${author}), Internet Archive ${id}` };
 }
 
 const WIKISOURCE_LANGS = new Set(["fr", "en"]);

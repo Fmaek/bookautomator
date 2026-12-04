@@ -21,6 +21,27 @@ export function applyParagraphEdits(content: string, edits: ParagraphEdit[]): { 
   return { content: next.filter((p): p is string => p !== null).join("\n\n"), changed };
 }
 
+/**
+ * Découpe un texte en morceaux d'au plus `size` caractères, en paragraphes entiers quand c'est possible
+ * (un paragraphe plus long que `size` est coupé à un espace). Rien n'est perdu : joindre les morceaux redonne tout le texte.
+ */
+export function chunkParagraphs(content: string, size: number): string[] {
+  const chunks: string[] = [];
+  let current = "";
+  for (let para of splitChapter(content)) {
+    while (para.length > size) {
+      const cut = para.lastIndexOf(" ", size) > 0 ? para.lastIndexOf(" ", size) : size;
+      if (current) { chunks.push(current); current = ""; }
+      chunks.push(para.slice(0, cut).trim());
+      para = para.slice(cut).trim();
+    }
+    if (current && current.length + 2 + para.length > size) { chunks.push(current); current = ""; }
+    current = current ? `${current}\n\n${para}` : para;
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
 export interface ParagraphChange { before: string | null; after: string | null } // null = paragraphe ajouté / supprimé
 
 /**

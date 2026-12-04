@@ -89,8 +89,9 @@ export function saveAllBooks(books: Book[]): void {
 }
 
 export function deleteBook(id: string): void {
-  const book = getBooks().find(b => b.id === id);
-  writeBooks(getBooks().filter(b => b.id !== id));
+  const books = readBooksForWrite(); // bibliothèque illisible : on n'écrase pas tout avec une liste vide
+  const book = books.find(b => b.id === id);
+  writeBooks(books.filter(b => b.id !== id));
   // Son historique de chapitres et ses instantanés partent avec lui (sinon ils restent orphelins dans data/store).
   for (let i = 0; i < (book?.chapters.length ?? 0); i++) storeRemove(versionsKey(id, i));
   storeRemove(`${SNAPSHOTS_KEY}_${id}`);

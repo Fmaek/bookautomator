@@ -33,8 +33,9 @@ export async function GET(req: NextRequest) {
   const headers: Record<string, string> = { "Content-Type": "video/mp4", "Content-Length": String(size), "Accept-Ranges": "bytes", "Cache-Control": "no-store" };
   const range = /bytes=(\d*)-(\d*)/.exec(req.headers.get("range") || "");
   if (range) {
-    const start = range[1] ? Number(range[1]) : 0;
-    const end = range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+    // « bytes=-N » : les N derniers octets (et non les N premiers).
+    const start = range[1] ? Number(range[1]) : range[2] ? Math.max(0, size - Number(range[2])) : 0;
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
     if (start >= size || start > end) return new NextResponse(null, { status: 416, headers: { "Content-Range": `bytes */${size}` } });
     return new NextResponse(fileStream(file, { start, end }),
       { status: 206, headers: { ...headers, "Content-Length": String(end - start + 1), "Content-Range": `bytes ${start}-${end}/${size}` } });

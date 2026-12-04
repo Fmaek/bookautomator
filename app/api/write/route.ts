@@ -25,7 +25,9 @@ export async function POST(req: NextRequest) {
   if (!apiKey) return NextResponse.json({ error: "GROQ_API_KEY manquant" }, { status: 503 });
   const groq = createLlm(apiKey);
 
-  const body = await req.json();
+  // Corps absent ou non JSON : 400 lisible plutôt qu'une erreur 500 non rattrapée.
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "Requête invalide." }, { status: 400 });
   const { action } = body;
 
   // hasOwn : « toString », « __proto__ »… restent des actions inconnues, comme avant.
@@ -49,7 +51,8 @@ function errorReply(err: unknown): { error: string; status: number } {
     return { error: `Quota de l'IA atteint pour le moment${wait ? ` : réessaie dans ${wait}` : ", réessaie dans une minute"}.`, status: 429 };
   }
   // Champ attendu absent (ex. `undefined.substring`) : message utile plutôt qu'une erreur technique.
-  if (err instanceof TypeError)
+  // (« fetch failed » est aussi un TypeError : c'est une panne réseau, pas un champ manquant.)
+  if (err instanceof TypeError && !/fetch failed/i.test(err.message))
     return { error: "Il manque des informations pour cette action : vérifie les champs du formulaire (livre choisi, texte saisi…).", status: 400 };
   return { error: err instanceof Error ? err.message : "Erreur interne", status: 500 };
 }

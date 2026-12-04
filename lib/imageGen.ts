@@ -1,7 +1,7 @@
 // Côté serveur : images générées par FLUX.1-schnell (Space Hugging Face gratuit, sans filigrane).
 // Remplace Pollinations, qui ajoute un logo et refuse désormais les appels anonymes (HTTP 402).
 // Avec HF_TOKEN (.env.local), le Space compte sur le quota GPU gratuit du compte (quelques secondes par image).
-import { parseEvents } from "./hfVoice";
+import { parseEvents, within } from "./hfVoice";
 
 const SPACE = "https://black-forest-labs-flux-1-schnell.hf.space";
 const STEPS = 4; // FLUX schnell : 4 étapes suffisent
@@ -22,12 +22,12 @@ export async function generateImage(prompt: string, width: number, height: numbe
     try {
       const call = await fetch(`${SPACE}/gradio_api/call/infer`, {
         method: "POST", headers: { "Content-Type": "application/json", ...headers() },
-        body: JSON.stringify({ data }), signal: signal ?? AbortSignal.timeout(30_000),
+        body: JSON.stringify({ data }), signal: within(30_000, signal),
       });
       if (!call.ok) throw new Error(`HTTP ${call.status}`);
       const { event_id } = await call.json() as { event_id: string };
-      const result = await fetch(`${SPACE}/gradio_api/call/infer/${event_id}`, { headers: headers(), signal: signal ?? AbortSignal.timeout(180_000) });
-      const file = await fetch(parseEvents(await result.text()), { headers: headers(), signal: signal ?? AbortSignal.timeout(60_000) });
+      const result = await fetch(`${SPACE}/gradio_api/call/infer/${event_id}`, { headers: headers(), signal: within(180_000, signal) });
+      const file = await fetch(parseEvents(await result.text()), { headers: headers(), signal: within(60_000, signal) });
       const image = Buffer.from(await file.arrayBuffer());
       if (!file.ok || image.length < 2000) throw new Error("image vide");
       return { image, type: file.headers.get("content-type")?.startsWith("image/") ? file.headers.get("content-type")! : "image/webp" };

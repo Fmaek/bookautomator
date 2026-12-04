@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   CheckSquare, CheckCircle, Circle, AlertCircle, ChevronRight, Sparkles,
   Loader2, BookOpen, XCircle, Wrench, ArrowRight, ChevronDown, ChevronUp
@@ -79,6 +79,7 @@ export default function ChecklistPage() {
   const [info, setInfo] = useState<Record<QcAsk, string>>({ authorName: "", price: "", isbn: "" });
   const [fillMsg, setFillMsg] = useState("");
   const [filling, setFilling] = useState(false);
+  const checkRun = useRef(0); // seule la dernière vérification lancée met à jour l'affichage (changement de livre rapide)
 
 
   const book = books.find(b => b.id === selectedId);
@@ -112,11 +113,13 @@ export default function ChecklistPage() {
 
   const runChecklistAi = async (target: Book | undefined = book) => {
     if (!target) return;
+    const run = ++checkRun.current;
     setLoadingChecklist(true);
     setError("");
     setAiMode(true);
     // Points vérifiables sans IA : affichés tout de suite.
     const local = localChecks(target, await coverSize(target.coverDataUrl));
+    if (run !== checkRun.current) return;
     setAiResults(local);
     try {
       const data = await callWrite<{ results?: AiResult[] }>({
@@ -127,14 +130,14 @@ export default function ChecklistPage() {
         items: INITIAL_CHECKLIST.filter(i => !LOCAL_CHECK_IDS.includes(i.id)).map(i => ({ id: i.id, label: i.label, desc: i.desc })),
       });
       const all = [...local, ...(data.results ?? []).filter(r => !LOCAL_CHECK_IDS.includes(r.id))];
-      setAiResults(all);
+      if (run === checkRun.current) setAiResults(all);
       const passed = new Set(all.filter(r => r.pass).map(r => r.id));
       // Progression enregistrée sur le livre le plus récent (le remplissage vient peut-être de le modifier).
       const fresh = getBook(target.id) ?? target;
       const status = INITIAL_CHECKLIST.every(i => !i.critical || passed.has(i.id)) && fresh.status === "brouillon" ? "prêt" : fresh.status;
       saveBook({ ...fresh, checklistPct: Math.round((passed.size / INITIAL_CHECKLIST.length) * 100), status, updatedAt: new Date().toISOString() });
-    } catch (e) { setError(errorMessage(e)); }
-    setLoadingChecklist(false);
+    } catch (e) { if (run === checkRun.current) setError(errorMessage(e)); }
+    if (run === checkRun.current) setLoadingChecklist(false);
   };
 
   const chooseBook = (id: string) => {
@@ -155,12 +158,19 @@ export default function ChecklistPage() {
     setFillMsg("");
     const done: string[] = [], failed: string[] = [];
     let b: Book = { ...start };
-    const save = () => { b = { ...b, updatedAt: new Date().toISOString() }; saveBook(b); };
+    // Les appels à l'IA durent : chaque sauvegarde repart du livre le plus récent et n'y applique que nos changements.
+    const patch: Partial<Book> = {};
+    const chapterEdits = new Map<number, string>();
+    const save = () => {
+      const latest = getBook(start.id) ?? b;
+      b = { ...latest, ...patch, chapters: latest.chapters.map((c, i) => chapterEdits.has(i) ? { ...c, content: chapterEdits.get(i)! } : c), updatedAt: new Date().toISOString() };
+      saveBook(b);
+    };
     // 1. Ce que l'auteur a saisi
     const price = Number(info.price.replace(",", "."));
-    if (info.authorName.trim() && info.authorName.trim() !== b.authorName) { b.authorName = info.authorName.trim(); done.push("nom d'auteur"); }
-    if (info.price.trim() && Number.isFinite(price) && price > 0 && price !== b.price) { b.price = price; done.push("prix"); }
-    if (info.isbn.trim() && info.isbn.trim() !== b.isbn) { b.isbn = info.isbn.trim(); done.push("ISBN"); }
+    if (info.authorName.trim() && info.authorName.trim() !== b.authorName) { patch.authorName = b.authorName = info.authorName.trim(); done.push("nom d'auteur"); }
+    if (info.price.trim() && Number.isFinite(price) && price > 0 && price !== b.price) { patch.price = b.price = price; done.push("prix"); }
+    if (info.isbn.trim() && info.isbn.trim() !== b.isbn) { patch.isbn = b.isbn = info.isbn.trim(); done.push("ISBN"); }
     save();
     // 2. Description, mots-clés, catégories KDP
     const blurbWords = (b.description || "").split(/\s+/).filter(Boolean).length;
@@ -171,15 +181,15 @@ export default function ChecklistPage() {
           action: "quality_fill", title: b.title, category: b.category,
           chaptersPreview: b.chapters.slice(0, 4).map(c => `${c.title}\n${c.content.slice(0, 1200)}`).join("\n\n"),
         });
-        if (blurbWords < 80) { b.description = m.description; done.push("description de vente"); }
-        if ((b.tags?.length ?? 0) < 3 && m.keywords.length) { b.tags = [...new Set([...(b.tags || []), ...m.keywords])].slice(0, 7); done.push("mots-clés"); }
-        if (!b.kdpCategories?.length && m.categories.length) { b.kdpCategories = m.categories; done.push("catégories KDP"); }
+        if (blurbWords < 80) { patch.description = b.description = m.description; done.push("description de vente"); }
+        if ((b.tags?.length ?? 0) < 3 && m.keywords.length) { patch.tags = b.tags = [...new Set([...(b.tags || []), ...m.keywords])].slice(0, 7); done.push("mots-clés"); }
+        if (!b.kdpCategories?.length && m.categories.length) { patch.kdpCategories = b.kdpCategories = m.categories; done.push("catégories KDP"); }
         save();
       } catch (e) { failed.push(`métadonnées (${errorMessage(e)})`); }
     }
     // 3. Page de copyright (il faut le nom d'auteur)
     if (!(b.frontMatter || []).some(f => /copyright|droits|©/i.test(`${f.title} ${f.content}`))) {
-      if (b.authorName?.trim()) { b.frontMatter = [copyrightPage(b.authorName.trim()), ...(b.frontMatter || [])]; save(); done.push("page de copyright"); }
+      if (b.authorName?.trim()) { patch.frontMatter = b.frontMatter = [copyrightPage(b.authorName.trim()), ...(b.frontMatter || [])]; save(); done.push("page de copyright"); }
       else failed.push("page de copyright (nom d'auteur manquant)");
     }
     // 4. Contenu signalé par l'analyse IA : introduction, conclusion, orthographe
@@ -197,7 +207,7 @@ export default function ChecklistPage() {
         const r = await callWrite<{ content: string; changed: boolean }>({ action: "apply_fixes", mode: job.style ? "style" : undefined, bookTitle: b.title, chapterTitle: ch.title, content: ch.content, fixes: job.fixes });
         if (!r.changed) continue;
         saveChapterVersion(b.id, job.idx, ch.content, `Avant contrôle qualité (${job.label})`);
-        b = { ...b, chapters: b.chapters.map((c, i) => i === job.idx ? { ...c, content: r.content } : c) };
+        chapterEdits.set(job.idx, r.content);
         save();
         done.push(job.label);
       } catch (e) { failed.push(`${job.label} (${errorMessage(e)})`); }
@@ -223,6 +233,7 @@ export default function ChecklistPage() {
         chaptersContent: getBookContent(book),
       });
       if (data.elements) setGenreResult(data);
+      else setError("L'IA n'a pas renvoyé d'analyse du genre, réessaie.");
     } catch (e) { setError(errorMessage(e)); }
     setLoadingGenre(false);
   };

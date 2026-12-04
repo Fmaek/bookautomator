@@ -30,7 +30,7 @@ export default function BrandKitPage() {
   useEffect(() => {
     const stored = localStorage.getItem("bookautomator_brandkit");
     // eslint-disable-next-line react-hooks/set-state-in-effect -- lecture initiale après montage (localStorage, URL ou serveur local, absents au rendu serveur)
-    if (stored) { try { setKit(JSON.parse(stored)); } catch { } }
+    if (stored) { try { setKit({ ...DEFAULT_KIT, ...JSON.parse(stored) }); } catch { } }
   }, []);
 
   const save = () => {

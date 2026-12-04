@@ -6,6 +6,8 @@ import { defineConfig } from "@playwright/test";
 export default defineConfig({
   testDir: "e2e",
   timeout: 90_000,
+  expect: { timeout: 15_000 }, // en mode dev, recharger une page + relire /api/store dépasse parfois 5 s
+
   workers: 1, // un seul navigateur : les tests partagent la bibliothèque du PC
   reporter: "list",
   // Hors du projet : en mode dev, un fichier écrit dans le projet relance la compilation et recharge la page en boucle.

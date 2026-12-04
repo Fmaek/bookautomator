@@ -20,7 +20,7 @@ export default function PersonaPage() {
   const generate = async () => {
     if (!niche) return;
     setLoading(true);
-    setResult(""); setPreviewImg("");
+    setResult(""); if (previewImg) URL.revokeObjectURL(previewImg); setPreviewImg("");
     setError("");
     try {
       const data = await callWrite<{ persona?: string }>({ action: "persona_create", realName, niche, style, values });
@@ -33,10 +33,13 @@ export default function PersonaPage() {
     const descMatch = result.match(/DESCRIPTION PHOTO[:\s]+([^\n]+(?:\n[^\n]+)*?)(?=\n\d+\.|$)/i);
     const desc = descMatch?.[1]?.trim() || `Professional author headshot, ${style}, confident, neutral background`;
     setGeneratingImg(true);
+    setError("");
     try {
       const res = await fetch(`/api/generate-cover?portrait=1&prompt=${encodeURIComponent(`Portrait photo of an author, ${desc}`)}`);
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `Erreur ${res.status}`);
-      setPreviewImg(URL.createObjectURL(await res.blob()));
+      const url = URL.createObjectURL(await res.blob());
+      if (previewImg) URL.revokeObjectURL(previewImg);
+      setPreviewImg(url);
     } catch (e) { setError(errorMessage(e)); }
     setGeneratingImg(false);
   };

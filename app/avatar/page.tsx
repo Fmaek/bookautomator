@@ -88,8 +88,8 @@ export default function AvatarPage() {
         targetDescription: targetDesc,
         chapters: book.chapters?.map(c => ({ title: c.title, content: c.content })) || [],
       });
-      if (data._error) { setError("Génération échouée — réessaie."); return; }
-      setAvatars(data.avatars || []);
+      if (data._error || !data.avatars?.length) setError("Génération échouée — réessaie.");
+      else setAvatars(data.avatars);
     } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };

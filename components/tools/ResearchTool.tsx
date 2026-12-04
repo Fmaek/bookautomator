@@ -40,8 +40,11 @@ export default function ResearchTool() {
       if (tab === "sentiment") body = { action: "sentiment_map", reviews, bookTitle: reviewBookTitle };
       if (tab === "plagiarism") body = { action: "plagiarism_check", bookTitle: plagTitle, content: plagContent };
 
-      const data = await callWrite<{ result?: string }>(body);
-      const text = data.result || "L'IA n'a rien renvoyé, réessaie.";
+      const data = await callWrite<Record<string, unknown>>(body);
+      // sentiment_map renvoie un objet JSON (positifs, negatifs…) et non { result } : on le met en texte.
+      const fields = Object.entries(data).filter(([, v]) => v != null && v !== "")
+        .map(([k, v]) => `${k.replace(/_/g, " ").toUpperCase()} : ${Array.isArray(v) ? v.join(" · ") : String(v)}`).join("\n\n");
+      const text = (typeof data.result === "string" ? data.result : fields) || "L'IA n'a rien renvoyé, réessaie.";
       setResult(prev => ({ ...prev, [tab]: text }));
     } catch (e) { setError(errorMessage(e)); }
     setLoading(false);

@@ -4,6 +4,7 @@ import { Fingerprint, Sparkles, Loader2, Copy, CheckCircle, BookOpen, Save, Tras
 import { getSavedStyles, saveStyle, deleteStyle, type SavedStyle } from "@/lib/styles";
 import RichText from "@/components/RichText";
 import { useBooks } from "@/lib/useBooks";
+import { callWrite, errorMessage } from "@/lib/api";
 
 export default function ToneClonerPage() {
   const books = useBooks();
@@ -13,6 +14,7 @@ export default function ToneClonerPage() {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState("");
   const [copied, setCopied] = useState(false);
+  const [error, setError] = useState("");
 
   // Style saving
   const [savedStyles, setSavedStyles] = useState<SavedStyle[]>([]);
@@ -42,23 +44,19 @@ export default function ToneClonerPage() {
     if (!sampleText.trim()) return;
     setLoading(true);
     setResult("");
+    setError("");
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "tone_clone",
-          sampleText,
-          bookTitle: book?.title || "",
-          instruction,
-        }),
+      const data = await callWrite<{ result?: string }>({
+        action: "tone_clone",
+        sampleText,
+        bookTitle: book?.title || "",
+        instruction,
       });
-      const data = await res.json();
       setResult(data.result || "");
       // Auto-suggest name
       if (!styleName && book?.title) setStyleName(`Style — ${book.title}`);
       else if (!styleName) setStyleName(`Mon style ${new Date().toLocaleDateString("fr-FR")}`);
-    } catch { }
+    } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };
 
@@ -237,6 +235,7 @@ export default function ToneClonerPage() {
               {loading ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
               {loading ? "Clonage du style..." : "Cloner et générer"}
             </button>
+            {error && <p className="text-red-300 text-sm">{error}</p>}
           </div>
         </div>
 

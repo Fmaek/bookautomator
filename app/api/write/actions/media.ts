@@ -2,7 +2,10 @@
 import { NextResponse } from "next/server";
 import { LIGHT_MODEL, MODEL } from "@/lib/llm";
 import { type ActionHandler, cleanText, extractJson } from "../shared";
+import { chunkParagraphs } from "@/lib/paragraphEdits";
 import { CAMERAS, groupPassages, MAX_ANIMATE_SCENES, MAX_CHAPTER_CHARS, segmentChapter, type Camera } from "@/lib/animation";
+
+const TRANSLATE_CHUNK = 4000; // caractères par appel : la traduction tient dans max_tokens
 
 export const mediaActions: Record<string, ActionHandler> = {
     // ── LIVRE ANIMÉ : storyboard d'un chapitre (tout le texte lu, une image d'ambiance par scène) ──
@@ -120,18 +123,24 @@ Règle: écris EXACTEMENT ce que l'animateur dit, naturellement. Commence par un
     // ── AUTO-TRANSLATOR ───────────────────────────────────────────────────────
   translate_book: async ({ body, groq }) => {
       const { content, targetLanguage, bookTitle, chapterTitle } = body;
-      const completion = await groq.chat.completions.create({
-        model: MODEL,
-        messages: [
-          { role: "system", content: `Tu es traducteur littéraire professionnel. Tu traduis en ${targetLanguage} de façon naturelle et idiomatique.` },
-          { role: "user", content: `Traduis "${chapterTitle || ""}" du livre "${bookTitle || ""}" en ${targetLanguage}.
+      // Avant : seuls les 4 000 premiers caractères étaient traduits, le reste du chapitre disparaissait.
+      // Le chapitre est découpé en morceaux de paragraphes entiers, traduits l'un après l'autre.
+      const translated: string[] = [];
+      for (const part of chunkParagraphs(content as string, TRANSLATE_CHUNK)) {
+        const completion = await groq.chat.completions.create({
+          model: MODEL,
+          messages: [
+            { role: "system", content: `Tu es traducteur littéraire professionnel. Tu traduis en ${targetLanguage} de façon naturelle et idiomatique.` },
+            { role: "user", content: `Traduis ce passage de "${chapterTitle || ""}" du livre "${bookTitle || ""}" en ${targetLanguage}.
 Traduction naturelle, adapte les références culturelles.
 ORIGINAL:
-${(content as string).substring(0, 4000)}
+${part}
 Retourne UNIQUEMENT la traduction.` },
-        ],
-        temperature: 0.6, max_tokens: 3000,
-      });
-      return NextResponse.json({ translation: cleanText(completion.choices[0].message.content || "") });
+          ],
+          temperature: 0.6, max_tokens: 3000,
+        });
+        translated.push(cleanText(completion.choices[0].message.content || ""));
+      }
+      return NextResponse.json({ translation: translated.filter(Boolean).join("\n\n") });
   },
 };

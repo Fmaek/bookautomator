@@ -271,7 +271,8 @@ export async function assembleBookFilm(bookId: string, format: AnimateJob["forma
   const work = path.join(path.dirname(out), `${path.basename(out, ".mp4")}-parts`);
   await fs.mkdir(work, { recursive: true });
   const controller = new AbortController();
-  const lines = jobs.map(j => `file '${finalVideo(j.id).replace(/\\/g, "/")}'`);
+  // Une apostrophe dans le chemin (ex. C:\Users\O'Brien) casserait la liste : échappement de la syntaxe concat de ffmpeg.
+  const lines = jobs.map(j => `file '${finalVideo(j.id).replace(/\\/g, "/").replace(/'/g, "'\\''")}'`);
   await fs.writeFile(path.join(work, "list.txt"), lines.join("\n"), "utf8");
   const tmp = `${out}.part.mp4`;
   await ffmpeg(["-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy", "-movflags", "+faststart", tmp], work, controller.signal);

@@ -119,7 +119,8 @@ RÈGLES ABSOLUES:
 
 
       const isPoem = category?.includes("Poési");
-      const isKids = category?.includes("enfant");
+      // « Développement enfants » est un livre pour parents (non-fiction), pas une histoire pour enfants.
+      const isKids = category?.includes("enfant") && !category.includes("veloppement");
       const isColoring = category?.includes("coloriage");
       const isRiddle = category?.includes("nigme");
 
@@ -373,7 +374,7 @@ Aucun astérisque (*gras* ou **titre**). Aucun dièse (# ou ##). Aucun tiret de 
           ],
           temperature: 0.88, max_tokens: CHAPTER_MAX_TOKENS,
         });
-        return NextResponse.json({ content: cleanText(subStyleCompletion.choices[0].message.content || "") });
+        return NextResponse.json({ content: completeText(subStyleCompletion) });
       }
 
       const stylePrompts: Record<string, string> = {
@@ -450,7 +451,7 @@ Prose fluide, paragraphes de 3-5 lignes, rythme naturel. Longueur adaptée au co
           { role: "system", content: SYSTEM_AUTHOR },
           { role: "user", content: chapterPrompt },
         ],
-        temperature: 0.88, max_tokens: 2048,
+        temperature: 0.88, max_tokens: CHAPTER_MAX_TOKENS,
       });
       return NextResponse.json({ content: completeText(completion) });
   },

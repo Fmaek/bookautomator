@@ -82,11 +82,12 @@ function httpsPost(
 }
 
 export async function POST(req: NextRequest) {
-  const body = await req.json() as { videoType: string; theme: string; duration: number };
+  const body = await req.json().catch(() => null) as { videoType?: unknown; theme?: unknown; duration?: unknown } | null;
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "Corps JSON invalide" }, { status: 400 });
   const hfToken = process.env.HF_TOKEN || "";
 
-  const prompt = getPrompt(body.videoType, body.theme);
-  const maxTokens = Math.min(512, Math.max(256, Math.round((body.duration || 20) * 50)));
+  const prompt = getPrompt(String(body.videoType ?? ""), String(body.theme ?? ""));
+  const maxTokens = Math.min(512, Math.max(256, Math.round((Number(body.duration) || 20) * 50)));
   const reqBody = JSON.stringify({ inputs: prompt, parameters: { max_new_tokens: maxTokens } });
 
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -112,7 +113,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: `MusicGen ${res.status}` }, { status: res.status });
       }
 
-      return new NextResponse(res.body.buffer as ArrayBuffer, {
+      // Pas `res.body.buffer` : un petit Buffer partage le pool de Node, on renverrait aussi des octets étrangers.
+      return new NextResponse(new Uint8Array(res.body), {
         headers: {
           "Content-Type": "audio/flac",
           "Content-Length": String(res.body.byteLength),

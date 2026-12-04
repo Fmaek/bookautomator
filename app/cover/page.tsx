@@ -356,6 +356,9 @@ export default function CoverPage() {
     setAiLoading(true);
     setAiReady(false);
     setAiError("");
+    // Images précédentes libérées (sinon chaque génération garde son image en mémoire).
+    if (aiUrl) URL.revokeObjectURL(aiUrl);
+    abVariants.forEach(v => URL.revokeObjectURL(v.blob));
     setAiUrl("");
     setAbVariants([]);
     try {
@@ -372,6 +375,7 @@ export default function CoverPage() {
   const generateVariants = async () => {
     if (!aiPrompt && !title) return;
     setAbLoading(true);
+    abVariants.forEach(v => URL.revokeObjectURL(v.blob));
     setAbVariants([]);
     const seeds = [
       Math.floor(Math.random() * 99999),
@@ -399,6 +403,8 @@ export default function CoverPage() {
     setAiLoading(true);
     setAiReady(false);
     setAiError("");
+    abVariants.forEach(v => { if (v.blob !== blobUrl) URL.revokeObjectURL(v.blob); });
+    if (aiUrl && aiUrl !== blobUrl) URL.revokeObjectURL(aiUrl);
     setAbVariants([]);
     drawBlobOnCanvas(blobUrl);
   };
@@ -418,7 +424,7 @@ export default function CoverPage() {
         ctx.drawImage(qrImg, W - size - padding, padding + padding, size, size);
       };
       qrImg.src = qrDataUrl;
-    } catch (e) { console.error(e); }
+    } catch (e) { setAiError(`QR code impossible : ${e instanceof Error ? e.message : "erreur"}`); }
     setShowQr(false);
   };
 

@@ -114,7 +114,7 @@ export default function MarketingTexts() {
   const generateSocial = () => call("social", { platform, tone });
   const generateEmail  = () => call("email", { type: emailType });
   const generateContent = () => {
-    if (contentTool === "bio") return call("bio", { expertise: book?.category || "" });
+    if (contentTool === "bio") return call("bio", { expertise: book?.category || "", books: book?.title || "" });
     if (contentTool === "seo") return call("seo", {});
     if (contentTool === "quotes") return call("quotes", { content: book?.chapters?.map(c => c.content).join("\n\n") || "" });
     if (contentTool === "niche") return call("niche", { niche: nicheInput || book?.title || "" });

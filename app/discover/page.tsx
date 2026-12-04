@@ -44,7 +44,7 @@ export default function DiscoverPage() {
   };
 
   const search = async () => {
-    if (!query.trim()) return;
+    if (!query.trim() || loading) return; // Entrée pendant une recherche : pas de double requête
     setLoading(true);
     setBooks([]);
     setError("");

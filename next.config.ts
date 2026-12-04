@@ -15,6 +15,8 @@ const MERGED: [string, string][] = [
 const nextConfig: NextConfig = {
   // Rendu des livres animés : Remotion lance son propre empaqueteur et un navigateur, à charger tels quels par Node.
   serverExternalPackages: ["@remotion/bundler", "@remotion/renderer"],
+  // proxy.ts couvre /api/store : au-delà de 10 Mo (défaut), Next coupe le corps et la sauvegarde d'une grosse bibliothèque échoue.
+  experimental: { proxyClientMaxBodySize: "64mb" },
   async redirects() {
     return MERGED.map(([source, destination]) => ({ source, destination, permanent: false }));
   },

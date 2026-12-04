@@ -446,9 +446,10 @@ export function useStudio() {
     try {
       const data = await callWrite<Record<string, string | undefined>>({ action: "continue", bookTitle: title, chapterTitle: chapters[idx].title, existingContent: chapters[idx].content, instruction: continueInstruction, style: writingStyle, language });
       if (data.continuation) {
-        const updated = chapters[idx].content + "\n\n" + data.continuation;
-        updateChapterContent(idx, updated);
+        const continuation = data.continuation;
+        // Ajout au texte actuel (pas à celui d'avant l'appel) : ce qui a été tapé pendant la génération est gardé.
         if (currentBookId) saveChapterVersion(currentBookId, idx, chapters[idx].content, "Avant continuation");
+        setChapters(prev => prev.map((c, i) => i === idx ? { ...c, content: c.content + "\n\n" + continuation } : c));
       }
     } catch (e) { alert(`Continuation impossible : ${errorMessage(e)}`); }
     setContinueLoading(false);

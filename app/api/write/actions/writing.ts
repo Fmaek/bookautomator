@@ -63,14 +63,15 @@ export const writingActions: Record<string, ActionHandler> = {
 - Si aucun plot twist n'est spécifié, crée un retournement narratif INATTENDU et PROFONDÉMENT ancré dans les thèmes et personnages — quelque chose que le lecteur n'aurait jamais anticipé mais qui paraît évident a posteriori. Le twist doit changer la lecture de tout ce qui précède.
 - Indique dans la bible à quels chapitres tu as placé chaque plot twist et pourquoi ce choix\n- Titres de chapitres évocateurs, cinématographiques, jamais "Chapitre 1"\n- La bible doit inclure pour chaque personnage: nom complet, âge, physique, psychologie, secret, arc narratif\n- Réponds UNIQUEMENT avec ce JSON valide:\n{\n  "chapters": ["Titre ch.1", "Titre ch.2", ...],\n  "beats": ["Ch.1 — ce qui s'y passe concrètement en 2-3 phrases (scène, enjeu, révélation, fin du chapitre)", ...],\n  ${partsJson}\n  "bible": "BIBLE DES PERSONNAGES:\n\n[contenu complet]\n\nSTRUCTURE NARRATIVE:\n[résumé acte par acte]"\n}` },
           ],
-          temperature: 0.85, max_tokens: 6000, response_format: { type: "json_object" },
+          temperature: 0.85, max_tokens: Math.max(6000, 3000 + chapterTarget * 160), response_format: { type: "json_object" },
         });
         const novelText = novelCompletion.choices[0].message.content?.trim() || "{}";
         const novelJsonStr = extractJson(novelText);
         try {
           return NextResponse.json(JSON.parse(novelJsonStr));
         } catch {
-          return NextResponse.json({ chapters: ["Prologue", "L'éveil", "Les ombres", "Premier sang", "Le retournement", "Nuit profonde", "Alliances brisées", "La vérité surgit", "Effondrement", "Rédemption", "L'ultime choix", "Épilogue"], bible: "" });
+          // Avant : un plan générique de 12 chapitres sans rapport avec le livre était renvoyé comme s'il avait réussi.
+          return NextResponse.json({ error: "Plan illisible renvoyé par l'IA, réessaie." }, { status: 502 });
         }
       }
 
@@ -118,14 +119,19 @@ Réponds UNIQUEMENT avec ce JSON (autant de beats que de chapitres): {"chapters"
     // ── IMPROVE ───────────────────────────────────────────────────────────────
   improve: async ({ body, groq }) => {
       const { text } = body;
+      if (typeof text !== "string" || !text.trim()) return NextResponse.json({ error: "Aucun texte à améliorer." }, { status: 400 });
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
           { role: "system", content: "Tu es un éditeur littéraire professionnel. Améliore le texte: fluidité, impact, vocabulaire, rythme. Garde le sens et la longueur approximative. Supprime tous les astérisques, tirets de liste et marqueurs markdown. Retourne UNIQUEMENT le texte amélioré en prose continue." },
           { role: "user", content: text },
         ],
-        temperature: 0.6, max_tokens: 4096,
+        // Longueur de sortie ≈ longueur d'entrée (~1 jeton pour 3 caractères en français) : un long texte n'est plus coupé.
+        temperature: 0.6, max_tokens: Math.min(6000, Math.max(4096, Math.ceil(text.length / 2.5))),
       });
+      // Sortie coupée par la limite : la renvoyer remplacerait le texte de l'auteur par une version amputée.
+      if (completion.choices[0].finish_reason === "length")
+        return NextResponse.json({ error: "Texte trop long pour être amélioré en une fois : améliore-le par morceaux." }, { status: 422 });
       return NextResponse.json({ improved: completion.choices[0].message.content || text });
   },
 
@@ -143,7 +149,7 @@ Instruction: ${instruction || "Continue naturellement dans le même style et ton
 Style: ${style || "Motivant"}
 
 Texte existant (continue directement après):
-${existingContent}
+${String(existingContent || "").slice(-6000)}
 
 Écris 200 à 400 mots supplémentaires qui s'enchaînent parfaitement. Aucun astérisque, aucun tiret, prose continue.` },
         ],
@@ -217,7 +223,7 @@ ${wanted.map((k: string) => `- ${k} : ${GUIDES[k].guide}`).join("\n")}
 Texte simple, sans markdown, paragraphes séparés par une ligne vide.
 JSON : {"pieces": [{"kind": "${wanted[0]}", "content": "…"}]}` },
         ],
-        temperature: 0.6, max_tokens: 1800, response_format: { type: "json_object" },
+        temperature: 0.6, max_tokens: 1000 + wanted.length * 1400, response_format: { type: "json_object" }, // ~500 mots en JSON par page
       });
       try {
         const parsed = JSON.parse(extractJson(completion.choices[0].message.content || "{}"));
@@ -327,7 +333,8 @@ JSON : {"edits":[{"p": 3, "text": "nouveau texte complet du paragraphe 3"}]}  �
         // Le modèle renvoie parfois une liste vide : un second essai plus insistant suffit en général.
         if (!result.changed) result = applyParagraphEdits(original, await ask(true));
         return NextResponse.json({ content: result.content, changed: result.changed });
-      } catch {
+      } catch (err) {
+        if (!(err instanceof SyntaxError)) throw err; // quota atteint, réseau… : message réel via errorReply
         return NextResponse.json({ error: "Réponse illisible renvoyée par l'IA, réessaie." }, { status: 502 });
       }
   },

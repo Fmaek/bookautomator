@@ -41,7 +41,8 @@ export default function ForecastTool() {
     const since = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
     const recent = (book.salesData || []).filter(e => e.date >= since).reduce((s, e) => s + e.units, 0);
     setCurrentSales(String(recent));
-  }, [book]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- seulement au changement de livre : une sauvegarde ailleurs n'efface pas le prix saisi
+  }, [book?.id]);
 
   const run = async () => {
     if (!book) return;

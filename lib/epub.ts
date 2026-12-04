@@ -178,5 +178,5 @@ export function downloadEpub(blob: Blob, filename: string) {
   a.href = url;
   a.download = filename.endsWith(".epub") ? filename : `${filename}.epub`;
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000); // révoquer tout de suite peut annuler le téléchargement (Firefox, Safari)
 }

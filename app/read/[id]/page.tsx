@@ -203,7 +203,7 @@ export default function ReadPage({ params }: { params: Promise<{ id: string }> }
       const images = await getBookIllustrations(book.id, book.chapters.length);
       const blob = await generateEpub(book, watermark || undefined, images);
       downloadEpub(blob, book.title);
-    } catch (e) { console.error(e); }
+    } catch (e) { setNotice(`Export EPUB impossible : ${e instanceof Error ? e.message : "erreur inconnue"}`); }
     setEpubLoading(false);
     setShowWatermark(false);
   };

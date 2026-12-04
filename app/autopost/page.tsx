@@ -774,7 +774,8 @@ export default function AutoPostPage() {
     setLoadingQueue(true);
     try {
       const res = await fetch(`${SERVER}/api/book/queue?status=all`);
-      setQueue(await res.json() as QueueItem[]);
+      const data = await res.json();
+      if (Array.isArray(data)) setQueue(data as QueueItem[]); // réponse d'erreur : la liste reste telle quelle au lieu de planter le rendu
     } catch { /* ignore */ }
     setLoadingQueue(false);
   }, [connected]);
@@ -827,9 +828,10 @@ export default function AutoPostPage() {
           scheduled_at: scheduleAt || null,
         };
         if (includeCover && book?.coverDataUrl) body.image_base64 = book.coverDataUrl;
-        await fetch(`${SERVER}/api/book/queue`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        const res = await fetch(`${SERVER}/api/book/queue`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `HTTP ${res.status}`);
         await loadQueue(); setPostText(""); setScheduleAt("");
-      } catch (e) { console.error(e); }
+      } catch (e) { setPostResult({ _error: { ok: false, error: `Ajout à la file impossible : ${e instanceof Error ? e.message : String(e)}` } }); }
     }
   };
 
@@ -839,13 +841,13 @@ export default function AutoPostPage() {
   };
 
   const deleteFromQueue = async (id: string) => {
-    try { await fetch(`${SERVER}/api/book/queue/${id}`, { method: "DELETE" }); setQueue(q => q.filter(x => x.id !== id)); }
+    try { const res = await fetch(`${SERVER}/api/book/queue/${id}`, { method: "DELETE" }); if (res.ok) setQueue(q => q.filter(x => x.id !== id)); }
     catch { /* ignore */ }
   };
 
   // ── Video ─────────────────────────────────────────────────────────────────────
   const generateScript = async () => {
-    setGenerating(true); setScript(null); setVideoBlobUrl(null); setScriptError(null); setActiveVariant(0);
+    setGenerating(true); setScript(null); if (videoBlobUrl) URL.revokeObjectURL(videoBlobUrl); setVideoBlobUrl(null); setScriptError(null); setActiveVariant(0);
     // Livre optionnel — fallback sur un sujet universel si aucun livre sélectionné
     const bookTitle   = book?.title      || "L'Art de Réussir sa Vie";
     const bookCat     = book?.category   || "Développement Personnel";
@@ -933,18 +935,19 @@ export default function AutoPostPage() {
     const total = slides.reduce((s, sl) => s + sl.duration, 0);
     let elapsed = 0;
     const t = setInterval(() => { elapsed += 0.4; setRenderProgress(Math.min(90, Math.round(elapsed / total * 100))); }, 400);
-    const blob = await renderVideoToBlob(
-      slides, fmt, thm, book?.coverDataUrl, videoType, 30,
-      book?.category, book?.title, (stage) => setRenderStage(stage),
-      visualStyle
-    );
-    clearInterval(t);
-    return URL.createObjectURL(blob);
+    try {
+      const blob = await renderVideoToBlob(
+        slides, fmt, thm, book?.coverDataUrl, videoType, 30,
+        book?.category, book?.title, (stage) => setRenderStage(stage),
+        visualStyle
+      );
+      return URL.createObjectURL(blob);
+    } finally { clearInterval(t); } // aussi en cas d'échec du rendu
   };
 
   const renderVideo = async () => {
     if (!script) return;
-    setRendering(true); setRenderProgress(0); setVideoBlobUrl(null); setRenderStage("🎨 Génération fond IA (FLUX)…");
+    setRendering(true); setRenderProgress(0); if (videoBlobUrl) URL.revokeObjectURL(videoBlobUrl); setVideoBlobUrl(null); setRenderStage("🎨 Génération fond IA (FLUX)…");
     try {
       const slides = buildSlides();
       // Toujours Canvas + Wan2.1 (pas de dépendance serveur Python)
@@ -960,7 +963,7 @@ export default function AutoPostPage() {
 
   const downloadVideo = () => {
     if (!videoBlobUrl) return;
-    const ext = connected ? "mp4" : "webm";
+    const ext = "webm"; // MediaRecorder produit toujours du WebM (voir renderVideoToBlob)
     const a = document.createElement("a"); a.href = videoBlobUrl;
     a.download = `${book?.title || "video"}_${videoType}.${ext}`; a.click();
   };

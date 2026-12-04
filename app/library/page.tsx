@@ -43,24 +43,36 @@ export default function LibraryPage() {
   /** Télécharge toute la bibliothèque (livres + styles) : la seule copie hors du navigateur. */
   const exportLibrary = async () => {
     setBackupMsg("Préparation de la sauvegarde (illustrations comprises)…");
-    const allBooks = getBooks();
-    // Les illustrations vivent à part (stockage d'images du navigateur) : on les joint en data URL.
-    const illustrations: BackupIllustration[] = [];
-    for (const b of allBooks) {
-      const blobs = await getBookIllustrations(b.id, b.chapters.length).catch(() => []);
-      for (const [index, blob] of blobs.entries()) {
-        const dataUrl = blob ? await blobToDataUrl(blob) : null;
-        if (dataUrl) illustrations.push({ bookId: b.id, index, dataUrl });
+    try {
+      const allBooks = getBooks();
+      // Les illustrations vivent à part (stockage d'images du navigateur) : on les joint en data URL.
+      const illustrations: BackupIllustration[] = [];
+      for (const b of allBooks) {
+        const blobs = await getBookIllustrations(b.id, b.chapters.length).catch(() => []);
+        for (const [index, blob] of blobs.entries()) {
+          const dataUrl = blob ? await blobToDataUrl(blob) : null;
+          if (dataUrl) illustrations.push({ bookId: b.id, index, dataUrl });
+        }
       }
+      const backup = makeBackup(allBooks, getSavedStyles(), new Date(), illustrations);
+      const url = URL.createObjectURL(new Blob([JSON.stringify(backup)], { type: "application/json" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `bookautomator-sauvegarde-${backup.exportedAt.slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000); // révoquer tout de suite peut annuler le téléchargement
+      setBackupMsg(`✓ Sauvegarde téléchargée (${backup.books.length} livre(s), ${backup.styles.length} style(s), ${illustrations.length} illustration(s)).`);
+    } catch (err) {
+      setBackupMsg(`Sauvegarde impossible : ${err instanceof Error ? err.message : "erreur inconnue"}`);
     }
-    const backup = makeBackup(allBooks, getSavedStyles(), new Date(), illustrations);
-    const url = URL.createObjectURL(new Blob([JSON.stringify(backup)], { type: "application/json" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `bookautomator-sauvegarde-${backup.exportedAt.slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setBackupMsg(`✓ Sauvegarde téléchargée (${backup.books.length} livre(s), ${backup.styles.length} style(s), ${illustrations.length} illustration(s)).`);
+  };
+
+  /** Écriture dans la bibliothèque : message lisible si le stockage est plein ou illisible. */
+  const tryWrite = (fn: () => void): boolean => {
+    try { fn(); return true; } catch (err) {
+      setBackupMsg(err instanceof Error ? err.message : "Enregistrement impossible.");
+      return false;
+    }
   };
 
   /** Restaure une sauvegarde en fusionnant : rien n'est perdu, la version la plus récente gagne. */
@@ -98,7 +110,7 @@ export default function LibraryPage() {
 
   const handleDelete = (id: string) => {
     if (!confirm("Supprimer ce livre définitivement ?")) return;
-    deleteBook(id);
+    if (!tryWrite(() => deleteBook(id))) return;
     void deleteBookIllustrations(id); // non bloquant, IndexedDB
   };
 
@@ -107,7 +119,7 @@ export default function LibraryPage() {
     const book = books.find(b => b.id === bookId);
     if (!book) return;
     const tags = [...new Set([...(book.tags || []), newTag.trim()])];
-    saveBook({ ...book, tags });
+    if (!tryWrite(() => saveBook({ ...book, tags }))) return;
     setNewTag("");
     setAddingTagFor(null);
   };
@@ -115,7 +127,7 @@ export default function LibraryPage() {
   const removeTag = (bookId: string, tag: string) => {
     const book = books.find(b => b.id === bookId);
     if (!book) return;
-    saveBook({ ...book, tags: (book.tags || []).filter(t => t !== tag) });
+    tryWrite(() => saveBook({ ...book, tags: (book.tags || []).filter(t => t !== tag) }));
   };
 
   const handleFileImport = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -137,7 +149,9 @@ export default function LibraryPage() {
       if (t.startsWith("#") || (t.length < 80 && !t.includes("."))) {
         if (current) chapters.push(current);
         current = { title: t.replace(/^#+\s*/, ""), content: "" };
-      } else if (current) {
+      } else {
+        // Texte avant le premier titre : gardé dans un premier chapitre au lieu d'être perdu.
+        current ??= { title: importTitle.trim(), content: "" };
         current.content += (current.content ? "\n\n" : "") + t;
       }
     }
@@ -146,12 +160,12 @@ export default function LibraryPage() {
       chapters.push({ title: "Contenu importé", content: importText });
     }
     const book = newBook(importTitle, "Importé");
-    saveBook({
+    if (!tryWrite(() => saveBook({
       ...book,
       chapters,
       pages: Math.round(importText.split(" ").length / 250),
       status: "brouillon",
-    });
+    }))) return; // le texte reste dans la fenêtre d'import
     setShowImport(false);
     setImportTitle("");
     setImportText("");

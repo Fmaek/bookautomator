@@ -6,6 +6,8 @@ import { VOICESTUDIO, CLONE_SETTINGS, languageName } from "./voiceStudio";
 import { isMp3, isWav } from "./wav";
 
 const auth = (): Record<string, string> => (process.env.HF_TOKEN ? { Authorization: `Bearer ${process.env.HF_TOKEN}` } : {});
+// Délai gardé même quand l'appelant passe son signal d'annulation : sinon un Space muet bloque sans fin.
+export const within = (ms: number, signal?: AbortSignal) => (signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms));
 const REF_TTL_MS = 20 * 60_000; // les fichiers envoyés aux Spaces sont temporaires : on les renvoie régulièrement
 
 interface Reference { audio: ArrayBuffer; text: string }
@@ -90,13 +92,13 @@ async function callProvider(p: Provider, text: string, voice: string, language: 
   const file = await upload(p.space, voice, ref, headers);
   const call = await fetch(`${p.space}/gradio_api/call/${p.endpoint}`, {
     method: "POST", headers: { "Content-Type": "application/json", ...headers },
-    body: JSON.stringify({ data: p.data(text, language, file, ref.text) }), signal: signal ?? AbortSignal.timeout(60_000),
+    body: JSON.stringify({ data: p.data(text, language, file, ref.text) }), signal: within(60_000, signal),
   });
   if (!call.ok) throw new Error(`HTTP ${call.status}`);
   const { event_id } = await call.json() as { event_id: string };
-  const result = await fetch(`${p.space}/gradio_api/call/${p.endpoint}/${event_id}`, { headers, signal: signal ?? AbortSignal.timeout(300_000) });
+  const result = await fetch(`${p.space}/gradio_api/call/${p.endpoint}/${event_id}`, { headers, signal: within(300_000, signal) });
   const url = parseEvents(await result.text());
-  const audio = await fetch(url, { headers, signal: signal ?? AbortSignal.timeout(60_000) });
+  const audio = await fetch(url, { headers, signal: within(60_000, signal) });
   const buf = Buffer.from(await audio.arrayBuffer());
   if (!audio.ok || !(isWav(buf) || isMp3(buf))) throw new Error("audio illisible");
   return buf;
