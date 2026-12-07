@@ -1,12 +1,13 @@
 "use client";
 import { useState, useEffect } from "react";
 import {
-  ExternalLink, CheckCircle, Circle, Copy, Check,
+  ExternalLink, CheckCircle, Circle,
   BookOpen, ChevronDown, ChevronUp, Wallet,
   TrendingUp, FileText, ArrowRight, Sparkles, Info
 } from "lucide-react";
-import { getBooks, saveBook } from "@/lib/books";
+import { getBook, getBooks, saveBook, type Book } from "@/lib/books";
 import { useBooks } from "@/lib/useBooks";
+import CopyButton from "@/components/CopyButton";
 
 // ─── Platform definitions ─────────────────────────────────────────────────────
 const PLATFORMS = [
@@ -105,22 +106,6 @@ const PLATFORMS = [
   },
 ];
 
-// ─── Copy button ──────────────────────────────────────────────────────────────
-function CopyBtn({ text }: { text: string }) {
-  const [done, setDone] = useState(false);
-  const copy = () => {
-    navigator.clipboard.writeText(text);
-    setDone(true);
-    setTimeout(() => setDone(false), 1800);
-  };
-  return (
-    <button onClick={copy}
-      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all shrink-0 ${done ? "bg-emerald-500 text-white" : "bg-white/10 hover:bg-white/20 text-white/70 hover:text-white"}`}>
-      {done ? <><Check size={11} /> Copié</> : <><Copy size={11} /> Copier</>}
-    </button>
-  );
-}
-
 // ─── Platform card ────────────────────────────────────────────────────────────
 function PlatformCard({
   p, bookData, open, onToggle, bookId, onPublished,
@@ -151,8 +136,10 @@ function PlatformCard({
   return (
     <div className={`bg-gradient-to-br ${p.color} border ${p.border} rounded-2xl overflow-hidden`}>
       {/* Header */}
-      <button className="w-full flex items-center gap-4 p-5 text-left" onClick={onToggle}>
-        <span className="text-3xl">{p.logo}</span>
+      {/* Lien « Ouvrir » à côté du bouton, pas dedans : un lien dans un bouton est invalide. */}
+      <div className="flex items-center gap-3 pr-5">
+      <button className="flex-1 flex items-center gap-4 p-5 text-left" onClick={onToggle} aria-expanded={open}>
+        <span className="text-3xl" aria-hidden="true">{p.logo}</span>
         <div className="flex-1">
           <div className="flex items-center gap-2 mb-1">
             <span className="text-white font-bold text-sm">{p.name}</span>
@@ -168,13 +155,13 @@ function PlatformCard({
             <span className="text-xs text-white/40">{pct}%</span>
           </div>
         )}
-        <a href={p.loginUrl} target="_blank" rel="noopener noreferrer"
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-white/15 hover:bg-white/25 text-white text-xs rounded-lg transition-colors shrink-0"
-          onClick={e => e.stopPropagation()}>
-          Ouvrir <ExternalLink size={10} />
-        </a>
         {open ? <ChevronUp size={15} className="text-white/40 shrink-0" /> : <ChevronDown size={15} className="text-white/40 shrink-0" />}
       </button>
+        <a href={p.loginUrl} target="_blank" rel="noopener noreferrer" aria-label={`Ouvrir ${p.name} (nouvel onglet)`}
+          className="flex items-center gap-1.5 px-3 py-1.5 bg-white/15 hover:bg-white/25 text-white text-xs rounded-lg transition-colors shrink-0">
+          Ouvrir <ExternalLink size={10} />
+        </a>
+      </div>
 
       {open && (
         <div className="px-5 pb-6 pt-1 border-t border-white/10 space-y-5">
@@ -188,7 +175,7 @@ function PlatformCard({
                 <div key={f.key} className="bg-black/20 rounded-xl p-3">
                   <div className="flex items-center justify-between mb-1">
                     <span className="text-white/50 text-xs font-medium">{f.label}</span>
-                    <CopyBtn text={bookData[f.key] || ""} />
+                    <CopyButton text={bookData[f.key] || ""} label={f.label} />
                   </div>
                   <p className="text-white/80 text-sm leading-snug break-words line-clamp-3">
                     {bookData[f.key] || <span className="text-white/20 italic">Non renseigné</span>}
@@ -207,7 +194,7 @@ function PlatformCard({
             <div className="space-y-2">
               {p.steps.map((step, i) => (
                 <div key={i} className={`flex items-center gap-3 p-2.5 rounded-xl transition-all ${done[i] ? "opacity-40" : "bg-black/15"}`}>
-                  <button onClick={() => toggle(i)} className="shrink-0">
+                  <button onClick={() => toggle(i)} aria-pressed={!!done[i]} aria-label={`Étape faite : ${step.label}`} className="shrink-0">
                     {done[i]
                       ? <CheckCircle size={16} className="text-emerald-400" />
                       : <Circle size={16} className="text-white/25 hover:text-white/50 transition-colors" />}
@@ -269,12 +256,30 @@ export default function PublishPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- seulement au changement de livre
   }, [book?.id]);
 
+  const priceNum = parseFloat(price);
+  const priceOk = Number.isFinite(priceNum) && priceNum > 0;
+  // Ce qui est saisi ici, appliqué au livre le plus récent (le Studio a pu le modifier entre-temps).
+  const infoPatch = (b: Book) => ({
+    authorName: authorName.trim() || b.authorName, price: priceOk ? priceNum : b.price,
+    description: customDesc.trim() || b.description,
+  });
+  const dirty = !!book && (authorName.trim() !== (book.authorName || "") || customDesc.trim() !== (book.description || "") || (priceOk && priceNum !== (book.price || 4.99))); // 4.99 = prix proposé quand le livre n'en a pas
+  const [savedMsg, setSavedMsg] = useState("");
+
+  const saveInfo = () => {
+    const fresh = book && getBook(book.id);
+    if (!fresh) return;
+    saveBook({ ...fresh, ...infoPatch(fresh), updatedAt: new Date().toISOString() });
+    setSavedMsg("Enregistré dans le livre.");
+    setTimeout(() => setSavedMsg(""), 2000);
+  };
+
   const markPublished = (platformName: string) => {
-    if (!book) return;
+    const fresh = book && getBook(book.id);
+    if (!fresh) return;
     saveBook({
-      ...book, status: "publié", platforms: [...new Set([...book.platforms, platformName])],
-      authorName: authorName.trim() || book.authorName, price: parseFloat(price) || book.price,
-      description: customDesc.trim() || book.description, updatedAt: new Date().toISOString(),
+      ...fresh, ...infoPatch(fresh), status: "publié", platforms: [...new Set([...fresh.platforms, platformName])],
+      updatedAt: new Date().toISOString(),
     });
   };
 
@@ -325,7 +330,10 @@ export default function PublishPage() {
               </div>
             ) : (
               <div className="space-y-3">
-                <select value={selectedId} onChange={e => setSelectedId(e.target.value)}
+                <select value={selectedId} aria-label="Livre à publier" onChange={e => {
+                  if (dirty && !window.confirm("Les infos de publication modifiées ne sont pas enregistrées. Changer de livre quand même ?")) return;
+                  setSelectedId(e.target.value);
+                }}
                   className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-2.5 text-white text-sm focus:outline-none">
                   {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
                 </select>
@@ -346,22 +354,32 @@ export default function PublishPage() {
               <FileText size={15} className="text-purple-400" /> Infos de publication
             </h3>
             <div>
-              <label className="text-white/50 text-xs mb-1.5 block">Nom d&apos;auteur</label>
-              <input value={authorName} onChange={e => setAuthorName(e.target.value)} placeholder="Ton prénom Nom" className={ic} />
+              <label htmlFor="pub-author" className="text-white/50 text-xs mb-1.5 block">Nom d&apos;auteur</label>
+              <input id="pub-author" value={authorName} onChange={e => setAuthorName(e.target.value)} placeholder="Ton prénom Nom" className={ic} />
             </div>
             <div>
-              <label className="text-white/50 text-xs mb-1.5 block">Prix de vente (€)</label>
-              <input type="number" value={price} onChange={e => setPrice(e.target.value)} step="0.99" min="0.99" className={ic} />
+              <label htmlFor="pub-price" className="text-white/50 text-xs mb-1.5 block">Prix de vente (€)</label>
+              <input id="pub-price" aria-invalid={!priceOk} type="number" value={price} onChange={e => setPrice(e.target.value)} step="0.99" min="0.99" className={ic} />
             </div>
             <div>
-              <label className="text-white/50 text-xs mb-1.5 block">Description de vente</label>
-              <textarea value={customDesc} onChange={e => setCustomDesc(e.target.value)} rows={5}
+              <label htmlFor="pub-desc" className="text-white/50 text-xs mb-1.5 block">Description de vente</label>
+              <textarea id="pub-desc" value={customDesc} onChange={e => setCustomDesc(e.target.value)} rows={5}
                 placeholder="Reprise automatiquement si tu l'as générée dans le Studio (bouton « Générer description »)…"
                 className={`${ic} resize-none text-xs leading-relaxed`} />
               <p className="text-white/25 text-xs mt-1">
                 💡 Pas de description ? Dans le Studio, clique &quot;Générer description&quot; : elle est enregistrée dans le livre et reprise ici.
               </p>
             </div>
+            {!priceOk && <p className="text-red-300 text-xs">Prix invalide : il doit être supérieur à 0.</p>}
+            {book && (
+              <div className="flex items-center gap-3">
+                <button onClick={saveInfo} disabled={!dirty}
+                  className="px-4 py-2 bg-purple-500/20 border border-purple-500/30 hover:bg-purple-500/30 disabled:opacity-40 text-purple-200 rounded-xl text-sm transition-colors">
+                  Enregistrer dans le livre
+                </button>
+                <span role="status" className={`text-xs ${savedMsg ? "text-emerald-300" : "text-amber-300/80"}`}>{savedMsg || (dirty ? "Modifications non enregistrées." : "")}</span>
+              </div>
+            )}
           </div>
 
           {/* Revenue simulator */}

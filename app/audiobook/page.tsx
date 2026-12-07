@@ -178,7 +178,7 @@ export default function AudiobookPage() {
     a.href = url;
     a.download = `${book.title} - ${chapterIdx + 1}. ${chapter.title}.mp3`;
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000); // révoquée trop tôt, certains navigateurs annulent le téléchargement
   };
 
   async function loadJobs() {
@@ -214,7 +214,8 @@ export default function AudiobookPage() {
     await loadJobs();
   };
 
-  const jobAction = async (id: string, method: "DELETE" | "POST") => {
+  const jobAction = async (id: string, method: "DELETE" | "POST", confirmText?: string) => {
+    if (confirmText && !window.confirm(confirmText)) return;
     const res = await fetch(`/api/voice/jobs/${encodeURIComponent(id)}`, { method });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) setJobMsg(data.error || `HTTP ${res.status}`);
@@ -249,7 +250,7 @@ export default function AudiobookPage() {
     const text = book.chapters.map(c => `=== ${c.title} ===\n\n${c.content}`).join("\n\n\n");
     const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
     const a = document.createElement("a"); a.href = url; a.download = `${book.title}-audiobook-script.txt`; a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const card = "bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 md:p-6 space-y-4";
@@ -280,7 +281,7 @@ export default function AudiobookPage() {
             {book && book.chapters.length > 0 && (
               <div className="space-y-2 max-h-48 overflow-y-auto">
                 {book.chapters.map((c, i) => (
-                  <button key={i} onClick={() => { setChapterIdx(i); stopAll(); }}
+                  <button key={i} aria-pressed={i === chapterIdx} onClick={() => { setChapterIdx(i); stopAll(); }}
                     className={`w-full text-left px-3 py-2 rounded-xl text-sm transition-all border ${i === chapterIdx ? "bg-emerald-500/20 border-emerald-500/30 text-emerald-300" : "border-white/5 text-white/50 hover:border-white/10 hover:text-white"}`}>
                     <span className="text-white/30 mr-2">{i + 1}.</span>{c.title}
                     {c.content.length < 50 && <span className="text-white/25 text-xs ml-2">(vide)</span>}
@@ -497,7 +498,7 @@ export default function AudiobookPage() {
                             <div className="flex gap-3 text-xs">
                               {j.status === "done" && <a href={`${audioUrl}?download=1`} className="text-emerald-300 underline flex items-center gap-1"><Download size={12} /> MP3</a>}
                               {(j.status === "error" || j.status === "cancelled") && <button onClick={() => jobAction(j.id, "POST")} className="text-white/60 underline">Relancer</button>}
-                              <button onClick={() => jobAction(j.id, "DELETE")} className="text-white/40 underline hover:text-red-300">
+                              <button onClick={() => jobAction(j.id, "DELETE", j.status === "done" ? `Supprimer le MP3 du chapitre ${j.chapterIndex + 1} ? Il faudra le régénérer.` : undefined)} className="text-white/40 underline hover:text-red-300">
                                 {active ? "Annuler" : "Supprimer"}
                               </button>
                             </div>

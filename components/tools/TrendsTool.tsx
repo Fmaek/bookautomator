@@ -66,7 +66,7 @@ export default function TrendsTool() {
             <p className="text-white/30 text-xs mt-1">Pistes proposées par l&apos;IA à partir de tendances connues — ce ne sont pas des statistiques mesurées.</p>
           </div>
           <div className="flex flex-col sm:flex-row gap-2">
-          <input value={focus} onChange={e => setFocus(e.target.value)} placeholder="Catégorie ciblée (optionnel)"
+          <input value={focus} onChange={e => setFocus(e.target.value)} placeholder="Catégorie ciblée (optionnel)" aria-label="Catégorie ciblée"
             className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-white placeholder-white/30 text-sm focus:outline-none focus:border-orange-500/50" />
           <button
             onClick={refresh}
@@ -86,6 +86,7 @@ export default function TrendsTool() {
         <input
           type="text"
           placeholder="Filtrer par sujet ou catégorie..."
+          aria-label="Filtrer les pistes"
           value={search}
           onChange={e => setSearch(e.target.value)}
           className="w-full bg-white/5 border border-white/10 rounded-xl pl-10 pr-4 py-3 text-white placeholder-white/30 text-sm focus:outline-none focus:border-purple-500/50"
@@ -100,6 +101,8 @@ export default function TrendsTool() {
               selected?.topic === trend.topic ? "border-purple-500/50" : "border-white/[0.06]"
             }`}
             onClick={() => setSelected(selected?.topic === trend.topic ? null : trend)}
+            role="button" tabIndex={0} aria-expanded={selected?.topic === trend.topic}
+            onKeyDown={e => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setSelected(selected?.topic === trend.topic ? null : trend); } }}
           >
             <div className="flex items-start justify-between gap-4">
               <div className="flex-1">

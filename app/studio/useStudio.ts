@@ -200,7 +200,6 @@ export function useStudio() {
           genre: isNovel ? novelGenre : book.genre,
           bible: bible || book.bible,
           pages: countPages(updated),
-          checklistPct: Math.max(book.checklistPct, 30),
           updatedAt: new Date().toISOString(),
         });
         return true;
@@ -350,7 +349,7 @@ export function useStudio() {
       title,
       category,
       pages: countPages(chapters),
-      checklistPct: Math.max(existing.checklistPct, step === "done" ? 40 : 20),
+      checklistPct: existing.checklistPct, // seul le Contrôle qualité mesure ce pourcentage
       chapters: chapters.map(c => ({ title: c.title, content: c.content, part: c.part })),
       authorName: authorName.trim() || existing.authorName,
       genre: isNovel ? novelGenre : existing.genre,
@@ -371,7 +370,7 @@ export function useStudio() {
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
     return id;
-  }, [title, category, chapters, currentBookId, step, authorName, isNovel, novelGenre, bookDescription, novelBible]);
+  }, [title, category, chapters, currentBookId, authorName, isNovel, novelGenre, bookDescription, novelBible]);
 
   const updateChapterContent = (idx: number, content: string) => {
     setChapters(prev => prev.map((c, i) => i === idx ? { ...c, content } : c));

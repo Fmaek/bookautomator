@@ -1,7 +1,8 @@
 /** Analyse : qualité, émotions, marché, prix, publicité. */
 import { NextResponse } from "next/server";
 import { MODEL } from "@/lib/llm";
-import { type ActionHandler, cleanText, extractJson, safeJson, SYSTEM_AUTHOR } from "../shared";
+import { type ActionHandler, cleanText, extractJson, NO_FAKE, NO_MARKDOWN, safeJson, SYSTEM_AUTHOR } from "../shared";
+
 import { chunkParagraphs } from "@/lib/paragraphEdits";
 
 const READING_AGE_CHUNK = 3000; // caractères par appel : le texte adapté tient dans max_tokens
@@ -133,7 +134,8 @@ Réponds UNIQUEMENT avec ce JSON:
       const list = chapters as { title: string; content: string }[];
       const per = Math.max(250, Math.min(1200, Math.floor(ARC_PROMPT_CHARS / Math.max(list.length, 1))));
       const excerpt = (t: string) => t.length <= per ? t : `${t.slice(0, per / 2)} […] ${t.slice(-per / 2)}`;
-      const chapterList = list.map((c, i) => `CH${i + 1}: "${c.title}" — ${excerpt(c.content || "")}`).join('\n');
+      // Chapitre vide : marqué tel quel, sinon l'IA lui invente une émotion et des recommandations.
+      const chapterList = list.map((c, i) => `CH${i + 1}: "${c.title}" — ${c.content?.trim() ? excerpt(c.content) : "[PAS ENCORE ÉCRIT]"}`).join('\n');
 
       const completion = await groq.chat.completions.create({
         model: MODEL,
@@ -197,7 +199,8 @@ Regles:
 - isKeyMoment: true si c'est un climax, nadir, revelation ou retournement majeur
 - keyMomentType: "climax" | "nadir" | "revelation" | "twist" | null
 - turningPoints: les 2-4 moments de bascule emotionnelle les plus importants
-- coherenceScore et dynamism.score entre 0 et 100`,
+- coherenceScore et dynamism.score entre 0 et 100
+- chapitre [PAS ENCORE ÉCRIT] : intensity 0, emotion "serenite", note "Pas encore écrit", isKeyMoment false ; jamais dans weakChapters, overloadedChapters, recommendations ni turningPoints`,
           },
         ],
         temperature: 0.45,
@@ -220,7 +223,7 @@ Regles:
         model: MODEL,
         messages: [
           { role: "system", content: "Tu es expert en analyse de sentiment lecteur. Réponds en JSON valide." },
-          { role: "user", content: `Analyse ces avis pour "${bookTitle || "ce livre"}":
+          { role: "user", content: `Analyse ces avis pour "${bookTitle || "ce livre"}", uniquement d'après leur contenu (n'ajoute aucun avis):
 ${(reviews as string).substring(0, 5000)}
 
 JSON:
@@ -235,7 +238,7 @@ JSON:
         const result = [
           ["CE QUE LES LECTEURS AIMENT", list(p.positifs)], ["CE QU'ILS REPROCHENT", list(p.negatifs)],
           ["CE QU'ILS ATTENDENT", list(p.attentes)], ["MOTS-CLÉS", list(p.mots_cles)],
-          ["PROFIL DU LECTEUR", p.profil ? String(p.profil) : ""], ["SCORE", p.score != null ? `${p.score}/10` : ""],
+          ["PROFIL DU LECTEUR", p.profil ? String(p.profil) : ""], ["SCORE", p.score != null ? `${String(p.score).replace(".", ",")}/10` : ""], // « 7.5 » était lu comme une liste « 7. »
           ["RECOMMANDATION", p.recommandation ? String(p.recommandation) : ""],
         ].filter(([, v]) => v).map(([k, v]) => `${k}:\n${v}`).join("\n\n");
         return NextResponse.json({ ...p, result: cleanText(result) });
@@ -279,21 +282,20 @@ Retourne UNIQUEMENT le texte adapté.` },
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en originalité du contenu et détection de similarités." },
-          { role: "user", content: `Originalité du livre "${bookTitle}":
+          { role: "system", content: `Tu es éditeur et tu juges l'originalité d'un texte. Tu ne peux pas détecter une copie : tu repères les formules usées et les motifs déjà très vus.\n${NO_MARKDOWN}\n${NO_FAKE}` },
+          { role: "user", content: `Originalité du livre "${bookTitle || "sans titre"}":
 ${(content as string).substring(0, 5000)}
 
-1. SCORE D'ORIGINALITÉ /100
-2. PHRASES GÉNÉRIQUES (trop communes)
-3. CONCEPTS TROP SIMILAIRES à des œuvres connues
-4. ZONES À RISQUE
-5. RECOMMANDATIONS pour renforcer l'originalité
-6. POINTS FORTS UNIQUES
-7. VERDICT: Safe / Attention / Risque élevé` },
+1. PHRASES GÉNÉRIQUES (formules trop communes, citées mot pour mot depuis le texte)
+2. MOTIFS DÉJÀ TRÈS VUS (décris le motif sans citer aucune œuvre ni aucun auteur : tes attributions ne sont pas fiables)
+3. RECOMMANDATIONS pour renforcer l'originalité
+4. POINTS FORTS UNIQUES
+5. VERDICT: Original / À retravailler / Très générique` },
         ],
         temperature: 0.3, max_tokens: 1200,
       });
-      return NextResponse.json({ result: cleanText(completion.choices[0].message.content || "") });
+      const verdict = cleanText(completion.choices[0].message.content || "");
+      return NextResponse.json({ result: verdict && `${verdict}\n\nCette analyse ne détecte pas le plagiat : pour un vrai contrôle, utilise un logiciel anti-plagiat.` });
   },
 
     // ── COMPETITOR X-RAY ──────────────────────────────────────────────────────
@@ -302,7 +304,7 @@ ${(content as string).substring(0, 5000)}
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en analyse concurrentielle pour l'édition numérique indépendante." },
+          { role: "system", content: `Tu es expert en analyse concurrentielle pour l'édition numérique indépendante. Tu n'as accès à aucune donnée de vente : tes estimations sont qualitatives.\n${NO_MARKDOWN}\n${NO_FAKE}` },
           { role: "user", content: `Analyse concurrentielle: niche "${niche}" (${category || "Non-fiction"}).
 Concurrents mentionnés: ${titles || "non spécifiés"}
 
@@ -310,10 +312,10 @@ Concurrents mentionnés: ${titles || "non spécifiés"}
 2. GAPS DU MARCHÉ: ce que les concurrents ne couvrent pas
 3. 5 ANGLES DIFFÉRENCIANTS
 4. PATTERNS DE TITRES qui fonctionnent
-5. FAIBLESSES COMMUNES (d'après les avis types)
+5. FAIBLESSES COMMUNES du genre
 6. STRATÉGIE DE POSITIONNEMENT recommandée
 7. 3 SOUS-NICHES moins compétitives
-8. SCORE D'OPPORTUNITÉ /10` },
+8. SCORE D'OPPORTUNITÉ /10 (ton estimation, justifiée en une phrase)` },
         ],
         temperature: 0.65, max_tokens: 1500,
       });
@@ -323,19 +325,19 @@ Concurrents mentionnés: ${titles || "non spécifiés"}
 
     // ── PRICE OPTIMIZER ───────────────────────────────────────────────────────
   price_optimizer: async ({ body, groq }) => {
-      const { bookTitle, category, pages, targetMarket } = body;
+      const { bookTitle, category, pages, targetMarket, genre, description } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en stratégie de pricing pour l'édition numérique indépendante." },
-          { role: "user", content: `Prix optimal pour: "${bookTitle}" | Catégorie: ${category} | Pages: ${pages || "?"} | Marché: ${targetMarket || "francophone"}
+          { role: "system", content: `Tu es expert en stratégie de prix pour l'édition numérique indépendante. Tu n'as accès à aucune donnée de prix ni de ventes : donne des fourchettes habituelles, sans citer de livre concurrent.
+Faits à respecter (ebook) : KDP = 70 % de royalties entre 2,99 et 9,99 €, 35 % en dehors ; Kobo = 70 % à partir de 2,99 €, 45 % en dessous ; Draft2Digital ≈ 60 % du prix (la boutique et D2D prennent le reste).\n${NO_MARKDOWN}\n${NO_FAKE}` },
+          { role: "user", content: `Prix conseillé pour: "${bookTitle}" | Catégorie: ${category}${genre ? ` | Genre: ${genre}` : ""} | Pages: ${pages || "?"} | Marché: ${targetMarket || "francophone"}${description ? `\nDescription: ${description}` : ""}
 
-1. PRIX RECOMMANDÉ + PRIX PSYCHOLOGIQUE optimal
-2. ANALYSE CONCURRENCE dans cette catégorie
-3. STRATÉGIE DE LANCEMENT (prix intro vs définitif)
-4. PRIX PAR PLATEFORME (KDP, Kobo, D2D)
-5. IMPACT ROYALTIES à chaque palier de prix
-6. SCORE CONFIANCE /10` },
+1. PRIX RECOMMANDÉ (ebook) et pourquoi
+2. PRIX HABITUELS pour ce type et cette longueur de livre (fourchettes générales)
+3. STRATÉGIE DE LANCEMENT (prix de lancement puis prix définitif)
+4. PRIX PAR PLATEFORME (KDP, Kobo, Draft2Digital)
+5. ROYALTIES PAR VENTE à chaque prix proposé (calcule avec les taux ci-dessus)` },
         ],
         temperature: 0.5, max_tokens: 1200,
       });
@@ -344,21 +346,21 @@ Concurrents mentionnés: ${titles || "non spécifiés"}
 
     // ── AMS ADS COPY ──────────────────────────────────────────────────────────
   ams_ads: async ({ body, groq }) => {
-      const { bookTitle, category, targetKeywords, authorName } = body;
+      const { bookTitle, category, targetKeywords, authorName, genre, description } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en publicité Amazon Marketing Services (AMS) pour livres numériques." },
-          { role: "user", content: `Copies AMS pour "${bookTitle}" (${category}) de ${authorName || "l'auteur"}.
-Mots-clés cibles: ${targetKeywords || ""}
+          { role: "system", content: `Tu es expert en publicité Amazon Ads pour livres numériques. Tu ne connais du livre que ce qui est fourni : n'invente ni son genre, ni son intrigue, ni des avis. Tu n'as aucune donnée d'enchères : ne donne aucun montant de CPC ou de budget.\n${NO_MARKDOWN}\n${NO_FAKE}` },
+          { role: "user", content: `Annonces Amazon Ads pour "${bookTitle}" (${category}${genre ? `, ${genre}` : ""}) de ${authorName || "l'auteur"}.${description ? `\nDescription: ${description}` : "\nAucune description fournie : reste général sur le sujet du titre."}
+Mots-clés cibles: ${targetKeywords || "aucun"}
 
-1. TITRE PUB (max 50 chars): 3 variantes
-2. DESCRIPTION (max 150 chars): 3 variantes
-3. HEADLINE SPONSORISÉ (max 50 chars): 3 variantes
-4. 20 MOTS-CLÉS EXACTS à cibler
+1. TITRE PUB (50 caractères max) : 3 variantes
+2. TEXTE PERSONNALISÉ (150 caractères max) : 3 variantes
+3. ACCROCHE SPONSORED BRANDS (50 caractères max) : 3 variantes
+4. 20 MOTS-CLÉS à cibler en correspondance exacte
 5. 10 MOTS-CLÉS NÉGATIFS à exclure
-6. BUDGET & CPC recommandé
-7. A/B TEST: quelle variante tester en premier` },
+6. MÉTHODE DE TEST DU BUDGET (petit budget quotidien choisi par l'auteur, enchères suggérées par Amazon Ads)
+7. TEST A/B : quelle variante tester en premier et pourquoi` },
         ],
         temperature: 0.7, max_tokens: 1500,
       });
@@ -374,15 +376,15 @@ Mots-clés cibles: ${targetKeywords || ""}
           { role: "system", content: "Tu es expert en prévisions financières pour auteurs indépendants. Réponds en JSON valide." },
           { role: "user", content: `Prévisions royalties pour "${bookTitle}" | Prix: ${price}€ | Ventes actuelles/mois: ${currentSales || 0} | Catégorie: ${category} | Plateformes: ${platforms || "KDP"}
 
-Génère des scénarios sur 12 mois. "mensuel" (12 valeurs) et "annuel_total" sont des NOMBRES DE VENTES (exemplaires), jamais des euros : l'interface calcule les revenus.
+Génère des scénarios sur les 12 prochains mois, en partant des ventes actuelles (à 0, le livre démarre : reste prudent). "mensuel" contient exactement 12 NOMBRES DE VENTES (exemplaires), jamais des euros : l'interface calcule les revenus et le total.
+Dans les descriptions, n'invente ni avis, ni classement, ni promotion déjà obtenue : décris l'hypothèse (effort marketing, visibilité).
 JSON:
 {
   "scenarios": {
-    "pessimiste": {"mensuel": [10,12,...], "annuel_total": 1200, "description": "..."},
-    "realiste": {"mensuel": [20,25,...], "annuel_total": 3000, "description": "..."},
-    "optimiste": {"mensuel": [50,70,...], "annuel_total": 8000, "description": "..."}
+    "pessimiste": {"mensuel": [12 nombres], "description": "hypothèse"},
+    "realiste": {"mensuel": [12 nombres], "description": "hypothèse"},
+    "optimiste": {"mensuel": [12 nombres], "description": "hypothèse"}
   },
-  "breakEven": "combien de ventes pour couvrir les coûts",
   "conseils": ["conseil 1", "conseil 2", "conseil 3"]
 }` },
         ],

@@ -3,6 +3,9 @@ import { NextResponse } from "next/server";
 import { MODEL } from "@/lib/llm";
 import { type ActionHandler, cleanText } from "../shared";
 
+// Un faux avis ou un faux chiffre publié trompe le lecteur (pratique commerciale trompeuse).
+const HONEST = "N'invente aucun avis, témoignage, nom de lecteur, chiffre de ventes, nombre de lecteurs ni résultat obtenu : là où il en faudrait un, écris « [à compléter : vrai avis ou vrai chiffre] ».";
+
 export const marketingActions: Record<string, ActionHandler> = {
     // ── DESCRIPTION ───────────────────────────────────────────────────────────
   description: async ({ body, groq }) => {
@@ -77,7 +80,7 @@ Sépare par ---`,
         model: MODEL,
         messages: [
           { role: "system", content: "Tu es un expert en marketing digital et copywriting pour les réseaux sociaux. Tu crées du contenu viral en français." },
-          { role: "user", content: prompts[platform] || prompts.instagram },
+          { role: "user", content: `${prompts[platform] || prompts.instagram}\n${HONEST}` },
         ],
         temperature: 0.85, max_tokens: 3000,
       });
@@ -138,7 +141,7 @@ Format: OBJET: [objet] | [corps]`,
         model: MODEL,
         messages: [
           { role: "system", content: "Tu es un expert en email marketing et copywriting. Tu crées des emails qui convertissent en français." },
-          { role: "user", content: types[type] || types.launch },
+          { role: "user", content: `${types[type] || types.launch}\n${HONEST}` },
         ],
         temperature: 0.8, max_tokens: 3000,
       });
@@ -238,13 +241,14 @@ GARANTIE: [texte de garantie 30 jours]` },
     // ── BUNDLE DESCRIPTION ────────────────────────────────────────────────────
   bundle_desc: async ({ body, groq }) => {
       const { books, bundleTitle } = body;
-      const bookList = (books as string[]).join(", ");
+      const bookList = (books as string[]).join("\n- ");
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
           { role: "system", content: "Tu crées des descriptions percutantes pour des bundles de livres numériques." },
           { role: "user", content: `Crée une description de vente pour ce bundle: "${bundleTitle}"
-Livres inclus: ${bookList}
+Livres inclus:
+- ${bookList}
 
 Fournis:
 TITRE DU BUNDLE: [titre vendeur]
@@ -253,7 +257,9 @@ DESCRIPTION COURTE (100 mots): pour les places de marché
 DESCRIPTION LONGUE (300 mots): page de vente complète
 CE QUI EST INCLUS: [liste des livres avec 1 phrase chacun]
 VALEUR TOTALE: [argument de prix]
-POUR QUI: [profil lecteur idéal]` },
+POUR QUI: [profil lecteur idéal]
+Appuie-toi seulement sur les résumés fournis : n'invente pas le contenu des livres.
+${HONEST}` },
         ],
         temperature: 0.8, max_tokens: 1500,
       });
@@ -339,7 +345,8 @@ Phases:
 
 Pour chaque jour fournis:
 JOUR | DATE | PLATEFORME | TYPE | IDÉE DE CONTENU | HOOK/ACCROCHE
-Format tableau, 30 lignes.` },
+Format tableau, 30 lignes.
+${HONEST}` },
         ],
         temperature: 0.75, max_tokens: 3000,
       });
@@ -362,7 +369,8 @@ TYPE 3 — BÉNÉFICE DIRECT
 TYPE 4 — SOCIAL PROOF
 TYPE 5 — PEUR / URGENCE
 
-Format: [accroche] | [format idéal: Titre/Post/Reel/Thread/Email]` },
+Format: [accroche] | [format idéal: Titre/Post/Reel/Thread/Email]
+${HONEST}` },
         ],
         temperature: 0.9, max_tokens: 2000,
       });
@@ -384,7 +392,8 @@ Lead magnet idée: ${leadMagnetIdea || "à définir"}
 3. SÉQUENCE 7 EMAILS (J0 à J6): OBJET + PRÉHEADER + RÉSUMÉ 80 mots chacun
    J0: livraison lead magnet | J1: histoire | J2: valeur | J3: preuve | J4: valeur 2 | J5: présentation livre | J6: offre + CTA
 4. 3 EMAILS POST-ACHAT (nurturing)
-5. EMAIL RÉACTIVATION 6 semaines après` },
+5. EMAIL RÉACTIVATION 6 semaines après
+${HONEST}` },
         ],
         temperature: 0.8, max_tokens: 4000,
       });

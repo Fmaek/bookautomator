@@ -2,12 +2,13 @@
 import { useState, useEffect } from "react";
 import {
   Camera, AtSign, Briefcase, Mail, Sparkles,
-  Copy, Check, Loader2, RefreshCw, Hash,
+  Loader2, RefreshCw, Hash,
   TrendingUp, FileText, BookOpen
 } from "lucide-react";
 import { getBooks } from "@/lib/books";
 import { callWrite, errorMessage } from "@/lib/api";
 import RichText from "@/components/RichText";
+import CopyButton from "@/components/CopyButton";
 import { useBooks } from "@/lib/useBooks";
 
 const SOCIAL_PLATFORMS = [
@@ -35,16 +36,6 @@ const CONTENT_TOOLS = [
   { id: "niche",    label: "Analyse de niche", icon: "📊", desc: "Potentiel commercial + score" },
 ];
 
-function CopyBtn({ text }: { text: string }) {
-  const [done, setDone] = useState(false);
-  return (
-    <button onClick={() => { navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 2000); }}
-      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${done ? "bg-emerald-500 text-white" : "bg-white/10 hover:bg-white/20 text-white/60 hover:text-white"}`}>
-      {done ? <><Check size={11} /> Copié</> : <><Copy size={11} /> Copier</>}
-    </button>
-  );
-}
-
 function ResultBox({ content, onRegen, loading }: { content: string; onRegen: () => void; loading: boolean }) {
   if (!content && !loading) return null;
   return (
@@ -62,7 +53,7 @@ function ResultBox({ content, onRegen, loading }: { content: string; onRegen: ()
               <button onClick={onRegen} className="flex items-center gap-1.5 px-3 py-1.5 bg-white/5 hover:bg-white/10 text-white/40 hover:text-white rounded-lg text-xs transition-colors">
                 <RefreshCw size={11} /> Regénérer
               </button>
-              <CopyBtn text={content} />
+              <CopyButton text={content} label="résultat" />
             </div>
           </div>
           <div className="max-h-96 overflow-y-auto"><RichText text={content} /></div>
@@ -84,6 +75,7 @@ export default function MarketingTexts() {
   const [nicheInput, setNicheInput] = useState("");
   const [result, setResult] = useState("");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     const all = getBooks();
@@ -97,6 +89,7 @@ export default function MarketingTexts() {
   const call = async (action: string, extra: Record<string, string> = {}) => {
     setLoading(true);
     setResult("");
+    setError("");
     try {
       const data = await callWrite<Record<string, string | undefined>>({
         action,
@@ -106,8 +99,9 @@ export default function MarketingTexts() {
         authorName,
         ...extra,
       });
-      setResult(data.posts || data.email || data.faq || data.bio || data.seo || data.quotes || data.niche || "");
-    } catch (e) { setResult(`Erreur lors de la génération : ${errorMessage(e)}`); }
+      const text = data.posts || data.email || data.faq || data.bio || data.seo || data.quotes || data.niche || "";
+      if (text) setResult(text); else setError("L'IA n'a rien renvoyé. Réessaie.");
+    } catch (e) { setError(`Erreur lors de la génération : ${errorMessage(e)}`); }
     setLoading(false);
   };
 
@@ -138,7 +132,7 @@ export default function MarketingTexts() {
       {/* Tabs */}
       <div className="flex gap-2 mb-8 p-1 bg-white/[0.03] border border-white/[0.06] rounded-xl w-fit">
         {tabs.map(({ id, label, icon: Icon }) => (
-          <button key={id} onClick={() => { setTab(id); setResult(""); }}
+          <button key={id} onClick={() => { setTab(id); setResult(""); setError(""); }} disabled={loading} aria-pressed={tab === id}
             className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${tab === id ? "bg-purple-500 text-white" : "text-white/50 hover:text-white"}`}>
             <Icon size={14} />{label}
           </button>
@@ -150,13 +144,17 @@ export default function MarketingTexts() {
         <div className="space-y-4">
           {books.length > 0 && (
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4">
-              <label className="text-white/50 text-xs mb-2 block flex items-center gap-1"><BookOpen size={11} /> Livre source</label>
-              <select value={selectedId} onChange={e => setSelectedId(e.target.value)}
+              <label htmlFor="mk-book" className="text-white/50 text-xs mb-2 block flex items-center gap-1"><BookOpen size={11} /> Livre source</label>
+              <select id="mk-book" value={selectedId} disabled={loading} onChange={e => { setSelectedId(e.target.value); setResult(""); setError(""); }}
                 className="w-full bg-[#111] border border-white/10 rounded-xl px-3 py-2 text-white text-sm focus:outline-none">
                 {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
               </select>
               {book && <p className="text-white/25 text-xs mt-2">{book.category} · {book.pages} pages</p>}
             </div>
+          )}
+
+          {books.length === 0 && (
+            <p className="text-white/40 text-xs bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4">Aucun livre dans ta bibliothèque : crée-en un dans le Studio. Seule l&apos;analyse de niche marche sans livre.</p>
           )}
 
           {tab === "social" && (
@@ -165,7 +163,7 @@ export default function MarketingTexts() {
                 <label className="text-white/50 text-xs mb-2 block">Plateforme</label>
                 <div className="grid grid-cols-1 gap-2">
                   {SOCIAL_PLATFORMS.map(p => (
-                    <button key={p.id} onClick={() => setPlatform(p.id)}
+                    <button key={p.id} onClick={() => setPlatform(p.id)} aria-pressed={platform === p.id}
                       className={`flex items-center gap-3 px-3 py-2 rounded-xl text-sm transition-all ${platform === p.id ? "bg-purple-500/20 border border-purple-500/40 text-white" : "bg-white/[0.03] border border-white/[0.06] text-white/50 hover:text-white"}`}>
                       <div className={`w-6 h-6 rounded-lg bg-gradient-to-br ${p.color} flex items-center justify-center`}>
                         <p.icon size={12} className="text-white" />
@@ -179,14 +177,14 @@ export default function MarketingTexts() {
                 <label className="text-white/50 text-xs mb-2 block">Ton</label>
                 <div className="flex flex-wrap gap-1.5">
                   {TONES.map(t => (
-                    <button key={t} onClick={() => setTone(t)}
+                    <button key={t} onClick={() => setTone(t)} aria-pressed={tone === t}
                       className={`px-2.5 py-1 rounded-lg text-xs transition-all ${tone === t ? "bg-purple-500 text-white" : "bg-white/5 text-white/40 hover:text-white"}`}>
                       {t}
                     </button>
                   ))}
                 </div>
               </div>
-              <button onClick={generateSocial} disabled={loading || (!book && !nicheInput)}
+              <button onClick={generateSocial} disabled={loading || !book}
                 className="w-full flex items-center justify-center gap-2 py-2.5 bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600 disabled:opacity-50 text-white rounded-xl text-sm font-medium transition-all">
                 {loading ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
                 Générer les posts
@@ -198,7 +196,7 @@ export default function MarketingTexts() {
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 space-y-3">
               <label className="text-white/50 text-xs mb-1 block">Type d&apos;email</label>
               {EMAIL_TYPES.map(e => (
-                <button key={e.id} onClick={() => setEmailType(e.id)}
+                <button key={e.id} onClick={() => setEmailType(e.id)} aria-pressed={emailType === e.id}
                   className={`w-full flex items-start gap-3 p-3 rounded-xl text-left transition-all ${emailType === e.id ? "bg-purple-500/20 border border-purple-500/40" : "bg-white/[0.03] border border-white/[0.06] hover:border-white/10"}`}>
                   <span className="text-lg">{e.icon}</span>
                   <div>
@@ -209,7 +207,7 @@ export default function MarketingTexts() {
               ))}
               <div>
                 <label className="text-white/50 text-xs mb-1.5 block">Nom d&apos;auteur</label>
-                <input value={authorName} onChange={e => setAuthorName(e.target.value)} placeholder="Ton prénom Nom" className={ic} />
+                <input value={authorName} onChange={e => setAuthorName(e.target.value)} placeholder="Ton prénom Nom" aria-label="Nom d'auteur" className={ic} />
               </div>
               <button onClick={generateEmail} disabled={loading || !book}
                 className="w-full flex items-center justify-center gap-2 py-2.5 bg-gradient-to-r from-blue-500 to-cyan-500 hover:from-blue-600 hover:to-cyan-600 disabled:opacity-50 text-white rounded-xl text-sm font-medium transition-all">
@@ -223,7 +221,7 @@ export default function MarketingTexts() {
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 space-y-3">
               <label className="text-white/50 text-xs mb-1 block">Outil</label>
               {CONTENT_TOOLS.map(t => (
-                <button key={t.id} onClick={() => setContentTool(t.id)}
+                <button key={t.id} onClick={() => setContentTool(t.id)} aria-pressed={contentTool === t.id}
                   className={`w-full flex items-start gap-3 p-3 rounded-xl text-left transition-all ${contentTool === t.id ? "bg-purple-500/20 border border-purple-500/40" : "bg-white/[0.03] border border-white/[0.06] hover:border-white/10"}`}>
                   <span className="text-base">{t.icon}</span>
                   <div>
@@ -234,12 +232,12 @@ export default function MarketingTexts() {
               ))}
               {(contentTool === "niche") && (
                 <input value={nicheInput} onChange={e => setNicheInput(e.target.value)}
-                  placeholder="Ex: Finance personnelle pour étudiants africains"
+                  placeholder="Ex: Finance personnelle pour étudiants africains" aria-label="Niche à analyser"
                   className={ic} />
               )}
               {contentTool === "bio" && (
                 <div>
-                  <input value={authorName} onChange={e => setAuthorName(e.target.value)} placeholder="Nom de l'auteur" className={ic} />
+                  <input value={authorName} onChange={e => setAuthorName(e.target.value)} placeholder="Nom de l'auteur" aria-label="Nom de l'auteur" className={ic} />
                 </div>
               )}
               <button onClick={generateContent} disabled={loading || !(
@@ -257,7 +255,8 @@ export default function MarketingTexts() {
 
         {/* Right: result */}
         <div className="col-span-2">
-          {!result && !loading && (
+          {error && <p role="alert" className="mb-4 p-3 bg-red-500/10 border border-red-500/20 rounded-xl text-red-300 text-sm">{error}</p>}
+          {!result && !loading && !error && (
             <div className="h-full flex flex-col items-center justify-center bg-white/[0.02] border border-white/[0.05] rounded-2xl min-h-[400px]">
               <div className="text-center">
                 <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-purple-500/20 to-pink-500/20 flex items-center justify-center mx-auto mb-4">

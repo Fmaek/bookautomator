@@ -1,11 +1,17 @@
 "use client";
 // Plan éditable avant l'écriture (étape « plan »).
-import { Zap, Plus, Trash2, ArrowUp, ArrowDown } from "lucide-react";
+import { Zap, Plus, Trash2, ArrowUp, ArrowDown, Loader2 } from "lucide-react";
 import type { Studio } from "./useStudio";
 import BiblePanel from "./BiblePanel";
 
 export default function PlanView({ s }: { s: Studio }) {
-  const { title, chapters, setChapters, step, oneByOne, setOneByOne, checkEach, setCheckEach, isPoem, writeChapters, moveChapter } = s;
+  const { title, chapters, setChapters, step, generating, oneByOne, setOneByOne, checkEach, setCheckEach, isPoem, writeChapters, moveChapter } = s;
+  // Pendant la génération, « Écrire » enregistrerait un livre vide : on n'affiche que l'attente.
+  if (step === "plan" && generating) return (
+    <div className="flex items-center gap-3 p-6 text-white/60 text-sm" role="status">
+      <Loader2 size={16} className="animate-spin text-purple-400" /> Génération du plan de « {title} »… (environ 30 secondes)
+    </div>
+  );
   return (
     <>
           {step === "plan" && (
@@ -43,8 +49,8 @@ export default function PlanView({ s }: { s: Studio }) {
                   )}
                   <div className="flex items-center gap-3 p-3 bg-white/[0.03] rounded-xl border border-white/[0.06]">
                     <div className="flex flex-col gap-0.5">
-                      <button onClick={() => moveChapter(i, -1)} disabled={i === 0} className="text-white/20 hover:text-white disabled:opacity-20 transition-colors"><ArrowUp size={10} /></button>
-                      <button onClick={() => moveChapter(i, 1)} disabled={i === chapters.length - 1} className="text-white/20 hover:text-white disabled:opacity-20 transition-colors"><ArrowDown size={10} /></button>
+                      <button onClick={() => moveChapter(i, -1)} disabled={i === 0} aria-label={`Monter le chapitre ${i + 1}`} className="text-white/20 hover:text-white disabled:opacity-20 transition-colors"><ArrowUp size={10} /></button>
+                      <button onClick={() => moveChapter(i, 1)} disabled={i === chapters.length - 1} aria-label={`Descendre le chapitre ${i + 1}`} className="text-white/20 hover:text-white disabled:opacity-20 transition-colors"><ArrowDown size={10} /></button>
                     </div>
                     <span className="text-white/30 text-sm w-5">{i + 1}.</span>
                     <div className="flex-1 min-w-0">
@@ -57,7 +63,7 @@ export default function PlanView({ s }: { s: Studio }) {
                           className="mt-1.5 w-full bg-white/[0.03] border border-white/[0.06] rounded-lg px-2.5 py-1.5 text-white/60 text-xs placeholder-white/20 focus:outline-none focus:border-purple-500/40 resize-y" />
                       )}
                     </div>
-                    <button onClick={() => setChapters(prev => prev.filter((_, j) => j !== i))} className="text-white/20 hover:text-red-400 transition-colors"><Trash2 size={13} /></button>
+                    <button onClick={() => setChapters(prev => prev.filter((_, j) => j !== i))} aria-label={`Supprimer le chapitre ${i + 1}`} className="text-white/20 hover:text-red-400 transition-colors"><Trash2 size={13} /></button>
                   </div>
                   </div>
                 ))}

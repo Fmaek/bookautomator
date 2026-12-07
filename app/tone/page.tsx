@@ -121,8 +121,9 @@ export default function ToneClonerPage() {
     }
   };
 
-  const handleDelete = (id: string) => {
-    deleteStyle(id);
+  const handleDelete = (s: SavedStyle) => {
+    if (!confirm(`Supprimer le style « ${s.name} » ? Cette suppression est définitive.`)) return;
+    deleteStyle(s.id);
     setSavedStyles(getSavedStyles());
   };
 
@@ -179,7 +180,7 @@ export default function ToneClonerPage() {
                       className="px-2.5 py-1 bg-pink-500/15 border border-pink-500/20 text-pink-300 rounded-lg text-xs hover:bg-pink-500/25 transition-colors whitespace-nowrap">
                       Charger
                     </button>
-                    <button onClick={() => handleDelete(s.id)}
+                    <button onClick={() => handleDelete(s)} aria-label={`Supprimer le style ${s.name}`}
                       className="p-1.5 text-white/20 hover:text-red-400 transition-colors">
                       <Trash2 size={12} />
                     </button>
@@ -189,7 +190,7 @@ export default function ToneClonerPage() {
               {blendIds.length >= 2 && (
                 <div className="pt-2 border-t border-white/[0.06] space-y-2">
                   <div className="flex gap-2">
-                    <input value={blendName} onChange={e => setBlendName(e.target.value)}
+                    <input value={blendName} onChange={e => setBlendName(e.target.value)} aria-label="Nom du style maison"
                       placeholder="Nom du style maison (facultatif)"
                       className="flex-1 bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-white placeholder-white/25 text-xs focus:outline-none focus:border-pink-500/50" />
                     <button onClick={handleBlend} disabled={blending}
@@ -208,7 +209,7 @@ export default function ToneClonerPage() {
           <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 md:p-6 space-y-4">
             <h2 className="text-white font-semibold">1. Colle ton texte d&apos;exemple</h2>
             <div className="flex gap-2">
-              <select value={selectedId} onChange={e => setSelectedId(e.target.value)}
+              <select value={selectedId} onChange={e => setSelectedId(e.target.value)} aria-label="Livre à importer"
                 className="flex-1 bg-[#111] border border-white/10 rounded-xl px-3 py-2 text-white text-sm focus:outline-none">
                 <option value="">Importer depuis un livre...</option>
                 {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
@@ -218,7 +219,7 @@ export default function ToneClonerPage() {
                 <BookOpen size={13} className="inline mr-1" /> Importer
               </button>
             </div>
-            <textarea value={sampleText} onChange={e => setSampleText(e.target.value)}
+            <textarea value={sampleText} onChange={e => setSampleText(e.target.value)} aria-label="Texte d'exemple"
               placeholder="Colle 200–500 mots écrits par toi (ou un auteur à imiter)..."
               rows={8} className={`${ic} resize-none`} />
             <p className="text-white/30 text-xs">{sampleText.length} caractères — minimum 200 recommandé</p>
@@ -227,7 +228,7 @@ export default function ToneClonerPage() {
           {/* Instruction */}
           <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 md:p-6 space-y-4">
             <h2 className="text-white font-semibold">2. Ce que tu veux générer</h2>
-            <textarea value={instruction} onChange={e => setInstruction(e.target.value)}
+            <textarea value={instruction} onChange={e => setInstruction(e.target.value)} aria-label="Ce que tu veux générer"
               placeholder="Ex: Écris l'introduction d'un chapitre sur la discipline mentale..."
               rows={3} className={`${ic} resize-none`} />
             <button onClick={generate} disabled={loading || sampleText.length < 100}
@@ -253,7 +254,7 @@ export default function ToneClonerPage() {
                   <div className="mt-4 pt-4 border-t border-purple-500/10 space-y-2">
                     <p className="text-white/40 text-xs">Sauvegarder ce style pour l&apos;utiliser sur tes livres :</p>
                     <div className="flex gap-2">
-                      <input value={styleName} onChange={e => setStyleName(e.target.value)}
+                      <input value={styleName} onChange={e => setStyleName(e.target.value)} aria-label="Nom du style"
                         placeholder="Nom du style (ex: Mon style coach, Style narratif...)"
                         className="flex-1 bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-white placeholder-white/25 text-sm focus:outline-none focus:border-pink-500/50" />
                       <button onClick={handleSaveStyle} disabled={!styleName.trim() || !stylePart}

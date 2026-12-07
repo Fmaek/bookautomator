@@ -1,8 +1,9 @@
 "use client";
 import { useState, useEffect } from "react";
-import { Loader2, Copy, Download, Sparkles, ChevronRight, CheckCircle } from "lucide-react";
+import { Loader2, Download, Sparkles, ChevronRight, CheckCircle } from "lucide-react";
 import { callWrite, errorMessage } from "@/lib/api";
 import RichText from "@/components/RichText";
+import CopyButton from "@/components/CopyButton";
 import { useBooks } from "@/lib/useBooks";
 
 const PLATFORMS = ["Instagram", "Facebook", "TikTok", "LinkedIn", "Twitter/X", "Pinterest"];
@@ -92,15 +93,15 @@ export default function CalendarTool() {
   };
 
   const generate = async () => {
-    if (!selectedBook && !launchDate) return;
+    if (!selectedBookData || platforms.length === 0) return;
     setLoading(true);
     setError("");
     try {
       const data = await callWrite<{ calendar?: string }>({
         action: "promo_calendar",
-        bookTitle: selectedBookData?.title || "Mon livre",
+        bookTitle: selectedBookData.title,
         launchDate,
-        authorName: selectedBookData?.authorName || "",
+        authorName: selectedBookData.authorName || "",
         platforms: platforms.join(", "),
         contentTypes: CONTENT_TYPES.map(c => c.label).join(", "),
       });
@@ -119,7 +120,8 @@ export default function CalendarTool() {
   const exportCSV = () => {
     const csv = ["Jour,Phase,Plateforme,Type,Idée", ...parsedDays.map(d =>
       `${d.day},${phaseLabels[d.phase]},"${d.platform.replace(/"/g, '""')}","${d.type.replace(/"/g, '""')}","${d.idea.replace(/"/g, '""')}"`)].join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    // BOM : sans lui, Excel affiche mal les accents.
+    const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a"); a.href = url;
     a.download = `calendrier-${selectedBookData?.title || "livre"}.csv`; a.click();
@@ -140,8 +142,8 @@ export default function CalendarTool() {
           <h2 className="text-white font-semibold">Configuration</h2>
 
           <div>
-            <label className="text-white/60 text-sm mb-2 block">Livre</label>
-            <select value={selectedBook} onChange={e => setSelectedBook(e.target.value)}
+            <label htmlFor="cal-book" className="text-white/60 text-sm mb-2 block">Livre</label>
+            <select id="cal-book" value={selectedBook} disabled={loading} onChange={e => setSelectedBook(e.target.value)}
               className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:outline-none">
               <option value="">Choisir un livre...</option>
               {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
@@ -149,15 +151,15 @@ export default function CalendarTool() {
           </div>
 
           <div>
-            <label className="text-white/60 text-sm mb-2 block">Date de lancement prévue</label>
-            <input type="date" value={launchDate} onChange={e => setLaunchDate(e.target.value)} className={ic} />
+            <label htmlFor="cal-date" className="text-white/60 text-sm mb-2 block">Date de lancement prévue</label>
+            <input id="cal-date" type="date" value={launchDate} onChange={e => setLaunchDate(e.target.value)} className={ic} />
           </div>
 
           <div>
             <label className="text-white/60 text-sm mb-2 block">Plateformes actives</label>
             <div className="flex flex-wrap gap-2">
               {PLATFORMS.map(p => (
-                <button key={p} onClick={() => togglePlatform(p)}
+                <button key={p} onClick={() => togglePlatform(p)} aria-pressed={platforms.includes(p)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${platforms.includes(p) ? "bg-purple-500 text-white" : "bg-white/5 text-white/40 hover:text-white"}`}>
                   {p}
                 </button>
@@ -165,7 +167,8 @@ export default function CalendarTool() {
             </div>
           </div>
 
-          <button onClick={generate} disabled={loading || (!selectedBook && !launchDate)}
+          {platforms.length === 0 && <p className="text-amber-300 text-xs">Choisis au moins une plateforme.</p>}
+          <button onClick={generate} disabled={loading || !selectedBook || platforms.length === 0}
             className="w-full flex items-center justify-center gap-2 py-3 bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600 disabled:opacity-50 text-white rounded-xl font-medium transition-all">
             {loading ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
             {loading ? "Génération en cours..." : "Générer le calendrier 30 jours"}
@@ -194,7 +197,7 @@ export default function CalendarTool() {
         <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 md:p-6">
           <div className="flex items-center justify-between mb-5">
             <div>
-              <h2 className="text-white font-semibold">Calendrier — {selectedBookData?.title || "Mon livre"}</h2>
+              <h2 className="text-white font-semibold">Calendrier — {selectedBookData?.title || "livre"}</h2>
               <p className="text-white/40 text-sm">{parsedDays.length} jours planifiés · {doneDays.size} complétés</p>
             </div>
             <div className="flex gap-2">
@@ -202,10 +205,7 @@ export default function CalendarTool() {
                 className="px-3 py-1.5 bg-white/5 hover:bg-white/10 text-white/50 rounded-lg text-xs transition-colors">
                 Vue {view === "grid" ? "tableau" : "grille"}
               </button>
-              <button onClick={() => navigator.clipboard.writeText(rawCalendar)}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-white/5 hover:bg-white/10 text-white/50 rounded-lg text-xs transition-colors">
-                <Copy size={11} /> Copier
-              </button>
+              <CopyButton text={rawCalendar} label="calendrier" />
               {parsedDays.length > 0 && (
                 <button onClick={exportCSV}
                   className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 rounded-lg text-xs transition-colors">
@@ -231,7 +231,7 @@ export default function CalendarTool() {
           ) : parsedDays.length > 0 ? (
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
               {parsedDays.map((day, i) => (
-                <button key={i} onClick={() => {
+                <button key={i} aria-pressed={doneDays.has(i)} onClick={() => {
                   const next = new Set(doneDays);
                   if (next.has(i)) next.delete(i); else next.add(i);
                   setDoneDays(next);

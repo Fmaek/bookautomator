@@ -3,7 +3,7 @@ import { useState, useEffect, useCallback } from "react";
 import {
   Send, Clock, Trash2, Play, CheckCircle, XCircle,
   Loader2, RefreshCw, Zap,
-  List, Copy, Image as ImageIcon, Video,
+  List, Image as ImageIcon, Video,
   Film, Quote, Megaphone, Clapperboard, Download,
   Sparkles, TrendingUp, Check, 
   Wifi, WifiOff, KeyRound, Eye, EyeOff,
@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useBooks } from "@/lib/useBooks";
 import ChapterPoster from "./ChapterPoster";
+import CopyButton from "@/components/CopyButton";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type Platform = "instagram" | "tiktok" | "twitter" | "facebook";
@@ -277,11 +278,9 @@ async function renderVideoToBlob(
   }
   const audioDest = audioCtx.createMediaStreamDestination();
 
-  // Toujours générer le synth ambiant (fallback / sous-couche)
-  buildCinematicAudio(audioCtx, audioDest, thm.id, videoType, totalSec);
-
   // MusicGen IA (toujours disponible — token côté serveur)
   onStage?.("🎵 Génération de la musique IA (MusicGen)…");
+  let musicBuf: AudioBuffer | null = null;
   try {
     const musicRes = await fetch("/api/generate-music", {
       method: "POST",
@@ -290,18 +289,7 @@ async function renderVideoToBlob(
       signal: AbortSignal.timeout(130_000),
     });
     if (musicRes.ok) {
-      const audioData = await musicRes.arrayBuffer();
-      const decodedAudio = await audioCtx.decodeAudioData(audioData);
-      const musicSrc = audioCtx.createBufferSource();
-      musicSrc.buffer = decodedAudio;
-      musicSrc.loop = decodedAudio.duration < totalSec;
-      const musicGain = audioCtx.createGain();
-      musicGain.gain.setValueAtTime(0, audioCtx.currentTime);
-      musicGain.gain.linearRampToValueAtTime(0.75, audioCtx.currentTime + 2);
-      musicGain.gain.setValueAtTime(0.75, audioCtx.currentTime + totalSec - 2);
-      musicGain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + totalSec);
-      musicSrc.connect(musicGain); musicGain.connect(audioDest);
-      musicSrc.start();
+      musicBuf = await audioCtx.decodeAudioData(await musicRes.arrayBuffer());
     }
   } catch (e) { console.warn("MusicGen indisponible, synth ambiant utilisé:", e); }
 
@@ -347,6 +335,21 @@ async function renderVideoToBlob(
     });
   }
 
+  // Le son part avec l'enregistrement : lancé avant les téléchargements (jusqu'à 4 min), il était fini avant la 1re image.
+  buildCinematicAudio(audioCtx, audioDest, thm.id, videoType, totalSec);
+  if (musicBuf) {
+    const t0 = audioCtx.currentTime;
+    const musicSrc = audioCtx.createBufferSource();
+    musicSrc.buffer = musicBuf;
+    musicSrc.loop = musicBuf.duration < totalSec;
+    const musicGain = audioCtx.createGain();
+    musicGain.gain.setValueAtTime(0, t0);
+    musicGain.gain.linearRampToValueAtTime(0.75, t0 + 2);
+    musicGain.gain.setValueAtTime(0.75, t0 + Math.max(2, totalSec - 2));
+    musicGain.gain.linearRampToValueAtTime(0, t0 + totalSec);
+    musicSrc.connect(musicGain); musicGain.connect(audioDest);
+    musicSrc.start(t0); musicSrc.stop(t0 + totalSec);
+  }
   rec.start();
   let gFrame = 0;
   const TRANS = Math.round(fps * 0.45);
@@ -645,6 +648,7 @@ export default function AutoPostPage() {
   const [renderStage, setRenderStage] = useState("");
   const [videoBlobUrl, setVideoBlobUrl] = useState<string | null>(null);
   const [videoCaption, setVideoCaption] = useState("");
+  const [renderError, setRenderError] = useState("");
 
   // Compose
   const [postText, setPostText] = useState("");
@@ -658,6 +662,7 @@ export default function AutoPostPage() {
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [loadingQueue, setLoadingQueue] = useState(false);
   const [queueFilter, setQueueFilter] = useState<"all" | "pending" | "done">("all");
+  const [queueMsg, setQueueMsg] = useState("");
 
 
   // Identifiants : stockés côté serveur dans le trousseau de l'OS. Ici, seulement le formulaire
@@ -770,6 +775,13 @@ export default function AutoPostPage() {
     checkConnection();
   }, [checkConnection]);
 
+  // Serveur lancé ou relancé après l'ouverture de la page : sans ça, les boutons « Connecter » restaient grisés.
+  useEffect(() => {
+    if (connected) return;
+    const id = setInterval(checkConnection, 5000);
+    return () => clearInterval(id);
+  }, [connected, checkConnection]);
+
   const loadQueue = useCallback(async () => {
     if (!connected) return;
     setLoadingQueue(true);
@@ -782,7 +794,7 @@ export default function AutoPostPage() {
   }, [connected]);
 
   // eslint-disable-next-line react-hooks/set-state-in-effect -- lecture initiale après montage (localStorage, URL ou serveur local, absents au rendu serveur)
-  useEffect(() => { if (tab === "queue") loadQueue(); }, [tab, loadQueue]);
+  useEffect(() => { loadQueue(); }, [tab, loadQueue]); // aussi dès la connexion : sinon l'onglet affiche « File (0) »
 
   // ── Login sessions (open browser window for one-time login) ──────────────────
   const loginSession = async (platform: string) => {
@@ -811,9 +823,10 @@ export default function AutoPostPage() {
       };
       if (includeCover && book?.coverDataUrl) body.image_base64 = book.coverDataUrl;
       const res = await fetch(`${SERVER}/api/book/post`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      const data = await res.json() as { results: Record<string, { ok: boolean; error?: string }> };
-      setPostResult(data.results);
-      if (Object.values(data.results).some(r => r.ok)) setPostText("");
+      const data = await res.json().catch(() => ({})) as { results?: Record<string, { ok: boolean; error?: string }>; error?: string };
+      const results = data.results ?? { _error: { ok: false, error: data.error || `HTTP ${res.status}` } };
+      setPostResult(results);
+      if (Object.values(results).some(r => r.ok)) setPostText("");
     } catch (e) { setPostResult({ _error: { ok: false, error: String(e) } }); }
     setPosting(false);
   };
@@ -837,39 +850,42 @@ export default function AutoPostPage() {
   };
 
   const postNextInQueue = async () => {
-    try { await fetch(`${SERVER}/api/book/post-next`, { method: "POST" }); setTimeout(loadQueue, 4000); }
-    catch (e) { console.error(e); }
+    setQueueMsg("");
+    try {
+      const res = await fetch(`${SERVER}/api/book/post-next`, { method: "POST" });
+      const data = await res.json().catch(() => ({})) as { ok?: boolean; message?: string; error?: string };
+      if (!res.ok || data.ok === false) setQueueMsg(`Publication impossible : ${data.message || data.error || `HTTP ${res.status}`}`);
+      setTimeout(loadQueue, 4000);
+    } catch (e) { setQueueMsg(`Serveur injoignable : ${String(e)}`); }
   };
 
   const deleteFromQueue = async (id: string) => {
-    try { const res = await fetch(`${SERVER}/api/book/queue/${id}`, { method: "DELETE" }); if (res.ok) setQueue(q => q.filter(x => x.id !== id)); }
-    catch { /* ignore */ }
+    setQueueMsg("");
+    try {
+      const res = await fetch(`${SERVER}/api/book/queue/${id}`, { method: "DELETE" });
+      if (res.ok) setQueue(q => q.filter(x => x.id !== id));
+      else setQueueMsg(`Suppression refusée (HTTP ${res.status})`);
+    } catch (e) { setQueueMsg(`Serveur injoignable : ${String(e)}`); }
   };
 
   // ── Video ─────────────────────────────────────────────────────────────────────
   const generateScript = async () => {
-    setGenerating(true); setScript(null); if (videoBlobUrl) URL.revokeObjectURL(videoBlobUrl); setVideoBlobUrl(null); setScriptError(null); setActiveVariant(0);
-    // Livre optionnel — fallback sur un sujet universel si aucun livre sélectionné
-    const bookTitle   = book?.title      || "L'Art de Réussir sa Vie";
-    const bookCat     = book?.category   || "Développement Personnel";
-    const bookDesc    = (book as unknown as Record<string, unknown>)?.description as string | undefined;
-    const bookAud     = (book as unknown as Record<string, unknown>)?.targetAudience as string | undefined;
-    const bookThemes  = (book as unknown as Record<string, unknown>)?.themes as string | undefined;
-    const bookPrice   = (book as unknown as Record<string, unknown>)?.price as number | undefined;
-    const bookChaps   = book?.chapters;
+    // Pas de livre fictif : la vidéo finissait sur un titre vide et vantait un livre qui n'existe pas.
+    if (!book) return;
+    setGenerating(true); setScript(null); if (videoBlobUrl) URL.revokeObjectURL(videoBlobUrl); setVideoBlobUrl(null); setScriptError(null); setRenderError(""); setActiveVariant(0);
     try {
       const res = await fetch("/api/video-script", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           type: videoType,
-          bookTitle,
-          category: bookCat,
-          description: bookDesc,
-          targetAudience: bookAud,
-          themes: bookThemes,
-          price: bookPrice,
-          chapters: bookChaps,
+          bookTitle: book.title,
+          category: book.category,
+          description: book.description,
+          targetAudience: book.targetAudience,
+          themes: book.themes,
+          price: book.price,
+          chapters: book.chapters,
         }),
         signal: AbortSignal.timeout(90_000),
       });
@@ -886,8 +902,8 @@ export default function AutoPostPage() {
       console.error("[generateScript]", e);
       const msg = e instanceof Error ? e.message : String(e);
       if (msg.includes("ByteString") || msg.includes("greater than 255")) {
-        setScriptError("TOKEN_CORRUPT");
-      } else if (msg.includes("AbortError") || msg.includes("timeout")) {
+        setScriptError("La clé d'API du serveur contient un caractère invalide (espace ou emoji collé) : recopie-la dans .env.local puis relance le serveur.");
+      } else if ((e instanceof DOMException && e.name === "TimeoutError") || msg.includes("timeout")) {
         setScriptError("Timeout (90s) — le modèle est peut-être surchargé, réessaie dans quelques secondes.");
       } else {
         setScriptError(msg);
@@ -948,7 +964,7 @@ export default function AutoPostPage() {
 
   const renderVideo = async () => {
     if (!script) return;
-    setRendering(true); setRenderProgress(0); if (videoBlobUrl) URL.revokeObjectURL(videoBlobUrl); setVideoBlobUrl(null); setRenderStage("🎨 Génération fond IA (FLUX)…");
+    setRendering(true); setRenderProgress(0); setRenderError(""); if (videoBlobUrl) URL.revokeObjectURL(videoBlobUrl); setVideoBlobUrl(null); setRenderStage("🎨 Génération fond IA (FLUX)…");
     try {
       const slides = buildSlides();
       // Toujours Canvas + Wan2.1 (pas de dépendance serveur Python)
@@ -956,8 +972,7 @@ export default function AutoPostPage() {
       setRenderProgress(100);
       setVideoBlobUrl(url);
     } catch (e) {
-      console.error(e);
-      setRenderStage(`❌ Erreur : ${String(e)}`);
+      setRenderError(`Rendu impossible : ${e instanceof Error ? e.message : String(e)}`);
     }
     setRendering(false);
   };
@@ -1001,7 +1016,7 @@ export default function AutoPostPage() {
         </div>
         <div className="flex items-center gap-2">
           {statusBadge()}
-          <button onClick={checkConnection} className="p-2 bg-white/5 hover:bg-white/10 rounded-xl"><RefreshCw size={13} className={`text-white/40 ${checking ? "animate-spin" : ""}`} /></button>
+          <button onClick={checkConnection} aria-label="Vérifier la connexion au serveur" className="p-2 bg-white/5 hover:bg-white/10 rounded-xl"><RefreshCw size={13} className={`text-white/40 ${checking ? "animate-spin" : ""}`} /></button>
         </div>
       </div>
 
@@ -1031,7 +1046,7 @@ export default function AutoPostPage() {
           { id: "video"   as Tab, icon: Film,    label: "Vidéos IA" },
           { id: "accounts"as Tab, icon: KeyRound,label: "Comptes" },
         ] as const).map(({ id, icon: Icon, label }) => (
-          <button key={id} onClick={() => setTab(id)}
+          <button key={id} onClick={() => setTab(id)} aria-pressed={tab === id}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-all ${tab === id ? "bg-gradient-to-r from-violet-500 to-pink-500 text-white" : "text-white/40 hover:text-white"}`}>
             <Icon size={14} /> {label}
           </button>
@@ -1044,7 +1059,7 @@ export default function AutoPostPage() {
           <div className="lg:col-span-3 space-y-4">
             {/* Book picker */}
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 space-y-3">
-              <select value={selectedBook} onChange={e => setSelectedBook(e.target.value)}
+              <select aria-label="Livre du post" value={selectedBook} onChange={e => setSelectedBook(e.target.value)}
                 className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none">
                 <option value="">— Sélectionne un livre (optionnel) —</option>
                 {books.map(b => <option key={b.id} value={b.id}>{b.title} ({b.category})</option>)}
@@ -1062,25 +1077,25 @@ export default function AutoPostPage() {
             </div>
 
             {book && (
-              <ChapterPoster book={book} server={SERVER} platforms={selectedPlatforms} includeCover={includeCover}
+              <ChapterPoster key={book.id} book={book} server={SERVER} platforms={selectedPlatforms} includeCover={includeCover}
                 connected={!!connected} onResults={setPostResult} onQueued={loadQueue} />
             )}
 
             {/* Text */}
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 space-y-2">
               <div className="flex justify-between items-center">
-                <label className="text-white/50 text-xs">Texte du post</label>
+                <label htmlFor="ap-text" className="text-white/50 text-xs">Texte du post</label>
                 <span className="text-white/25 text-xs">{postText.length}</span>
               </div>
-              <textarea value={postText} onChange={e => setPostText(e.target.value)}
+              <textarea id="ap-text" value={postText} onChange={e => setPostText(e.target.value)}
                 placeholder="Écris ou génère ta légende..." rows={7}
                 className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white placeholder-white/20 text-sm focus:outline-none focus:border-violet-500/50 resize-none" />
             </div>
 
             {/* Schedule */}
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4">
-              <label className="text-white/50 text-xs mb-2 block">Programmer à (optionnel)</label>
-              <input type="datetime-local" value={scheduleAt} onChange={e => setScheduleAt(e.target.value)}
+              <label htmlFor="ap-when" className="text-white/50 text-xs mb-2 block">Programmer à (optionnel)</label>
+              <input id="ap-when" type="datetime-local" value={scheduleAt} onChange={e => setScheduleAt(e.target.value)}
                 className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none" />
             </div>
 
@@ -1116,14 +1131,14 @@ export default function AutoPostPage() {
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 space-y-2">
               <label className="text-white/50 text-xs mb-2 block">Plateformes</label>
               {PLATFORMS.map(p => (
-                <button key={p.id} onClick={() => setSelectedPlatforms(prev => prev.includes(p.id) ? prev.filter(x => x !== p.id) : [...prev, p.id])}
+                <button key={p.id} aria-pressed={selectedPlatforms.includes(p.id)} onClick={() => setSelectedPlatforms(prev => prev.includes(p.id) ? prev.filter(x => x !== p.id) : [...prev, p.id])}
                   className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl border text-sm font-medium transition-all ${selectedPlatforms.includes(p.id) ? p.bg + " " + p.color : "bg-white/[0.02] border-white/[0.06] text-white/30"}`}>
                   <span className="flex-1 text-left">{p.label}</span>
                   {selectedPlatforms.includes(p.id) && <Check size={14} />}
                 </button>
               ))}
             </div>
-            <button onClick={() => setIncludeCover(v => !v)}
+            <button onClick={() => setIncludeCover(v => !v)} aria-pressed={includeCover}
               className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl border text-sm font-medium transition-all ${includeCover ? "bg-violet-500/20 border-violet-500/30 text-violet-300" : "bg-white/[0.02] border-white/[0.06] text-white/30"}`}>
               <ImageIcon size={16} /> <span className="flex-1 text-left">Inclure la couverture</span>
               {includeCover && <Check size={14} />}
@@ -1150,7 +1165,7 @@ export default function AutoPostPage() {
           <div className="flex items-center justify-between">
             <div className="flex gap-1 bg-white/[0.03] border border-white/[0.06] rounded-xl p-1">
               {(["all", "pending", "done"] as const).map(f => (
-                <button key={f} onClick={() => setQueueFilter(f)}
+                <button key={f} onClick={() => setQueueFilter(f)} aria-pressed={queueFilter === f}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${queueFilter === f ? "bg-violet-500 text-white" : "text-white/40 hover:text-white"}`}>
                   {f === "all" ? "Tous" : f === "pending" ? `Attente (${pendingCount})` : "Publiés"}
                 </button>
@@ -1161,9 +1176,10 @@ export default function AutoPostPage() {
                 className="flex items-center gap-2 px-4 py-2 bg-emerald-500/20 border border-emerald-500/30 hover:bg-emerald-500/30 text-emerald-300 rounded-xl text-xs font-medium disabled:opacity-40 transition-colors">
                 <Play size={12} /> Poster le suivant
               </button>
-              <button onClick={loadQueue} className="p-2 bg-white/5 hover:bg-white/10 rounded-xl"><RefreshCw size={13} className={`text-white/40 ${loadingQueue ? "animate-spin" : ""}`} /></button>
+              <button onClick={loadQueue} aria-label="Recharger la file" className="p-2 bg-white/5 hover:bg-white/10 rounded-xl"><RefreshCw size={13} className={`text-white/40 ${loadingQueue ? "animate-spin" : ""}`} /></button>
             </div>
           </div>
+          {queueMsg && <p role="alert" className="text-red-300 text-xs bg-red-500/10 border border-red-500/25 rounded-xl p-3">{queueMsg}</p>}
           {filteredQueue.length === 0 ? (
             <div className="text-center py-16"><List size={32} className="text-white/15 mx-auto mb-3" /><p className="text-white/30">File vide</p></div>
           ) : (
@@ -1193,7 +1209,7 @@ export default function AutoPostPage() {
                     )}
                   </div>
                   {item.status === "pending" && (
-                    <button onClick={() => deleteFromQueue(item.id)} className="p-1.5 hover:bg-red-500/20 rounded-lg shrink-0">
+                    <button onClick={() => deleteFromQueue(item.id)} aria-label={`Supprimer de la file : ${item.text.slice(0, 40)}`} className="p-1.5 hover:bg-red-500/20 rounded-lg shrink-0">
                       <Trash2 size={12} className="text-white/25 hover:text-red-400" />
                     </button>
                   )}
@@ -1210,8 +1226,9 @@ export default function AutoPostPage() {
           <div className="space-y-4">
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 space-y-3">
               <h2 className="text-white font-semibold text-sm">Livre</h2>
-              <select value={selectedBook} onChange={e => { setSelectedBook(e.target.value); setScript(null); setVideoBlobUrl(null); }}
-                className="w-full bg-[#111] border border-white/10 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none">
+              <select id="ap-video-book" aria-label="Livre de la vidéo" value={selectedBook} disabled={generating || rendering}
+                onChange={e => { setSelectedBook(e.target.value); setScript(null); if (videoBlobUrl) URL.revokeObjectURL(videoBlobUrl); setVideoBlobUrl(null); setVideoCaption(""); setRenderError(""); }}
+                className="w-full bg-[#111] disabled:opacity-50 border border-white/10 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none">
                 <option value="">— Sélectionner —</option>
                 {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
               </select>
@@ -1219,7 +1236,8 @@ export default function AutoPostPage() {
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 space-y-2">
               <h2 className="text-white font-semibold text-sm mb-2">Type</h2>
               {VIDEO_TYPES.map(vt => (
-                <button key={vt.id} onClick={() => { setVideoType(vt.id); setScript(null); setVideoBlobUrl(null); }}
+                <button key={vt.id} disabled={generating || rendering} aria-pressed={videoType === vt.id}
+                  onClick={() => { setVideoType(vt.id); setScript(null); if (videoBlobUrl) URL.revokeObjectURL(videoBlobUrl); setVideoBlobUrl(null); setVideoCaption(""); }}
                   className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl border text-left transition-all ${videoType === vt.id ? "bg-white/8 border-violet-500/40" : "bg-white/[0.02] border-white/[0.05]"}`}>
                   <div className={`w-8 h-8 rounded-lg bg-gradient-to-br ${vt.color} flex items-center justify-center shrink-0`}><vt.icon size={14} className="text-white" /></div>
                   <div><p className={`text-sm font-medium ${videoType === vt.id ? "text-white" : "text-white/60"}`}>{vt.label} <span className="text-white/30 text-xs">{vt.duration}</span></p><p className="text-white/30 text-xs">{vt.desc}</p></div>
@@ -1228,10 +1246,10 @@ export default function AutoPostPage() {
             </div>
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 space-y-3">
               <div className="grid grid-cols-3 gap-1.5">
-                {FORMATS.map(f => <button key={f.id} onClick={() => setVideoFormat(f.id)} className={`px-2 py-1.5 rounded-lg border text-xs transition-all ${videoFormat === f.id ? "border-violet-500/40 bg-violet-500/10 text-white" : "border-white/[0.05] text-white/40"}`}>{f.label}</button>)}
+                {FORMATS.map(f => <button key={f.id} aria-pressed={videoFormat === f.id} onClick={() => setVideoFormat(f.id)} className={`px-2 py-1.5 rounded-lg border text-xs transition-all ${videoFormat === f.id ? "border-violet-500/40 bg-violet-500/10 text-white" : "border-white/[0.05] text-white/40"}`}>{f.label}</button>)}
               </div>
               <div className="grid grid-cols-3 gap-1.5">
-                {THEMES.map(t => <button key={t.id} onClick={() => setVideoTheme(t.id)} className={`flex flex-col items-center gap-1 p-1.5 rounded-lg border transition-all ${videoTheme === t.id ? "border-violet-500/50" : "border-white/[0.05]"}`}><div className="w-full h-5 rounded" style={{ background: `linear-gradient(135deg, ${t.bg1}, ${t.bg2})`, border: `1.5px solid ${t.accent}50` }} /><span className="text-xs text-white/40">{t.label}</span></button>)}
+                {THEMES.map(t => <button key={t.id} aria-pressed={videoTheme === t.id} onClick={() => setVideoTheme(t.id)} className={`flex flex-col items-center gap-1 p-1.5 rounded-lg border transition-all ${videoTheme === t.id ? "border-violet-500/50" : "border-white/[0.05]"}`}><div className="w-full h-5 rounded" style={{ background: `linear-gradient(135deg, ${t.bg1}, ${t.bg2})`, border: `1.5px solid ${t.accent}50` }} /><span className="text-xs text-white/40">{t.label}</span></button>)}
               </div>
 
               {/* ── Style visuel ─────────────────────────────────────────── */}
@@ -1239,7 +1257,7 @@ export default function AutoPostPage() {
                 <p className="text-white/40 text-xs mb-1.5 font-medium">Style visuel</p>
                 <div className="grid grid-cols-3 gap-1.5">
                   {VISUAL_STYLES.map(vs => (
-                    <button key={vs.id} onClick={() => setVisualStyle(vs.id)}
+                    <button key={vs.id} aria-pressed={visualStyle === vs.id} onClick={() => setVisualStyle(vs.id)}
                       className={`flex flex-col items-center gap-1 p-2 rounded-xl border text-center transition-all ${visualStyle === vs.id ? "border-violet-500/60 bg-violet-500/10" : "border-white/[0.06] hover:border-white/20"}`}>
                       <span className="text-lg leading-none">{vs.emoji}</span>
                       <span className={`text-xs font-semibold ${visualStyle === vs.id ? "text-white" : "text-white/50"}`}>{vs.label}</span>
@@ -1263,16 +1281,16 @@ export default function AutoPostPage() {
           </div>
 
           <div className="space-y-4">
-            <button onClick={generateScript} disabled={generating}
+            <button onClick={generateScript} disabled={generating || rendering || !book}
               className="w-full flex items-center justify-center gap-2 py-3.5 bg-gradient-to-r from-violet-500 to-pink-500 hover:from-violet-600 hover:to-pink-600 disabled:opacity-40 text-white rounded-2xl font-semibold transition-all">
               {generating ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
               {generating ? "Génération du script IA…" : "Générer le script IA"}
             </button>
             {!book && (
-              <p className="text-center text-white/30 text-xs">Sans livre sélectionné : sujet générique utilisé</p>
+              <p className="text-center text-white/30 text-xs">Choisis un livre pour générer son script.</p>
             )}
             {scriptError && (
-              <div className="bg-red-500/10 border border-red-500/25 rounded-2xl p-4">
+              <div role="alert" className="bg-red-500/10 border border-red-500/25 rounded-2xl p-4">
                 <p className="text-red-400 text-xs font-semibold mb-1">❌ Erreur de génération</p>
                 <p className="text-red-300/80 text-xs leading-relaxed">{scriptError}</p>
               </div>
@@ -1394,7 +1412,7 @@ export default function AutoPostPage() {
                 </div>
                 {videoCaption && (
                   <div className="pt-2 border-t border-white/[0.06]">
-                    <div className="flex justify-between mb-1"><span className="text-white/40 text-xs">Légende</span><button onClick={() => navigator.clipboard.writeText(videoCaption)} className="text-white/40 hover:text-white text-xs flex items-center gap-1"><Copy size={10} /> Copier</button></div>
+                    <div className="flex justify-between mb-1"><span className="text-white/40 text-xs">Légende</span><CopyButton text={videoCaption} label="légende" /></div>
                     <textarea value={videoCaption} onChange={e => setVideoCaption(e.target.value)} rows={3} className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2 text-white/60 text-xs focus:outline-none resize-none" />
                     <button onClick={() => { setPostText(videoCaption); setTab("compose"); }} className="mt-2 w-full flex items-center justify-center gap-1.5 py-2 bg-violet-500/20 border border-violet-500/30 text-violet-300 rounded-xl text-xs hover:bg-violet-500/30 transition-colors"><Send size={11} /> Utiliser dans Composer</button>
                   </div>
@@ -1423,6 +1441,7 @@ export default function AutoPostPage() {
                     </div>
                   </div>
                 )}
+                {renderError && !rendering && <p role="alert" className="text-red-300 text-xs bg-red-500/10 border border-red-500/25 rounded-xl p-3">{renderError}</p>}
                 {videoBlobUrl && (
                   <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 space-y-3">
                     <p className="text-emerald-400 text-sm font-semibold flex items-center gap-1.5"><CheckCircle size={14} /> Vidéo prête !</p>
@@ -1454,10 +1473,10 @@ export default function AutoPostPage() {
               {accounts.instagram?.connected && <button onClick={() => deleteCredential("instagram")} className="ml-auto text-xs text-white/40 hover:text-red-300">Déconnecter</button>}
             </div>
             <p className="text-white/40 text-xs">Identifiant + mot de passe → publication directe via instagrapi (sans API officielle)</p>
-            <input value={igUser} onChange={e => setIgUser(e.target.value)} autoComplete="off"
+            <input value={igUser} onChange={e => setIgUser(e.target.value)} autoComplete="off" aria-label="Nom d'utilisateur Instagram"
               placeholder="Nom d'utilisateur Instagram" className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none" />
             <div className="relative">
-              <input type={showPwd ? "text" : "password"} value={igPwd} autoComplete="new-password"
+              <input type={showPwd ? "text" : "password"} value={igPwd} autoComplete="new-password" aria-label="Mot de passe Instagram"
                 onChange={e => setIgPwd(e.target.value)}
                 placeholder="Mot de passe Instagram" className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none pr-10" />
               <button onClick={() => setShowPwd(v => !v)} aria-label={showPwd ? "Masquer le mot de passe" : "Afficher le mot de passe"} className="absolute right-3 top-1/2 -translate-y-1/2 text-white/30">{showPwd ? <EyeOff size={14} /> : <Eye size={14} />}</button>
@@ -1529,7 +1548,7 @@ export default function AutoPostPage() {
           <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 space-y-4">
             <div>
               <p className="text-white font-semibold text-sm mb-0.5">🎬 Pexels — Fond vidéo réel</p>
-              <p className="text-white/40 text-xs mb-2">Compte gratuit → <a href="https://www.pexels.com/api/" target="_blank" className="text-blue-400 underline">pexels.com/api</a> · Copie ta clé ici</p>
+              <p className="text-white/40 text-xs mb-2">Compte gratuit → <a href="https://www.pexels.com/api/" target="_blank" rel="noopener noreferrer" className="text-blue-400 underline">pexels.com/api</a> · Copie ta clé ici</p>
               <div className="flex gap-2">
                 <input
                   type="password"

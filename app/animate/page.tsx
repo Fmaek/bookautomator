@@ -57,7 +57,8 @@ export default function AnimatePage() {
     load();
     const id = active ? setInterval(load, POLL_MS) : undefined;
     return () => { stop = true; if (id) clearInterval(id); };
-  }, [book, active]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- l'id suffit : l'objet livre change à chaque sauvegarde
+  }, [book?.id, active]);
 
   const refresh = async () => {
     if (!book) return;
@@ -131,8 +132,12 @@ export default function AnimatePage() {
     } catch (e) { setBookFilm({ state: "error", msg: e instanceof Error ? e.message : "Assemblage impossible" }); }
   };
 
-  const act = async (id: string, method: "DELETE" | "POST") => {
-    await fetch(`/api/animate/jobs/${encodeURIComponent(id)}`, { method }).catch(() => {});
+  const act = async (j: JobView, method: "DELETE" | "POST") => {
+    if (method === "DELETE" && j.status === "done" && !window.confirm(`Supprimer le film du chapitre ${j.chapterIndex + 1} ? Il faudra refaire le rendu.`)) return;
+    setError("");
+    const res = await fetch(`/api/animate/jobs/${encodeURIComponent(j.id)}`, { method }).catch(() => null);
+    const d = await res?.json().catch(() => ({}));
+    if (!res?.ok || !d?.ok) setError(d?.error || "Action impossible : serveur injoignable.");
     await refresh();
   };
 
@@ -280,12 +285,12 @@ export default function AnimatePage() {
                     </div>
                     <div className="flex gap-1 shrink-0">
                       {(j.status === "error" || j.status === "cancelled") && (
-                        <button onClick={() => act(j.id, "POST")} className="p-1.5 hover:bg-white/10 rounded-lg" title="Relancer" aria-label="Relancer le rendu"><RotateCcw size={14} className="text-white/50" /></button>
+                        <button onClick={() => act(j, "POST")} className="p-1.5 hover:bg-white/10 rounded-lg" title="Relancer" aria-label="Relancer le rendu"><RotateCcw size={14} className="text-white/50" /></button>
                       )}
                       {j.status === "done" && (
                         <a href={`/api/animate/jobs/${j.id}/video?download=1`} className="p-1.5 hover:bg-white/10 rounded-lg" title="Télécharger" aria-label="Télécharger la vidéo"><Download size={14} className="text-white/50" /></a>
                       )}
-                      <button onClick={() => act(j.id, "DELETE")} className="p-1.5 hover:bg-red-500/10 rounded-lg"
+                      <button onClick={() => act(j, "DELETE")} className="p-1.5 hover:bg-red-500/10 rounded-lg"
                         title={running ? "Annuler" : "Supprimer"} aria-label={running ? "Annuler le rendu" : "Supprimer la vidéo"}>
                         <Trash2 size={14} className="text-white/40" />
                       </button>

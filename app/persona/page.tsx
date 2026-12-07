@@ -65,8 +65,8 @@ export default function PersonaPage() {
             <h2 className="text-white font-semibold">Créer le persona</h2>
 
             <div>
-              <label className="text-white/60 text-xs mb-1.5 block">Niche éditoriale *</label>
-              <input value={niche} onChange={e => setNiche(e.target.value)}
+              <label htmlFor="persona-niche" className="text-white/60 text-xs mb-1.5 block">Niche éditoriale *</label>
+              <input id="persona-niche" value={niche} onChange={e => setNiche(e.target.value)}
                 placeholder="Ex: Développement personnel, Finance, Parentalité, Santé..." className={ic} />
             </div>
 
@@ -74,7 +74,7 @@ export default function PersonaPage() {
               <label className="text-white/60 text-xs mb-1.5 block">Style d&apos;écriture</label>
               <div className="grid grid-cols-2 gap-2">
                 {STYLES.map(s => (
-                  <button key={s} onClick={() => setStyle(s)}
+                  <button key={s} onClick={() => setStyle(s)} aria-pressed={style === s}
                     className={`py-2 px-3 rounded-xl text-xs border transition-all text-left ${style === s ? "bg-indigo-500/20 border-indigo-500/40 text-indigo-300" : "border-white/[0.06] text-white/50 hover:border-white/10"}`}>
                     {s}
                   </button>
@@ -83,13 +83,13 @@ export default function PersonaPage() {
             </div>
 
             <div>
-              <label className="text-white/60 text-xs mb-1.5 block">Valeurs du persona</label>
-              <input value={values} onChange={e => setValues(e.target.value)} className={ic} />
+              <label htmlFor="persona-values" className="text-white/60 text-xs mb-1.5 block">Valeurs du persona</label>
+              <input id="persona-values" value={values} onChange={e => setValues(e.target.value)} className={ic} />
             </div>
 
             <div>
-              <label className="text-white/60 text-xs mb-1.5 block">Inspiration nom réel (optionnel)</label>
-              <input value={realName} onChange={e => setRealName(e.target.value)}
+              <label htmlFor="persona-realname" className="text-white/60 text-xs mb-1.5 block">Inspiration nom réel (optionnel)</label>
+              <input id="persona-realname" value={realName} onChange={e => setRealName(e.target.value)}
                 placeholder="Pour inspirer le nom de plume..." className={ic} />
             </div>
 

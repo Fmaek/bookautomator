@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { request as httpsReq } from "https";
+import { createLlm, MODEL } from "@/lib/llm";
+
+// Un faux chiffre, un faux témoignage ou une fausse citation publiés trompent le lecteur (pratique commerciale trompeuse).
+const HONEST = "\nN'invente aucun chiffre, statistique, pourcentage, nombre de lecteurs ou de livres lus, avis, témoignage ni résultat obtenu. Ne prétends pas que des lecteurs ont été transformés. Appuie-toi seulement sur les informations du livre fournies.";
 
 // ── Augmenter le timeout Vercel (60s max sur Hobby, 300s sur Pro) ─────────────
 export const maxDuration = 60;
@@ -44,6 +48,18 @@ async function callQwen(
   temperature = 0.90
 ): Promise<string> {
   let lastError = "";
+  const sys = messages[0]?.role === "system" ? [{ ...messages[0], content: messages[0].content + HONEST }, ...messages.slice(1)] : messages;
+  messages = sys;
+  const groqKey = process.env.GROQ_API_KEY;
+  if (groqKey) {
+    try {
+      const c = await createLlm(groqKey).chat.completions.create({ model: MODEL, messages, max_tokens: maxTokens, temperature });
+      const content = c.choices?.[0]?.message?.content ?? "";
+      if (content.trim()) return content;
+      lastError = "réponse vide du moteur principal";
+    } catch (e) { lastError = String(e); }
+  }
+  if (!hfToken) throw new Error(`Indisponible — ${lastError || "aucune clé d'IA configurée"}`);
   for (const model of MODELS) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
@@ -168,7 +184,7 @@ RÉPONDS UNIQUEMENT EN JSON VALIDE, AUCUN AUTRE TEXTE.`
     },
     {
       role: "user",
-      content: `${ctx}\nDÉCLENCHEURS: ${triggers}\n\nJSON EXACT:\n{\n  "hooks": ["HOOK 1 pattern interrupt", "HOOK 2 question douleur", "HOOK 3 stat ou promesse"],\n  "slides": [\n    {"text": "HOOK PRINCIPAL", "duration": 2, "style": "big"},\n    {"text": "problème ressenti par l'audience", "duration": 2.5, "style": "normal"},\n    {"text": "CE QUE CE LIVRE CHANGE", "duration": 2.5, "style": "big"},\n    {"text": "résultat concret promis", "duration": 2.5, "style": "normal"},\n    {"text": "LIEN EN BIO — DISPONIBLE MAINTENANT", "duration": 3, "style": "cta"}\n  ],\n  "captions": {\n    "instagram": "caption Instagram 200-300 mots + 15 hashtags",\n    "tiktok": "caption TikTok 50-80 mots + 6 hashtags viraux",\n    "youtube": "description YouTube Shorts 80-120 mots + mots-clés SEO"\n  }\n}`
+      content: `${ctx}\nDÉCLENCHEURS: ${triggers}\n\nJSON EXACT:\n{\n  "hooks": ["HOOK 1 pattern interrupt", "HOOK 2 question douleur", "HOOK 3 promesse tirée du livre"],\n  "slides": [\n    {"text": "HOOK PRINCIPAL", "duration": 2, "style": "big"},\n    {"text": "problème ressenti par l'audience", "duration": 2.5, "style": "normal"},\n    {"text": "CE QUE CE LIVRE CHANGE", "duration": 2.5, "style": "big"},\n    {"text": "résultat concret promis", "duration": 2.5, "style": "normal"},\n    {"text": "LIEN EN BIO — DISPONIBLE MAINTENANT", "duration": 3, "style": "cta"}\n  ],\n  "captions": {\n    "instagram": "caption Instagram 200-300 mots + 15 hashtags",\n    "tiktok": "caption TikTok 50-80 mots + 6 hashtags viraux",\n    "youtube": "description YouTube Shorts 80-120 mots + mots-clés SEO"\n  }\n}`
     }
   ], 1600, 0.92);
   return parseJson(raw);
@@ -182,6 +198,7 @@ async function generateCitation(hf: string, ctx: string, triggers: string) {
       content: `Tu es expert en extraction et mise en valeur de citations pour les réseaux sociaux.
 3 styles : Philosophique (fait réfléchir), Émotionnel (touche le cœur), Provocateur (dérange et intrigue).
 Citation = autonome (compréhensible sans contexte), courte (max 2 phrases), mémorable.
+"quote" = phrase recopiée MOT POUR MOT depuis les EXTRAITS fournis (elle sera affichée entre guillemets comme venant du livre). Sans extrait, "quote" = phrase d'accroche sur le thème, jamais présentée comme tirée du livre.
 RÉPONDS UNIQUEMENT EN JSON VALIDE.`
     },
     {
@@ -199,12 +216,12 @@ async function generatePromo(hf: string, ctx: string, triggers: string) {
       role: "system",
       content: `Tu es directeur créatif spécialisé en vidéos promotionnelles pour livres et infoproduits.
 Tu utilises PAS (Problème → Agitation → Solution) + Before/After/Bridge.
-Sois SPÉCIFIQUE (chiffres, résultats concrets), ÉMOTIONNEL (touche la vraie douleur), CRÉDIBLE.
+Sois SPÉCIFIQUE (ce que le livre contient vraiment), ÉMOTIONNEL (touche la vraie douleur), CRÉDIBLE.
 RÉPONDS UNIQUEMENT EN JSON VALIDE.`
     },
     {
       role: "user",
-      content: `${ctx}\nDÉCLENCHEURS: ${triggers}\n\nJSON EXACT:\n{\n  "headline": "accroche ultra-percutante",\n  "angle_a": {\n    "name": "Angle Problème",\n    "slides": [\n      {"text": "LE PROBLÈME", "subtext": "douleur spécifique", "duration": 4, "style": "big"},\n      {"text": "Et si ce n'était pas ta faute?", "subtext": "réencadrage", "duration": 4, "style": "normal"},\n      {"text": "CE LIVRE EXPLIQUE POURQUOI", "subtext": "promesse", "duration": 4, "style": "big"},\n      {"text": "Bénéfice 1 concret", "subtext": "résultat mesurable", "duration": 4, "style": "normal"},\n      {"text": "Bénéfice 2 concret", "subtext": "résultat mesurable", "duration": 4, "style": "normal"},\n      {"text": "REJOINS LES LECTEURS QUI ONT CHANGÉ", "subtext": "Lien en bio", "duration": 10, "style": "cta"}\n    ]\n  },\n  "angle_b": {\n    "name": "Angle Transformation",\n    "slides": [\n      {"text": "AVANT CE LIVRE", "subtext": "situation de départ douloureuse", "duration": 4, "style": "big"},\n      {"text": "APRÈS…", "subtext": "transformation désirable", "duration": 4, "style": "big"},\n      {"text": "Ce que tu vas apprendre", "subtext": "bénéfice principal", "duration": 4, "style": "normal"},\n      {"text": "Ce que tu vas ressentir", "subtext": "état cible", "duration": 4, "style": "normal"},\n      {"text": "Ce que ça va changer", "subtext": "impact concret", "duration": 4, "style": "normal"},\n      {"text": "COMMENCE AUJOURD'HUI", "subtext": "Lien en bio", "duration": 10, "style": "cta"}\n    ]\n  },\n  "captions": {"instagram": "...", "tiktok": "...", "youtube": "..."}\n}`
+      content: `${ctx}\nDÉCLENCHEURS: ${triggers}\n\nJSON EXACT:\n{\n  "headline": "accroche ultra-percutante",\n  "angle_a": {\n    "name": "Angle Problème",\n    "slides": [\n      {"text": "LE PROBLÈME", "subtext": "douleur spécifique", "duration": 4, "style": "big"},\n      {"text": "Et si ce n'était pas ta faute?", "subtext": "réencadrage", "duration": 4, "style": "normal"},\n      {"text": "CE LIVRE EXPLIQUE POURQUOI", "subtext": "promesse", "duration": 4, "style": "big"},\n      {"text": "Bénéfice 1 concret", "subtext": "ce que le livre apporte", "duration": 4, "style": "normal"},\n      {"text": "Bénéfice 2 concret", "subtext": "ce que le livre apporte", "duration": 4, "style": "normal"},\n      {"text": "DÉCOUVRE-LE MAINTENANT", "subtext": "Lien en bio", "duration": 10, "style": "cta"}\n    ]\n  },\n  "angle_b": {\n    "name": "Angle Transformation",\n    "slides": [\n      {"text": "AVANT CE LIVRE", "subtext": "situation de départ douloureuse", "duration": 4, "style": "big"},\n      {"text": "APRÈS…", "subtext": "transformation désirable", "duration": 4, "style": "big"},\n      {"text": "Ce que tu vas apprendre", "subtext": "bénéfice principal", "duration": 4, "style": "normal"},\n      {"text": "Ce que tu vas ressentir", "subtext": "état cible", "duration": 4, "style": "normal"},\n      {"text": "Ce que ça va changer", "subtext": "impact concret", "duration": 4, "style": "normal"},\n      {"text": "COMMENCE AUJOURD'HUI", "subtext": "Lien en bio", "duration": 10, "style": "cta"}\n    ]\n  },\n  "captions": {"instagram": "...", "tiktok": "...", "youtube": "..."}\n}`
     }
   ], 1800, 0.88);
   return parseJson(raw);
@@ -235,13 +252,13 @@ async function generateShorts(hf: string, ctx: string, triggers: string) {
     {
       role: "system",
       content: `Tu es créateur viral avec 5M+ abonnés TikTok/YouTube Shorts.
-Formules qui explosent les vues : "POV: tu viens de réaliser que...", "La raison pour laquelle 97% échouent à...", "Personne ne te dit la vérité sur...", "J'ai lu 500 livres. Celui-là a tout changé."
+Formules qui explosent les vues : "POV: tu viens de réaliser que...", "Personne ne te dit la vérité sur...", "Ce que personne n'ose dire sur...".
 Script : naturel, comme quelqu'un qui parle à son téléphone. Texte écran : max 6 mots.
 RÉPONDS UNIQUEMENT EN JSON VALIDE.`
     },
     {
       role: "user",
-      content: `${ctx}\nDÉCLENCHEURS: ${triggers}\n\nJSON EXACT:\n{\n  "hooks": [\n    "HOOK VIRAL 1 — style POV ou personne ne te dit que...",\n    "HOOK VIRAL 2 — stat choc ou promesse folle",\n    "HOOK VIRAL 3 — confession personnelle ou révélation"\n  ],\n  "script": "script complet parlé à voix haute (150-170 mots, ton décontracté et direct)",\n  "segments": [\n    {"label": "Hook (0-3s)", "text": "phrase d'ouverture choc", "onscreen": "TEXTE COURT"},\n    {"label": "Problème (3-12s)", "text": "douleur de l'audience", "onscreen": "MOTS CLÉS"},\n    {"label": "Agitation (12-22s)", "text": "pourquoi c'est grave", "onscreen": "IMPACT"},\n    {"label": "Solution (22-40s)", "text": "ce que le livre apporte", "onscreen": "CE QUE TU APPRENDS"},\n    {"label": "Preuve (40-52s)", "text": "résultat ou citation", "onscreen": "RÉSULTAT"},\n    {"label": "CTA (52-60s)", "text": "appel à l'action urgent", "onscreen": "LIEN EN BIO 👇"}\n  ],\n  "onscreenText": ["TEXTE 1 (6 mots max)", "TEXTE 2", "TEXTE 3", "TEXTE 4", "TEXTE 5"],\n  "captions": {"instagram": "...", "tiktok": "...", "youtube": "..."}\n}`
+      content: `${ctx}\nDÉCLENCHEURS: ${triggers}\n\nJSON EXACT:\n{\n  "hooks": [\n    "HOOK VIRAL 1 — style POV ou personne ne te dit que...",\n    "HOOK VIRAL 2 — question qui touche la douleur",\n    "HOOK VIRAL 3 — révélation tirée du livre"\n  ],\n  "script": "script complet parlé à voix haute (150-170 mots, ton décontracté et direct)",\n  "segments": [\n    {"label": "Hook (0-3s)", "text": "phrase d'ouverture choc", "onscreen": "TEXTE COURT"},\n    {"label": "Problème (3-12s)", "text": "douleur de l'audience", "onscreen": "MOTS CLÉS"},\n    {"label": "Agitation (12-22s)", "text": "pourquoi c'est grave", "onscreen": "IMPACT"},\n    {"label": "Solution (22-40s)", "text": "ce que le livre apporte", "onscreen": "CE QUE TU APPRENDS"},\n    {"label": "Extrait (40-52s)", "text": "phrase tirée des extraits du livre", "onscreen": "EXTRAIT"},\n    {"label": "CTA (52-60s)", "text": "appel à l'action urgent", "onscreen": "LIEN EN BIO 👇"}\n  ],\n  "onscreenText": ["TEXTE 1 (6 mots max)", "TEXTE 2", "TEXTE 3", "TEXTE 4", "TEXTE 5"],\n  "captions": {"instagram": "...", "tiktok": "...", "youtube": "..."}\n}`
     }
   ], 2200, 0.93);
   return parseJson(raw);
@@ -280,16 +297,16 @@ export async function POST(req: NextRequest) {
     if (!hasContent) {
       console.error("[video-script] Résultat vide pour type:", body.type, "result:", JSON.stringify(result).slice(0, 100));
       return NextResponse.json({
-        error: "Génération Qwen échouée",
+        error: "Génération du script échouée",
         detail: "Le modèle a retourné une réponse vide ou non-parseable. Réessaie dans quelques secondes.",
       }, { status: 500 });
     }
     return NextResponse.json(result);
   } catch (e) {
-    console.error("[video-script/qwen]", e);
+    console.error("[video-script]", e);
     const msg = String(e);
     return NextResponse.json({
-      error: "Génération Qwen échouée",
+      error: "Génération du script échouée",
       detail: msg.includes("401") ? "Token HuggingFace invalide ou expiré" :
               msg.includes("429") ? "Limite de taux HuggingFace atteinte — réessaie dans 1 minute" :
               msg.includes("503") ? "Modèle en cours de chargement — réessaie dans 30 secondes" :

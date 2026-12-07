@@ -43,14 +43,14 @@ export default function DiscoverPage() {
     }
   };
 
-  const search = async () => {
-    if (!query.trim() || loading) return; // Entrée pendant une recherche : pas de double requête
+  const search = async (q = query, t = type) => {
+    if (!q.trim() || loading) return; // Entrée pendant une recherche : pas de double requête
     setLoading(true);
     setBooks([]);
     setError("");
     setSearched(false);
     try {
-      const params = new URLSearchParams({ q: query.trim(), type, pdf: pdfOnly ? "1" : "0", lang: allLanguages ? "all" : "fr" });
+      const params = new URLSearchParams({ q: q.trim(), type: t, pdf: pdfOnly ? "1" : "0", lang: allLanguages ? "all" : "fr" });
       const res = await fetch(`/api/search-books?${params}`);
       const data = await res.json();
       if (data.error) setError("Erreur lors de la recherche. Vérifie ta connexion.");
@@ -116,7 +116,7 @@ export default function DiscoverPage() {
               className="w-full bg-white/5 border border-white/10 rounded-xl pl-10 pr-4 py-3 text-white placeholder-white/30 text-sm focus:outline-none focus:border-sky-500/50"
             />
           </div>
-          <button onClick={search} disabled={loading || !query.trim()}
+          <button onClick={() => search()} disabled={loading || !query.trim()}
             className="flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 disabled:opacity-40 text-white rounded-xl font-medium transition-all">
             {loading ? <Loader2 size={15} className="animate-spin" /> : <Search size={15} />}
             {loading ? "Recherche..." : "Chercher"}
@@ -291,7 +291,7 @@ export default function DiscoverPage() {
           </p>
           <div className="mt-6 grid grid-cols-2 gap-2 text-xs text-white/20">
             {["Victor Hugo", "Mahmoud Darwish", "Aimé Césaire", "Voltaire"].map(ex => (
-              <button key={ex} onClick={() => { setQuery(ex); setType("author"); }}
+              <button key={ex} onClick={() => { setQuery(ex); setType("author"); void search(ex, "author"); }}
                 className="px-3 py-2 bg-white/[0.03] border border-white/[0.06] rounded-xl hover:border-white/10 hover:text-white/40 transition-all text-left">
                 🔍 {ex}
               </button>

@@ -35,7 +35,14 @@ Potentiel = "Viral", "Élevé" ou "Moyen". ${category ? "Reste dans cette catég
     const text = completion.choices[0].message.content?.trim() || "{}";
     const clean = text.replace(/```json\n?|\n?```/g, "").trim();
     const json = JSON.parse(clean);
-    return NextResponse.json(json);
+    const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+    const trends = (Array.isArray(json.trends) ? json.trends : [])
+      .map((t: Record<string, unknown>) => ({
+        topic: str(t?.topic), engagement: str(t?.engagement), category: str(t?.category) || "Divers",
+        bookIdea: str(t?.bookIdea), potential: ["Viral", "Élevé", "Moyen"].includes(str(t?.potential)) ? str(t?.potential) : "Moyen",
+      }))
+      .filter((t: { topic: string; bookIdea: string }) => t.topic && t.bookIdea);
+    return NextResponse.json({ trends });
   } catch (err) {
     console.error(err);
     return NextResponse.json({ trends: [] }, { status: 500 });

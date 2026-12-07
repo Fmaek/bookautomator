@@ -5,6 +5,7 @@ import { type Book } from "@/lib/books";
 import { callWrite, errorMessage } from "@/lib/api";
 import { generateEpub, downloadEpub } from "@/lib/epub";
 import { useBooks } from "@/lib/useBooks";
+import CopyButton from "@/components/CopyButton";
 
 export default function BundleTool() {
   const allBooks = useBooks();
@@ -34,14 +35,15 @@ export default function BundleTool() {
   };
 
   const generateDescription = async () => {
-    if (selectedBooks.length === 0) return;
+    if (selectedBooks.length < 2) return;
     setGenerating(true);
     setError("");
     try {
       const data = await callWrite<{ description?: string }>({
         action: "bundle_desc",
         bundleTitle: bundleTitle || "Bundle",
-        books: selectedBooks.map(b => b.title),
+        // Résumé de chaque livre : avec le seul titre, l'IA inventait leur contenu.
+        books: selectedBooks.map(b => `${b.title} : ${(b.description || b.chapters.map(c => c.title).join(", ")).slice(0, 400)}`),
       });
       setDescription(data.description || "");
     } catch (e) { setError(errorMessage(e)); }
@@ -49,14 +51,14 @@ export default function BundleTool() {
   };
 
   const exportBundle = async () => {
-    if (selectedBooks.length === 0) return;
+    if (selectedBooks.length < 2) return;
     setGeneratingEpub(true);
     setError("");
     try {
       // Merge all books into a single virtual book
       const allChapters = selectedBooks.flatMap((b, bi) => [
         { title: `— ${b.title} —`, content: `Livre ${bi + 1} du bundle.\n\n${b.title}` },
-        ...b.chapters,
+        ...b.chapters.filter(c => c.content?.trim()), // pas de pages blanches pour les chapitres non écrits
       ]);
       const bundleBook: Book = {
         id: "bundle",
@@ -67,7 +69,7 @@ export default function BundleTool() {
         hasCover: false,
         checklistPct: 0,
         platforms: [],
-        authorName: bundleAuthor,
+        authorName: bundleAuthor.trim() || selectedBooks[0].authorName || "",
         chapters: allChapters,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
@@ -80,7 +82,7 @@ export default function BundleTool() {
     setGeneratingEpub(false);
   };
 
-  const totalWords = selectedBooks.reduce((s, b) => s + b.chapters.reduce((cs, c) => cs + (c.content.split(" ").length || 0), 0), 0);
+  const totalWords = selectedBooks.reduce((s, b) => s + b.chapters.reduce((cs, c) => cs + (c.content || "").split(/\s+/).filter(Boolean).length, 0), 0);
   const totalPages = selectedBooks.reduce((s, b) => s + b.pages, 0);
 
   const ic = "w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white placeholder-white/30 text-sm focus:outline-none focus:border-purple-500/50";
@@ -102,7 +104,7 @@ export default function BundleTool() {
             ) : (
               <div className="space-y-2 max-h-80 overflow-y-auto">
                 {allBooks.map(book => (
-                  <button key={book.id} onClick={() => toggleBook(book.id)}
+                  <button key={book.id} onClick={() => toggleBook(book.id)} aria-pressed={selectedIds.includes(book.id)}
                     className={`w-full flex items-center gap-3 p-3 rounded-xl border text-left transition-all ${selectedIds.includes(book.id) ? "bg-purple-500/20 border-purple-500/40" : "bg-white/[0.02] border-white/[0.06] hover:border-white/10"}`}>
                     <div className={`w-4 h-4 rounded flex items-center justify-center border-2 transition-all ${selectedIds.includes(book.id) ? "bg-purple-500 border-purple-500" : "border-white/20"}`}>
                       {selectedIds.includes(book.id) && <CheckCircle size={10} className="text-white" />}
@@ -122,12 +124,12 @@ export default function BundleTool() {
             <div>
               <label className="text-white/60 text-sm mb-1.5 block">Titre du bundle</label>
               <input value={bundleTitle} onChange={e => setBundleTitle(e.target.value)}
-                placeholder="Ex: Collection Développement Personnel — 3 livres" className={ic} />
+                placeholder="Ex: Collection Développement Personnel — 3 livres" aria-label="Titre du bundle" className={ic} />
             </div>
             <div>
               <label className="text-white/60 text-sm mb-1.5 block">Auteur</label>
               <input value={bundleAuthor} onChange={e => setBundleAuthor(e.target.value)}
-                placeholder="Ton nom" className={ic} />
+                placeholder="Ton nom (sinon celui du 1er livre)" aria-label="Auteur du bundle" className={ic} />
             </div>
           </div>
         </div>
@@ -152,21 +154,22 @@ export default function BundleTool() {
                       <p className="text-white text-sm truncate">{book.title}</p>
                     </div>
                     <div className="flex gap-1">
-                      <button onClick={() => moveUp(i)} disabled={i === 0} className="p-1 text-white/30 hover:text-white disabled:opacity-20 text-xs">▲</button>
-                      <button onClick={() => moveDown(i)} disabled={i === selectedBooks.length - 1} className="p-1 text-white/30 hover:text-white disabled:opacity-20 text-xs">▼</button>
-                      <button onClick={() => toggleBook(book.id)} className="p-1 text-white/20 hover:text-red-400 transition-colors"><Trash2 size={11} /></button>
+                      <button onClick={() => moveUp(i)} disabled={i === 0} aria-label={`Monter ${book.title}`} className="p-1 text-white/30 hover:text-white disabled:opacity-20 text-xs">▲</button>
+                      <button onClick={() => moveDown(i)} disabled={i === selectedBooks.length - 1} aria-label={`Descendre ${book.title}`} className="p-1 text-white/30 hover:text-white disabled:opacity-20 text-xs">▼</button>
+                      <button onClick={() => toggleBook(book.id)} aria-label={`Retirer ${book.title} du bundle`} className="p-1 text-white/20 hover:text-red-400 transition-colors"><Trash2 size={11} /></button>
                     </div>
                   </div>
                 ))}
               </div>
 
+              {selectedBooks.length < 2 && <p className="text-amber-300 text-xs mb-3">Ajoute au moins un 2e livre pour créer le bundle.</p>}
               <div className="flex gap-3">
-                <button onClick={generateDescription} disabled={generating}
+                <button onClick={generateDescription} disabled={generating || selectedBooks.length < 2}
                   className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-amber-500/20 border border-amber-500/30 hover:bg-amber-500/30 text-amber-300 rounded-xl text-sm transition-colors disabled:opacity-50">
                   {generating ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
                   Générer description IA
                 </button>
-                <button onClick={exportBundle} disabled={generatingEpub || selectedBooks.length === 0}
+                <button onClick={exportBundle} disabled={generatingEpub || selectedBooks.length < 2}
                   className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-medium transition-all disabled:opacity-50 ${generated ? "bg-emerald-500 text-white" : "bg-purple-500 hover:bg-purple-600 text-white"}`}>
                   {generatingEpub ? <Loader2 size={13} className="animate-spin" /> : generated ? <CheckCircle size={13} /> : <Download size={13} />}
                   {generatingEpub ? "Export..." : generated ? "Téléchargé !" : "Export EPUB"}
@@ -186,8 +189,7 @@ export default function BundleTool() {
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 md:p-6">
               <div className="flex items-center justify-between mb-3">
                 <h3 className="text-white font-semibold text-sm">Description générée</h3>
-                <button onClick={() => navigator.clipboard.writeText(description)}
-                  className="text-white/40 hover:text-white text-xs transition-colors">Copier</button>
+                <CopyButton text={description} label="description du bundle" />
               </div>
               <pre className="text-white/70 text-sm leading-relaxed whitespace-pre-wrap font-sans">{description}</pre>
             </div>

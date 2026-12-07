@@ -205,7 +205,7 @@ export default function LibraryPage() {
           <div className="bg-[#1a1a2e] border border-white/10 rounded-2xl p-6 w-[500px] space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-white font-semibold">Importer un livre</h3>
-              <button onClick={() => setShowImport(false)}><X size={18} className="text-white/40" /></button>
+              <button onClick={() => setShowImport(false)} aria-label="Fermer"><X size={18} className="text-white/40" /></button>
             </div>
             <div>
               <label className="text-white/50 text-xs mb-1.5 block">Titre du livre</label>
@@ -288,10 +288,18 @@ export default function LibraryPage() {
       {filtered.length === 0 ? (
         <div className="text-center py-20">
           <Library size={40} className="text-white/20 mx-auto mb-4" />
-          <p className="text-white/30 text-lg">{books.length === 0 ? "Aucun livre encore créé" : "Aucun livre trouvé"}</p>
-          <Link href="/studio" className="inline-flex items-center gap-2 mt-4 px-4 py-2 bg-purple-500/20 text-purple-300 rounded-xl text-sm">
-            <Plus size={14} /> Créer ton premier livre
-          </Link>
+          {books.length === 0 ? (<>
+            <p className="text-white/30 text-lg">Aucun livre encore créé</p>
+            <Link href="/studio" className="inline-flex items-center gap-2 mt-4 px-4 py-2 bg-purple-500/20 text-purple-300 rounded-xl text-sm">
+              <Plus size={14} /> Créer ton premier livre
+            </Link>
+          </>) : (<>
+            <p className="text-white/30 text-lg">Aucun livre ne correspond à ta recherche</p>
+            <button onClick={() => { setSearch(""); setFilter("all"); setTagFilter(""); }}
+              className="inline-flex items-center gap-2 mt-4 px-4 py-2 bg-purple-500/20 text-purple-300 rounded-xl text-sm">
+              <X size={14} /> Effacer les filtres
+            </button>
+          </>)}
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4">
@@ -323,7 +331,7 @@ export default function LibraryPage() {
                         {(book.tags || []).map((tag, ti) => (
                           <span key={tag} className={`text-xs px-2 py-0.5 rounded-full border flex items-center gap-1 ${TAG_COLORS[ti % TAG_COLORS.length]}`}>
                             #{tag}
-                            <button onClick={() => removeTag(book.id, tag)} className="hover:text-red-400 transition-colors ml-0.5">
+                            <button onClick={() => removeTag(book.id, tag)} aria-label={`Retirer le tag ${tag}`} className="hover:text-red-400 transition-colors ml-0.5">
                               <X size={9} />
                             </button>
                           </span>
@@ -377,7 +385,7 @@ export default function LibraryPage() {
                   <div className="flex items-center gap-3 mt-2">
                     <div className="flex-1">
                       <div className="flex justify-between text-xs text-white/30 mb-1">
-                        <span>Checklist</span><span>{book.checklistPct}%</span>
+                        <span>Contrôle qualité</span><span>{book.checklistPct ? `${book.checklistPct}%` : "non vérifié"}</span>
                       </div>
                       <div className="w-full bg-white/5 rounded-full h-1.5">
                         <div className={`h-1.5 rounded-full ${book.checklistPct >= 90 ? "bg-emerald-500" : book.checklistPct >= 60 ? "bg-yellow-500" : "bg-orange-500"}`}

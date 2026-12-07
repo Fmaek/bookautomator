@@ -43,7 +43,7 @@ const INITIAL_CHECKLIST: CheckItem[] = [
   { id: "m2", category: "Marketing", label: "Description de vente (blurb) rédigée", desc: "200-300 mots max, orientés bénéfices", done: false, critical: true },
   { id: "m3", category: "Marketing", label: "Mots-clés KDP recherchés (7 max)", desc: "Utilise les suggestions d'Amazon", done: false, critical: false },
   { id: "m4", category: "Marketing", label: "Catégories choisies (2 max sur KDP)", desc: "Catégories de niche pour mieux ranker", done: false, critical: false },
-  { id: "l1", category: "Légal", label: "Page de copyright incluse", desc: "© 2025 [Nom]. Tous droits réservés.", done: false, critical: true },
+  { id: "l1", category: "Légal", label: "Page de copyright incluse", desc: "© [année] [Nom]. Tous droits réservés.", done: false, critical: true },
   { id: "l2", category: "Légal", label: "Sources citées si nécessaire", desc: "Citer les sources pour éviter le plagiat", done: false, critical: false },
 ];
 
@@ -83,6 +83,7 @@ export default function ChecklistPage() {
   const [fillMsg, setFillMsg] = useState("");
   const [filling, setFilling] = useState(false);
   const checkRun = useRef(0); // seule la dernière vérification lancée met à jour l'affichage (changement de livre rapide)
+  const genreRun = useRef(0); // idem pour la conformité genre : sinon l'analyse d'un livre s'affiche sous un autre
 
 
   const book = books.find(b => b.id === selectedId);
@@ -148,6 +149,7 @@ export default function ChecklistPage() {
 
   const chooseBook = (id: string) => {
     setSelectedId(id);
+    genreRun.current++; setLoadingGenre(false);
     setAiResults([]); setGenreResult(null); setAiMode(false); setFillOpen(false); setFillMsg("");
     const b = books.find(x => x.id === id);
     if (b) {
@@ -229,6 +231,7 @@ export default function ChecklistPage() {
 
   const runGenreCheck = async () => {
     if (!book) return;
+    const run = ++genreRun.current;
     setLoadingGenre(true);
     setError("");
     try {
@@ -238,10 +241,11 @@ export default function ChecklistPage() {
         category: book.category,
         chaptersContent: getBookContent(book),
       });
+      if (run !== genreRun.current) return;
       if (data.elements) setGenreResult(data);
       else setError("L'IA n'a pas renvoyé d'analyse du genre, réessaie.");
-    } catch (e) { setError(errorMessage(e)); }
-    setLoadingGenre(false);
+    } catch (e) { if (run === genreRun.current) setError(errorMessage(e)); }
+    if (run === genreRun.current) setLoadingGenre(false);
   };
 
   // En mode IA, le point affiché est le résultat IA : c'est lui qu'on bascule (avant : le clic ne changeait rien à l'écran).
@@ -284,8 +288,8 @@ export default function ChecklistPage() {
       <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-5 mb-6">
         <div className="flex flex-wrap items-end gap-4">
           <div className="flex-1 min-w-48">
-            <label className="text-white/60 text-xs mb-1.5 block">Livre à analyser</label>
-            <select value={selectedId} onChange={e => chooseBook(e.target.value)}
+            <label htmlFor="qc-book" className="text-white/60 text-xs mb-1.5 block">Livre à analyser</label>
+            <select id="qc-book" value={selectedId} onChange={e => chooseBook(e.target.value)}
               className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-2.5 text-white text-sm focus:outline-none">
               <option value="">Choisir un livre...</option>
               {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
@@ -403,6 +407,11 @@ export default function ChecklistPage() {
             className="text-white/30 hover:text-white text-xs transition-colors">
             Revenir en mode manuel
           </button>
+          {ready && (
+            <a href={`/publish?bookId=${selectedId}`} className="flex items-center gap-2 px-5 py-2 bg-gradient-to-r from-purple-500 to-pink-500 text-white rounded-xl text-sm font-medium ml-auto">
+              <Sparkles size={14} /> Publier maintenant <ChevronRight size={14} />
+            </a>
+          )}
         </div>
       )}
 
@@ -426,7 +435,9 @@ export default function ChecklistPage() {
 
                 return (
                   <div key={item.id} className={`rounded-xl border text-left transition-all ${isDone ? "border-emerald-500/20 bg-emerald-500/5" : isFail ? "border-red-500/20 bg-red-500/5" : "border-white/[0.06]"}`}>
-                    <button onClick={() => toggle(item.id)} className="w-full flex items-start gap-3 p-3 text-left">
+                    {/* Deux boutons côte à côte : un bouton dans un bouton est invalide et casse le clavier et les lecteurs d'écran. */}
+                    <div className="flex items-start">
+                    <button onClick={() => toggle(item.id)} aria-pressed={isDone} className="flex-1 flex items-start gap-3 p-3 text-left">
                       <div className="mt-0.5 shrink-0">
                         {isDone ? <CheckCircle size={16} className="text-emerald-400" /> : isFail ? <XCircle size={16} className="text-red-400" /> : <Circle size={16} className="text-white/20" />}
                       </div>
@@ -448,14 +459,15 @@ export default function ChecklistPage() {
                           <p className="text-white/30 text-xs mt-0.5">{item.desc}</p>
                         )}
                       </div>
+                    </button>
                       {isFail && aiR?.fix && (
-                        <button onClick={e => { e.stopPropagation(); toggleFix(item.id); }}
-                          className="shrink-0 flex items-center gap-1 text-xs text-amber-400/70 hover:text-amber-300 transition-colors px-2 py-1 bg-amber-500/10 border border-amber-500/20 rounded-lg">
+                        <button onClick={() => toggleFix(item.id)} aria-expanded={showFix}
+                          className="shrink-0 m-3 flex items-center gap-1 text-xs text-amber-400/70 hover:text-amber-300 transition-colors px-2 py-1 bg-amber-500/10 border border-amber-500/20 rounded-lg">
                           <Wrench size={11} /> {showFix ? "Masquer" : "Comment corriger"}
                           {showFix ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
                         </button>
                       )}
-                    </button>
+                    </div>
                     {isFail && aiR?.fix && showFix && (
                       <div className="px-3 pb-3 ml-7">
                         <div className="p-3 bg-amber-500/8 border border-amber-500/15 rounded-lg">

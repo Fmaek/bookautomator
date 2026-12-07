@@ -1,8 +1,9 @@
 ﻿"use client";
 import { useState } from "react";
-import { Zap, Sparkles, Loader2, Copy, CheckCircle } from "lucide-react";
+import { Zap, Sparkles, Loader2 } from "lucide-react";
 import { callWrite, errorMessage } from "@/lib/api";
 import RichText from "@/components/RichText";
+import CopyButton from "@/components/CopyButton";
 import { useBooks } from "@/lib/useBooks";
 
 const HOOK_TYPES = ["CURIOSITÉ", "CHOC / CONTRE-INTUITIF", "BÉNÉFICE DIRECT", "SOCIAL PROOF", "PEUR / URGENCE"];
@@ -22,7 +23,6 @@ export default function HooksTool() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [rawHooks, setRawHooks] = useState("");
-  const [copiedIdx, setCopiedIdx] = useState(-1);
 
 
   const book = books.find(b => b.id === selectedId);
@@ -45,23 +45,8 @@ export default function HooksTool() {
     setLoading(false);
   };
 
-  const parseHooks = () => {
-    if (!rawHooks) return [];
-    const lines = rawHooks.split("\n").filter(l => l.trim());
-    return lines.map((l, i) => {
-      const parts = l.split("|").map(p => p.trim());
-      const type = HOOK_TYPES.find(t => rawHooks.includes(t) && i >= rawHooks.split("\n").findIndex(x => x.includes(t)));
-      return { text: parts[0] || l, format: parts[1] || "", type: type || "CURIOSITÉ", raw: l };
-    }).filter(h => h.text.length > 10);
-  };
-
-  const hooks = parseHooks();
-
-  const copy = (text: string, i: number) => {
-    navigator.clipboard.writeText(text);
-    setCopiedIdx(i);
-    setTimeout(() => setCopiedIdx(-1), 1500);
-  };
+  // Une ligne « accroche | format » au moins : sinon on affiche le texte brut.
+  const hasHooks = rawHooks.split("\n").some(l => l.includes("|"));
 
   const ic = "w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white placeholder-white/30 text-sm focus:outline-none focus:border-purple-500/50";
 
@@ -83,21 +68,21 @@ export default function HooksTool() {
             <h2 className="text-white font-semibold">Configuration</h2>
 
             <div>
-              <label className="text-white/60 text-xs mb-1.5 block">Livre (ou saisir manuellement)</label>
-              <select value={selectedId} onChange={e => setSelectedId(e.target.value)}
+              <label htmlFor="hk-book" className="text-white/60 text-xs mb-1.5 block">Livre (ou saisir manuellement)</label>
+              <select id="hk-book" value={selectedId} disabled={loading} onChange={e => { setSelectedId(e.target.value); setRawHooks(""); }}
                 className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-2.5 text-white text-sm focus:outline-none mb-2">
                 <option value="">Saisir manuellement...</option>
                 {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
               </select>
               {!selectedId && (
                 <input value={customTitle} onChange={e => setCustomTitle(e.target.value)}
-                  placeholder="Titre de ton livre ou projet..." className={ic} />
+                  placeholder="Titre de ton livre ou projet..." aria-label="Titre du livre" className={ic} />
               )}
             </div>
 
             <div>
-              <label className="text-white/60 text-xs mb-1.5 block">Promesse principale</label>
-              <textarea value={promise} onChange={e => setPromise(e.target.value)} rows={3}
+              <label htmlFor="hk-promise" className="text-white/60 text-xs mb-1.5 block">Promesse principale</label>
+              <textarea id="hk-promise" value={promise} onChange={e => setPromise(e.target.value)} rows={3}
                 placeholder="Ex: Découvre comment doubler ta productivité en 21 jours sans effort supplémentaire..."
                 className={`${ic} resize-none`} />
             </div>
@@ -119,16 +104,17 @@ export default function HooksTool() {
         </div>
 
         <div className="col-span-2">
-          {hooks.length > 0 ? (
+          {hasHooks ? (
             <div className="space-y-2 max-h-[75vh] overflow-y-auto">
               {rawHooks.split("\n").filter(l => l.trim()).map((line, i) => {
-                const isTypeHeader = HOOK_TYPES.some(t => line.includes(`TYPE`) && line.includes(t.split("/")[0].trim()));
+                const up = line.toUpperCase(); // l'IA écrit parfois « Type 1 — Curiosité »
+                const isTypeHeader = !line.includes("|") && up.includes("TYPE") && HOOK_TYPES.some(t => up.includes(t.split("/")[0].trim()));
                 if (isTypeHeader) {
-                  const matchedType = HOOK_TYPES.find(t => line.includes(t.split(" ")[0]));
+                  const matchedType = HOOK_TYPES.find(t => up.includes(t.split(" ")[0]));
                   return (
                     <div key={i} className="mt-4 first:mt-0">
                       <span className={`text-xs font-semibold uppercase tracking-wide ${matchedType ? TYPE_COLORS[matchedType].split(" ")[0] : "text-white/40"}`}>
-                        {line.replace(/TYPE \d+ — /, "")}
+                        {line.replace(/^\W*TYPE\s*\d+\s*[—–-]\s*/i, "").replace(/\*+/g, "")}
                       </span>
                     </div>
                   );
@@ -143,10 +129,7 @@ export default function HooksTool() {
                       <p className="text-white/80 text-sm leading-relaxed">{hookText}</p>
                       {format && <span className="text-white/30 text-xs mt-1 inline-block">{format}</span>}
                     </div>
-                    <button onClick={() => copy(hookText, i)}
-                      className="shrink-0 opacity-0 group-hover:opacity-100 p-1.5 bg-white/5 hover:bg-white/10 rounded-lg transition-all">
-                      {copiedIdx === i ? <CheckCircle size={12} className="text-emerald-400" /> : <Copy size={12} className="text-white/40" />}
-                    </button>
+                    <CopyButton text={hookText} label={hookText.slice(0, 60)} />
                   </div>
                 );
               })}
@@ -155,7 +138,7 @@ export default function HooksTool() {
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 md:p-6">
               <div className="flex items-center justify-between mb-3">
                 <h3 className="text-white font-semibold text-sm">Accroches générées</h3>
-                <button onClick={() => navigator.clipboard.writeText(rawHooks)} className="text-white/30 hover:text-white text-xs"><Copy size={12} /></button>
+                <CopyButton text={rawHooks} label="accroches" />
               </div>
               <RichText text={rawHooks} />
             </div>

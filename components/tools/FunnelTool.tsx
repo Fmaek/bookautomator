@@ -1,8 +1,9 @@
 ﻿"use client";
 import { useState } from "react";
-import { Workflow, Sparkles, Loader2, Copy, Download } from "lucide-react";
+import { Workflow, Sparkles, Loader2, Download } from "lucide-react";
 import { callWrite, errorMessage } from "@/lib/api";
 import RichText from "@/components/RichText";
+import CopyButton from "@/components/CopyButton";
 import { useBooks } from "@/lib/useBooks";
 
 export default function FunnelTool() {
@@ -60,8 +61,8 @@ export default function FunnelTool() {
             <h2 className="text-white font-semibold">Configuration du funnel</h2>
 
             <div>
-              <label className="text-white/60 text-xs mb-1.5 block">Livre</label>
-              <select value={selectedId} onChange={e => { setSelectedId(e.target.value); setResult(""); }}
+              <label htmlFor="fn-book" className="text-white/60 text-xs mb-1.5 block">Livre</label>
+              <select id="fn-book" value={selectedId} disabled={loading} onChange={e => { setSelectedId(e.target.value); setResult(""); }}
                 className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:outline-none">
                 <option value="">Choisir un livre...</option>
                 {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
@@ -75,8 +76,8 @@ export default function FunnelTool() {
             )}
 
             <div>
-              <label className="text-white/60 text-xs mb-1.5 block">Idée de lead magnet (optionnel)</label>
-              <input value={leadMagnet} onChange={e => setLeadMagnet(e.target.value)}
+              <label htmlFor="fn-lead" className="text-white/60 text-xs mb-1.5 block">Idée de lead magnet (optionnel)</label>
+              <input id="fn-lead" value={leadMagnet} onChange={e => setLeadMagnet(e.target.value)}
                 placeholder="Ex: Checklist 10 étapes, mini-guide gratuit, vidéo formation..." className={ic} />
             </div>
 
@@ -104,10 +105,7 @@ export default function FunnelTool() {
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-white font-semibold text-sm">Funnel complet</h3>
                 <div className="flex gap-2">
-                  <button onClick={() => navigator.clipboard.writeText(result)}
-                    className="flex items-center gap-1.5 px-3 py-1.5 bg-white/5 hover:bg-white/10 text-white/50 rounded-lg text-xs transition-colors">
-                    <Copy size={11} /> Copier
-                  </button>
+                  <CopyButton text={result} label="funnel" />
                   <button onClick={exportTxt}
                     className="flex items-center gap-1.5 px-3 py-1.5 bg-teal-500/20 border border-teal-500/30 hover:bg-teal-500/30 text-teal-300 rounded-lg text-xs transition-colors">
                     <Download size={11} /> Export

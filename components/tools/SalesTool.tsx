@@ -13,6 +13,11 @@ const MONTHS = ["Jan", "Fév", "Mar", "Avr", "Mai", "Jun", "Jul", "Aoû", "Sep",
 const OLD_SALES_KEY = "bookautomator_sales"; // ancienne page /stats (fusionnée ici)
 const TARGETS_KEY = "bookautomator_goal_targets";
 type Targets = { words: number; units: number; revenue: number };
+
+// Date du jour en heure locale : toISOString() est en UTC et donne demain après 19 h au Québec.
+const localDay = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+// « 2026-12-01 » → « 01/12/2026 » sans passer par Date (qui lit la date en UTC et affiche la veille).
+const frDate = (iso: string) => iso.split("-").reverse().join("/");
 const DEFAULT_TARGETS: Targets = { words: 15000, units: 30, revenue: 100 };
 
 /** Reprend une fois les ventes saisies dans l'ancienne page /stats (mois sans année → année en cours). */
@@ -45,7 +50,7 @@ function GoalsCard({ books }: { books: Book[] }) {
     setTargets(next);
     try { localStorage.setItem(TARGETS_KEY, JSON.stringify(next)); } catch { /* non bloquant */ }
   };
-  const month = new Date().toISOString().slice(0, 7);
+  const month = localDay().slice(0, 7);
   const monthEntries = books.flatMap(b => (b.salesData as SaleEntry[] || []).filter(e => e.date.startsWith(month)));
   const words = books.reduce((acc, b) => acc + b.chapters.reduce((s, c) => s + (c.content?.split(/\s+/).filter(Boolean).length || 0), 0), 0);
   const rows: { k: keyof Targets; label: string; current: number; unit: string }[] = [
@@ -85,8 +90,9 @@ function GoalsCard({ books }: { books: Book[] }) {
 export default function SalesTool() {
   const books = useBooks();
   const [selectedBook, setSelectedBook] = useState("");
-  const [form, setForm] = useState({ date: new Date().toISOString().slice(0, 10), units: "", revenue: "", platform: "Amazon KDP" });
+  const [form, setForm] = useState({ date: localDay(), units: "", revenue: "", platform: "Amazon KDP" });
   const [adding, setAdding] = useState(false);
+  const [formError, setFormError] = useState("");
 
   useEffect(() => { migrateOldSales(); }, []);
 
@@ -94,10 +100,14 @@ export default function SalesTool() {
   const entries: SaleEntry[] = (books.find(b => b.id === selectedBook)?.salesData as SaleEntry[]) || [];
 
   const addEntry = () => {
-    if (!selectedBook || !form.units || !form.revenue) return;
     const book = books.find(b => b.id === selectedBook);
     if (!book) return;
-    const newEntry: SaleEntry = { date: form.date, units: parseInt(form.units), revenue: parseFloat(form.revenue), platform: form.platform };
+    const units = Number(form.units || 0), revenue = Number(form.revenue || 0);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(form.date)) { setFormError("Choisis une date."); return; }
+    if (!Number.isInteger(units) || units < 0 || !Number.isFinite(revenue) || revenue < 0) { setFormError("Unités : nombre entier positif. Revenu : montant positif."); return; }
+    if (units === 0 && revenue === 0) { setFormError("Indique au moins des unités ou un revenu."); return; }
+    setFormError("");
+    const newEntry: SaleEntry = { date: form.date, units, revenue: Math.round(revenue * 100) / 100, platform: form.platform };
     const updatedEntries = [...(book.salesData as SaleEntry[] || []), newEntry].sort((a, b) => a.date.localeCompare(b.date));
     saveBook({ ...book, salesData: updatedEntries });
     setForm(f => ({ ...f, units: "", revenue: "" }));
@@ -107,6 +117,8 @@ export default function SalesTool() {
   const deleteEntry = (idx: number) => {
     const book = books.find(b => b.id === selectedBook);
     if (!book) return;
+    const e = (book.salesData as SaleEntry[] || [])[idx];
+    if (!e || !window.confirm(`Supprimer la vente du ${frDate(e.date)} (${e.platform}, ${e.revenue.toFixed(2)} €) ?`)) return;
     const updated = (book.salesData as SaleEntry[] || []).filter((_, i) => i !== idx);
     saveBook({ ...book, salesData: updated });
   };
@@ -164,8 +176,8 @@ export default function SalesTool() {
             <h2 className="text-white font-semibold mb-4">Saisir des ventes</h2>
 
             <div className="mb-4">
-              <label className="text-white/60 text-sm mb-1.5 block">Livre</label>
-              <select value={selectedBook} onChange={e => setSelectedBook(e.target.value)}
+              <label htmlFor="sl-book" className="text-white/60 text-sm mb-1.5 block">Livre</label>
+              <select id="sl-book" value={selectedBook} onChange={e => { setSelectedBook(e.target.value); setFormError(""); }}
                 className="w-full bg-[#111] border border-white/10 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none">
                 <option value="">Choisir...</option>
                 {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
@@ -181,12 +193,12 @@ export default function SalesTool() {
               <div className="space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="text-white/60 text-xs mb-1 block">Date</label>
-                    <input type="date" value={form.date} onChange={e => setForm(f => ({ ...f, date: e.target.value }))} className={ic} />
+                    <label htmlFor="sl-date" className="text-white/60 text-xs mb-1 block">Date</label>
+                    <input id="sl-date" type="date" max={localDay()} value={form.date} onChange={e => setForm(f => ({ ...f, date: e.target.value }))} className={ic} />
                   </div>
                   <div>
-                    <label className="text-white/60 text-xs mb-1 block">Plateforme</label>
-                    <select value={form.platform} onChange={e => setForm(f => ({ ...f, platform: e.target.value }))}
+                    <label htmlFor="sl-platform" className="text-white/60 text-xs mb-1 block">Plateforme</label>
+                    <select id="sl-platform" value={form.platform} onChange={e => setForm(f => ({ ...f, platform: e.target.value }))}
                       className="w-full bg-[#111] border border-white/10 rounded-xl px-3 py-2 text-white text-sm focus:outline-none">
                       {PLATFORMS.map(p => <option key={p}>{p}</option>)}
                     </select>
@@ -194,19 +206,20 @@ export default function SalesTool() {
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="text-white/60 text-xs mb-1 block">Unités</label>
-                    <input type="number" value={form.units} onChange={e => setForm(f => ({ ...f, units: e.target.value }))} placeholder="10" className={ic} />
+                    <label htmlFor="sl-units" className="text-white/60 text-xs mb-1 block">Unités</label>
+                    <input id="sl-units" type="number" min={0} step={1} value={form.units} onChange={e => setForm(f => ({ ...f, units: e.target.value }))} placeholder="10" className={ic} />
                   </div>
                   <div>
-                    <label className="text-white/60 text-xs mb-1 block">Revenu (€)</label>
-                    <input type="number" step="0.01" value={form.revenue} onChange={e => setForm(f => ({ ...f, revenue: e.target.value }))} placeholder="29.90" className={ic} />
+                    <label htmlFor="sl-revenue" className="text-white/60 text-xs mb-1 block">Revenu (€)</label>
+                    <input id="sl-revenue" type="number" min={0} step="0.01" value={form.revenue} onChange={e => setForm(f => ({ ...f, revenue: e.target.value }))} placeholder="29.90" className={ic} />
                   </div>
                 </div>
+                {formError && <p role="alert" className="text-red-300 text-xs">{formError}</p>}
                 <div className="flex gap-2">
                   <button onClick={addEntry} className="flex-1 py-2 bg-purple-500 hover:bg-purple-600 text-white rounded-xl text-sm font-medium transition-colors">
                     Enregistrer
                   </button>
-                  <button onClick={() => setAdding(false)} className="px-4 py-2 bg-white/5 hover:bg-white/10 text-white/50 rounded-xl text-sm transition-colors">
+                  <button onClick={() => { setAdding(false); setFormError(""); }} className="px-4 py-2 bg-white/5 hover:bg-white/10 text-white/50 rounded-xl text-sm transition-colors">
                     Annuler
                   </button>
                 </div>
@@ -229,11 +242,11 @@ export default function SalesTool() {
                   <div key={i} className="flex items-center gap-3 p-2.5 bg-white/[0.03] rounded-xl">
                     <div className="flex-1">
                       <p className="text-white text-xs font-medium">{e.platform}</p>
-                      <p className="text-white/40 text-xs">{new Date(e.date).toLocaleDateString("fr-FR")}</p>
+                      <p className="text-white/40 text-xs">{frDate(e.date)}</p>
                     </div>
                     <p className="text-white/60 text-xs">{e.units} u.</p>
                     <p className="text-emerald-400 text-sm font-medium">{e.revenue.toFixed(2)} €</p>
-                    <button onClick={() => deleteEntry(entries.length - 1 - i)} className="text-white/20 hover:text-red-400 transition-colors">
+                    <button onClick={() => deleteEntry(entries.length - 1 - i)} aria-label={`Supprimer la vente du ${frDate(e.date)}`} className="text-white/20 hover:text-red-400 transition-colors">
                       <Trash2 size={11} />
                     </button>
                   </div>
@@ -255,7 +268,7 @@ export default function SalesTool() {
                     <span className="text-white/40 text-xs">{rev.toFixed(0)}€</span>
                     <div className="w-full bg-gradient-to-t from-purple-500 to-pink-500 rounded-t-lg transition-all"
                       style={{ height: `${(rev / maxMonthly) * 100}%`, minHeight: 4 }} />
-                    <span className="text-white/30 text-xs">{month.slice(5)}</span>
+                    <span className="text-white/30 text-xs">{MONTHS[Number(month.slice(5)) - 1]} {month.slice(2, 4)}</span>
                   </div>
                 ))}
               </div>

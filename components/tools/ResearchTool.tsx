@@ -1,8 +1,9 @@
 "use client";
 import { useState } from "react";
-import { Telescope, Users, Shield, Search, Sparkles, Loader2, Copy } from "lucide-react";
+import { Telescope, Users, Shield, Search, Sparkles, Loader2 } from "lucide-react";
 import { callWrite, errorMessage } from "@/lib/api";
 import RichText from "@/components/RichText";
+import CopyButton from "@/components/CopyButton";
 
 type Tab = "competitor" | "sentiment" | "plagiarism";
 
@@ -56,18 +57,18 @@ export default function ResearchTool() {
     if (tab === "competitor") return (
       <div className="space-y-4">
         <div>
-          <label className="text-white/60 text-xs mb-1.5 block">Niche / Sujet</label>
-          <input value={niche} onChange={e => setNiche(e.target.value)} placeholder="Ex: Discipline mentale, productivité..." className={ic} />
+          <label htmlFor="rs-niche" className="text-white/60 text-xs mb-1.5 block">Niche / Sujet</label>
+          <input id="rs-niche" value={niche} onChange={e => setNiche(e.target.value)} placeholder="Ex: Discipline mentale, productivité..." className={ic} />
         </div>
         <div>
-          <label className="text-white/60 text-xs mb-1.5 block">Catégorie</label>
-          <select value={category} onChange={e => setCategory(e.target.value)} className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:outline-none">
+          <label htmlFor="rs-cat" className="text-white/60 text-xs mb-1.5 block">Catégorie</label>
+          <select id="rs-cat" value={category} onChange={e => setCategory(e.target.value)} className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:outline-none">
             {["Non-fiction", "Roman", "Développement personnel", "Business", "Santé/Bien-être", "Finance"].map(c => <option key={c}>{c}</option>)}
           </select>
         </div>
         <div>
-          <label className="text-white/60 text-xs mb-1.5 block">Titres concurrents connus (optionnel)</label>
-          <input value={competitorTitles} onChange={e => setCompetitorTitles(e.target.value)} placeholder="Ex: Atomic Habits, Les 5 AM Club..." className={ic} />
+          <label htmlFor="rs-titles" className="text-white/60 text-xs mb-1.5 block">Titres concurrents connus (optionnel)</label>
+          <input id="rs-titles" value={competitorTitles} onChange={e => setCompetitorTitles(e.target.value)} placeholder="Ex: Atomic Habits, Les 5 AM Club..." className={ic} />
         </div>
       </div>
     );
@@ -76,12 +77,12 @@ export default function ResearchTool() {
     if (tab === "sentiment") return (
       <div className="space-y-4">
         <div>
-          <label className="text-white/60 text-xs mb-1.5 block">Titre du livre / Niche</label>
-          <input value={reviewBookTitle} onChange={e => setReviewBookTitle(e.target.value)} placeholder="Ex: livres de développement personnel" className={ic} />
+          <label htmlFor="rs-rtitle" className="text-white/60 text-xs mb-1.5 block">Titre du livre / Niche</label>
+          <input id="rs-rtitle" value={reviewBookTitle} onChange={e => setReviewBookTitle(e.target.value)} placeholder="Ex: livres de développement personnel" className={ic} />
         </div>
         <div>
-          <label className="text-white/60 text-xs mb-1.5 block">Avis lecteurs à analyser</label>
-          <textarea value={reviews} onChange={e => setReviews(e.target.value)} rows={6}
+          <label htmlFor="rs-reviews" className="text-white/60 text-xs mb-1.5 block">Avis lecteurs à analyser</label>
+          <textarea id="rs-reviews" value={reviews} onChange={e => setReviews(e.target.value)} rows={6}
             placeholder="Colle des avis Amazon, Babelio, Goodreads... L'IA les analysera pour toi" className={`${ic} resize-none`} />
         </div>
       </div>
@@ -91,12 +92,12 @@ export default function ResearchTool() {
     if (tab === "plagiarism") return (
       <div className="space-y-4">
         <div>
-          <label className="text-white/60 text-xs mb-1.5 block">Titre du livre</label>
-          <input value={plagTitle} onChange={e => setPlagTitle(e.target.value)} placeholder="Titre de ton livre" className={ic} />
+          <label htmlFor="rs-ptitle" className="text-white/60 text-xs mb-1.5 block">Titre du livre</label>
+          <input id="rs-ptitle" value={plagTitle} onChange={e => setPlagTitle(e.target.value)} placeholder="Titre de ton livre" className={ic} />
         </div>
         <div>
-          <label className="text-white/60 text-xs mb-1.5 block">Contenu à analyser</label>
-          <textarea value={plagContent} onChange={e => setPlagContent(e.target.value)} rows={8}
+          <label htmlFor="rs-content" className="text-white/60 text-xs mb-1.5 block">Contenu à analyser</label>
+          <textarea id="rs-content" value={plagContent} onChange={e => setPlagContent(e.target.value)} rows={8}
             placeholder="Colle le contenu à vérifier (extrait ou chapitre entier)..." className={`${ic} resize-none`} />
         </div>
       </div>
@@ -121,7 +122,7 @@ export default function ResearchTool() {
       {/* Tabs */}
       <div className="flex gap-2 mb-6 flex-wrap">
         {TABS.map(t => (
-          <button key={t.id} onClick={() => setTab(t.id)}
+          <button key={t.id} aria-pressed={tab === t.id} onClick={() => setTab(t.id)}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm transition-all border ${tab === t.id ? "bg-white/10 border-white/20 text-white" : "bg-transparent border-white/5 text-white/40 hover:text-white/70 hover:border-white/10"}`}>
             <t.icon size={14} className={tab === t.id ? currentTab.color : ""} />
             {t.label}
@@ -148,10 +149,7 @@ export default function ResearchTool() {
             <>
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-white font-semibold text-sm">Résultats</h3>
-                <button onClick={() => navigator.clipboard.writeText(result[tab])}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-white/5 hover:bg-white/10 text-white/50 rounded-lg text-xs transition-colors">
-                  <Copy size={11} /> Copier
-                </button>
+                <CopyButton text={result[tab]} label={`résultat ${currentTab.label}`} />
               </div>
               <div className="overflow-y-auto max-h-[65vh]">
                 <RichText text={result[tab]} />

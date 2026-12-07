@@ -122,14 +122,14 @@ export default function InspirePage() {
     } catch { /* stockage plein : la page marche, sans mémoire */ }
   }, [restored, selected, result, newCategory, newAudience, myIdea]);
 
-  const searchWorld = async () => {
-    if (!searchQuery.trim()) return;
+  const searchWorld = async (query = searchQuery, type = searchType) => {
+    if (!query.trim()) return;
     setSearchLoading(true);
     setWorldBooks([]);
     setWorldSearched(false);
     setError("");
     try {
-      const res = await fetch(`/api/search-books?q=${encodeURIComponent(searchQuery.trim())}&type=${searchType}`);
+      const res = await fetch(`/api/search-books?q=${encodeURIComponent(query.trim())}&type=${type}`);
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.error) setError(typeof data.error === "string" ? data.error : "La recherche dans les bibliothèques en ligne a échoué, réessaie.");
       setWorldBooks(data.books || []);
@@ -302,7 +302,7 @@ export default function InspirePage() {
                     placeholder={searchType === "author" ? "Victor Hugo, Amin Maalouf…" : searchType === "title" ? "Le Prophète, Les Misérables…" : "amour, exil, philosophie…"}
                     className="w-full bg-white/5 border border-white/10 rounded-xl pl-8 pr-3 py-2.5 text-white placeholder-white/25 text-sm focus:outline-none focus:border-amber-500/50" />
                 </div>
-                <button onClick={searchWorld} disabled={searchLoading || !searchQuery.trim()} aria-label="Lancer la recherche"
+                <button onClick={() => searchWorld()} disabled={searchLoading || !searchQuery.trim()} aria-label="Lancer la recherche"
                   className="px-4 py-2.5 bg-amber-500/20 border border-amber-500/30 hover:bg-amber-500/30 disabled:opacity-40 text-amber-300 rounded-xl text-sm">
                   {searchLoading ? <Loader2 size={13} className="animate-spin" /> : <Search size={13} />}
                 </button>
@@ -340,7 +340,7 @@ export default function InspirePage() {
               {!worldSearched && (
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   {["Victor Hugo", "Amin Maalouf", "Aimé Césaire", "Khalil Gibran", "Agatha Christie"].map(s => (
-                    <button key={s} onClick={() => { setSearchQuery(s); setSearchType("author"); }}
+                    <button key={s} onClick={() => { setSearchQuery(s); setSearchType("author"); void searchWorld(s, "author"); }}
                       className="px-2.5 py-1 bg-white/[0.03] border border-white/[0.06] rounded-lg text-xs text-white/40 hover:text-white/70">{s}</button>
                   ))}
                 </div>

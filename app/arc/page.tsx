@@ -206,9 +206,10 @@ export default function ArcPage() {
   };
 
   const book = books.find(b => b.id === selectedId);
+  const written = book?.chapters.filter(c => c.content?.trim()).length ?? 0;
 
   const analyze = async () => {
-    if (!book) return;
+    if (!book || !written) return;
     setLoading(true);
     setError("");
     setResult(null);
@@ -295,7 +296,7 @@ export default function ArcPage() {
         <div className="space-y-4">
           <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-5 space-y-4">
             <h2 className="text-white font-semibold text-sm">Livre à analyser</h2>
-            <select value={selectedId} onChange={e => { setSelectedId(e.target.value); setResult(null); }}
+            <select aria-label="Livre à analyser" value={selectedId} onChange={e => { setSelectedId(e.target.value); setResult(null); }}
               className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-2.5 text-white text-sm focus:outline-none focus:border-rose-500/40">
               <option value="">Choisir un livre…</option>
               {books.map(b => <option key={b.id} value={b.id}>{b.title} ({b.chapters.length} ch.)</option>)}
@@ -303,10 +304,11 @@ export default function ArcPage() {
             {book && (
               <div className="p-3 bg-rose-500/10 border border-rose-500/20 rounded-xl">
                 <p className="text-rose-300 text-xs font-semibold">{book.title}</p>
-                <p className="text-white/35 text-xs">{book.chapters.length} chapitres · extraits du début et de la fin de chaque chapitre</p>
+                <p className="text-white/35 text-xs">{written} chapitre{written > 1 ? "s" : ""} écrit{written > 1 ? "s" : ""} sur {book.chapters.length} · extraits du début et de la fin de chaque chapitre</p>
+                {!written && <p className="text-amber-300 text-xs mt-1">Aucun chapitre écrit : rien à analyser.</p>}
               </div>
             )}
-            <button onClick={analyze} disabled={loading || !book}
+            <button onClick={analyze} disabled={loading || !written}
               className="w-full flex items-center justify-center gap-2 py-3 bg-gradient-to-r from-rose-500 to-orange-500 hover:from-rose-600 hover:to-orange-600 disabled:opacity-40 text-white rounded-xl font-semibold text-sm transition-all shadow-lg shadow-rose-900/20">
               {loading ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
               {loading ? "Analyse en cours…" : "Analyser l'arc"}
@@ -378,7 +380,7 @@ export default function ArcPage() {
               {/* Tabs */}
               <div className="flex gap-1 bg-white/[0.03] border border-white/[0.06] rounded-2xl p-1">
                 {TABS.map(t => (
-                  <button key={t.key} onClick={() => t.available && setTab(t.key)}
+                  <button key={t.key} onClick={() => t.available && setTab(t.key)} aria-pressed={tab === t.key}
                     disabled={!t.available}
                     className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-medium transition-all ${tab === t.key ? "bg-rose-500/20 text-rose-300 border border-rose-500/25" : t.available ? "text-white/40 hover:text-white/70" : "text-white/15 cursor-not-allowed"}`}>
                     {t.icon} {t.label}
@@ -595,7 +597,7 @@ export default function ArcPage() {
                       {result.dynamism.recommendations.map((rec, i) => (
                         <div key={i} className="border border-white/[0.06] rounded-xl overflow-hidden">
                           <button className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-white/5 transition-colors"
-                            onClick={() => setExpandedRec(expandedRec === i ? null : i)}>
+                            onClick={() => setExpandedRec(expandedRec === i ? null : i)} aria-expanded={expandedRec === i}>
                             <span className="text-white/30 text-xs font-mono w-12 shrink-0">Ch. {rec.chapter}</span>
                             <span className="text-white/65 text-sm flex-1">{rec.issue}</span>
                             {expandedRec === i ? <ChevronUp size={13} className="text-white/30 shrink-0" /> : <ChevronDown size={13} className="text-white/30 shrink-0" />}

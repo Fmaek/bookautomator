@@ -223,6 +223,17 @@ function drawAiOverlay(
   ctx.fillRect(0, H - 5, W, 5);
 }
 
+/** QR code en haut à droite, sur fond sombre. */
+function drawQr(canvas: HTMLCanvasElement, qrImg: HTMLImageElement) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const padding = 12;
+  const size = 70;
+  ctx.fillStyle = "rgba(0,0,0,0.55)";
+  ctx.fillRect(W - size - padding * 2 - 2, padding, size + padding * 2, size + padding * 2);
+  ctx.drawImage(qrImg, W - size - padding, padding + padding, size, size);
+}
+
 export default function CoverPage() {
   const [tab, setTab]         = useState<"canvas" | "ai">("canvas");
   const [title, setTitle]     = useState("");
@@ -246,6 +257,8 @@ export default function CoverPage() {
   const [abLoading, setAbLoading] = useState(false);
   const [qrUrl, setQrUrl]         = useState("");
   const [showQr, setShowQr]       = useState(false);
+  // QR gardé à part : la couverture est redessinée à chaque frappe dans le titre ou l'auteur, il doit être redessiné avec.
+  const [qrData, setQrData]       = useState("");
   const canvasRef   = useRef<HTMLCanvasElement>(null);
   const aiCanvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -294,10 +307,18 @@ export default function CoverPage() {
     if (!aiReady || !aiUrl || !aiCanvasRef.current) return;
     const img = new window.Image();
     // blob: URLs are same-origin, no crossOrigin attribute needed
-    img.onload = () => { if (aiCanvasRef.current) drawAiOverlay(aiCanvasRef.current, img, title, author); };
+    img.onload = () => {
+      const c = aiCanvasRef.current;
+      if (!c) return;
+      drawAiOverlay(c, img, title, author);
+      if (!qrData) return;
+      const qr = new window.Image();
+      qr.onload = () => drawQr(c, qr);
+      qr.src = qrData;
+    };
     img.onerror = () => { /* blob may have been revoked — ignore */ };
     img.src = aiUrl;
-  }, [title, author, aiReady, aiUrl]);
+  }, [title, author, aiReady, aiUrl, qrData]);
 
   /** Couverture finale au format KDP : redessinée (modèle) ou agrandie (image IA, QR code compris). */
   const exportCanvas = (from: "canvas" | "ai") => {
@@ -337,6 +358,8 @@ export default function CoverPage() {
     const dataUrl = out.toDataURL("image/jpeg", 0.9); // JPEG : une PNG à cette taille alourdirait toute la bibliothèque
     const book = books.find(b => b.id === assignTarget);
     if (!book) return;
+    // L'ancienne couverture n'est gardée nulle part : on ne l'écrase pas sans accord.
+    if (book.coverDataUrl && !window.confirm(`« ${book.title} » a déjà une couverture. La remplacer ?`)) return;
     setAssignError("");
     try {
       saveBook({ ...book, hasCover: true, coverDataUrl: dataUrl, updatedAt: new Date().toISOString() });
@@ -380,6 +403,7 @@ export default function CoverPage() {
     setAiLoading(true);
     setAiReady(false);
     setAiError("");
+    setQrData("");
     // Images précédentes libérées (sinon chaque génération garde son image en mémoire).
     if (aiUrl) URL.revokeObjectURL(aiUrl);
     abVariants.forEach(v => URL.revokeObjectURL(v.blob));
@@ -427,6 +451,7 @@ export default function CoverPage() {
     setAiLoading(true);
     setAiReady(false);
     setAiError("");
+    setQrData("");
     abVariants.forEach(v => { if (v.blob !== blobUrl) URL.revokeObjectURL(v.blob); });
     if (aiUrl && aiUrl !== blobUrl) URL.revokeObjectURL(aiUrl);
     setAbVariants([]);
@@ -436,18 +461,7 @@ export default function CoverPage() {
   const applyQrCode = async () => {
     if (!aiCanvasRef.current || !qrUrl) return;
     try {
-      const qrDataUrl = await QRCode.toDataURL(qrUrl, { width: 80, margin: 1, color: { dark: "#ffffff", light: "#00000000" } });
-      const qrImg = new window.Image();
-      qrImg.onload = () => {
-        const ctx = aiCanvasRef.current!.getContext("2d");
-        if (!ctx) return;
-        const padding = 12;
-        const size = 70;
-        ctx.fillStyle = "rgba(0,0,0,0.55)";
-        ctx.fillRect(W - size - padding * 2 - 2, padding, size + padding * 2, size + padding * 2);
-        ctx.drawImage(qrImg, W - size - padding, padding + padding, size, size);
-      };
-      qrImg.src = qrDataUrl;
+      setQrData(await QRCode.toDataURL(qrUrl, { width: 80, margin: 1, color: { dark: "#ffffff", light: "#00000000" } }));
     } catch (e) { setAiError(`QR code impossible : ${e instanceof Error ? e.message : "erreur"}`); }
     setShowQr(false);
   };
@@ -467,7 +481,7 @@ export default function CoverPage() {
     <div className="pt-3 border-t border-white/5">
       <label className="text-white/60 text-sm mb-2 flex items-center gap-1"><BookOpen size={13} /> Assigner à un livre</label>
       <div className="flex gap-2">
-        <select value={assignTarget} onChange={e => handleAssignSelect(e.target.value)}
+        <select value={assignTarget} onChange={e => handleAssignSelect(e.target.value)} aria-label="Livre qui reçoit la couverture"
           className="flex-1 bg-[#111] border border-white/10 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none">
           <option value="">Choisir un livre...</option>
           {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
@@ -491,7 +505,7 @@ export default function CoverPage() {
 
       <div className="flex gap-2 mb-8 p-1 bg-white/[0.03] border border-white/[0.06] rounded-xl w-fit">
         {[{ id: "canvas", icon: Layout, label: "Couverture Instantanée" }, { id: "ai", icon: Wand2, label: "Génération IA" }].map(({ id, icon: Icon, label }) => (
-          <button key={id} onClick={() => setTab(id as "canvas" | "ai")}
+          <button key={id} onClick={() => setTab(id as "canvas" | "ai")} aria-pressed={tab === id}
             className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${tab === id ? "bg-purple-500 text-white" : "text-white/50 hover:text-white"}`}>
             <Icon size={15} />{label}
           </button>
@@ -506,7 +520,7 @@ export default function CoverPage() {
             {books.length > 0 && (
               <div>
                 <label className="text-white/60 text-sm mb-2 flex items-center gap-1 block"><BookOpen size={13} /> Importer depuis un livre</label>
-                <select value={assignTarget} onChange={e => handleAssignSelect(e.target.value)}
+                <select value={assignTarget} onChange={e => handleAssignSelect(e.target.value)} aria-label="Importer depuis un livre"
                   className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:outline-none">
                   <option value="">Choisir un livre existant...</option>
                   {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
@@ -516,22 +530,22 @@ export default function CoverPage() {
 
             <div>
               <label className="text-white/60 text-sm mb-2 block">Titre du livre</label>
-              <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Mon Livre Incroyable" className={ic} />
+              <input value={title} onChange={e => setTitle(e.target.value)} aria-label="Titre du livre" placeholder="Mon Livre Incroyable" className={ic} />
             </div>
             <div>
               <label className="text-white/60 text-sm mb-2 block">Auteur</label>
-              <input value={author} onChange={e => setAuthor(e.target.value)} placeholder="Ton nom" className={ic} />
+              <input value={author} onChange={e => setAuthor(e.target.value)} aria-label="Auteur" placeholder="Ton nom" className={ic} />
             </div>
             <div>
               <label className="text-white/60 text-sm mb-2 block">Sous-titre (optionnel)</label>
-              <input value={subtitle} onChange={e => setSubtitle(e.target.value)} placeholder="La méthode complète en 30 jours" className={ic} />
+              <input value={subtitle} onChange={e => setSubtitle(e.target.value)} aria-label="Sous-titre" placeholder="La méthode complète en 30 jours" className={ic} />
             </div>
 
             <div>
               <label className="text-white/60 text-sm mb-2 flex items-center gap-1"><Palette size={13} /> Thème</label>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 {templates.map(t => (
-                  <button key={t.id} onClick={() => setTpl(t)}
+                  <button key={t.id} onClick={() => setTpl(t)} aria-pressed={tpl.id === t.id}
                     className={`rounded-xl p-1.5 border transition-all ${tpl.id === t.id ? "border-purple-500/70 scale-105" : "border-white/[0.06]"}`}>
                     <div className="h-10 rounded-lg mb-1"
                       style={{ background: `linear-gradient(160deg, ${t.c1}, ${t.c2})`, borderBottom: `3px solid ${t.accent}` }} />
@@ -545,7 +559,7 @@ export default function CoverPage() {
               <label className="text-white/60 text-sm mb-2 block">Décoration</label>
               <div className="flex gap-2 flex-wrap">
                 {DECOS.map(d => (
-                  <button key={d} onClick={() => setDeco(d)}
+                  <button key={d} onClick={() => setDeco(d)} aria-pressed={deco === d}
                     className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize transition-all ${deco === d ? "bg-purple-500 text-white" : "bg-white/5 text-white/50 hover:text-white"}`}>
                     {d}
                   </button>
@@ -567,7 +581,7 @@ export default function CoverPage() {
                 <Sparkles size={14} className="text-emerald-400" />
                 <span className="text-emerald-400 text-sm font-medium">Aperçu temps réel</span>
               </div>
-              <button onClick={() => setShow3D(!show3D)}
+              <button onClick={() => setShow3D(!show3D)} aria-pressed={show3D}
                 className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${show3D ? "bg-purple-500 text-white" : "bg-white/10 text-white/50 hover:text-white"}`}>
                 {show3D ? "Vue 2D" : "Vue 3D"}
               </button>
@@ -606,7 +620,7 @@ export default function CoverPage() {
             {books.length > 0 && (
               <div>
                 <label className="text-white/60 text-sm mb-2 flex items-center gap-1 block"><BookOpen size={13} /> Importer depuis un livre existant</label>
-                <select value={assignTarget} onChange={e => handleAssignSelect(e.target.value)}
+                <select value={assignTarget} onChange={e => handleAssignSelect(e.target.value)} aria-label="Importer depuis un livre"
                   className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:outline-none">
                   <option value="">Choisir un livre...</option>
                   {books.map(b => <option key={b.id} value={b.id}>{b.title} — {b.category}</option>)}
@@ -616,15 +630,15 @@ export default function CoverPage() {
 
             <div>
               <label className="text-white/60 text-sm mb-2 block">Titre du livre <span className="text-white/30">(affiché sur la couverture)</span></label>
-              <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Mon Livre" className={ic} />
+              <input value={title} onChange={e => setTitle(e.target.value)} aria-label="Titre du livre" placeholder="Mon Livre" className={ic} />
             </div>
             <div>
               <label className="text-white/60 text-sm mb-2 block">Auteur <span className="text-white/30">(affiché sur la couverture)</span></label>
-              <input value={author} onChange={e => setAuthor(e.target.value)} placeholder="Ton nom" className={ic} />
+              <input value={author} onChange={e => setAuthor(e.target.value)} aria-label="Auteur" placeholder="Ton nom" className={ic} />
             </div>
             <div>
               <label className="text-white/60 text-sm mb-2 block">Description visuelle</label>
-              <textarea value={aiPrompt} onChange={e => setAiPrompt(e.target.value)} rows={4}
+              <textarea value={aiPrompt} aria-label="Description visuelle" onChange={e => setAiPrompt(e.target.value)} rows={4}
                 placeholder="Ex: Fond sombre premium, ville futuriste la nuit, tons violets et dorés, style luxe..."
                 className={`${ic} resize-none`} />
             </div>
@@ -633,7 +647,7 @@ export default function CoverPage() {
               <label className="text-white/60 text-sm mb-2 block">Style de rendu <span className="text-white/30">(générateur FLUX)</span></label>
               <div className="grid grid-cols-2 gap-2">
                 {AI_MODELS.map(m => (
-                  <button key={m.id} onClick={() => setAiModel(m.id)}
+                  <button key={m.id} onClick={() => setAiModel(m.id)} aria-pressed={aiModel === m.id}
                     className={`px-3 py-2 rounded-xl text-xs font-medium transition-all border ${aiModel === m.id ? "bg-purple-500/30 border-purple-500/50 text-purple-200" : "bg-white/[0.03] border-white/[0.06] text-white/40 hover:text-white"}`}>
                     {m.label}
                   </button>
@@ -649,7 +663,7 @@ export default function CoverPage() {
               </button>
               <button onClick={generateVariants} disabled={aiLoading || abLoading || (!aiPrompt && !title)}
                 className="flex items-center justify-center gap-2 px-4 py-3 bg-white/5 border border-white/10 hover:bg-white/10 disabled:opacity-50 text-white/70 rounded-xl text-sm font-medium transition-all"
-                title="Générer 3 variantes A/B/C">
+                title="Générer 3 variantes A/B/C" aria-label="Générer 3 variantes A/B/C">
                 <Grid3x3 size={15} />
                 <span className="text-xs">A/B/C</span>
               </button>
@@ -671,7 +685,7 @@ export default function CoverPage() {
                   </button>
                   <button onClick={() => setShowQr(true)}
                     className="flex items-center gap-2 px-4 py-2.5 bg-white/5 border border-white/10 hover:bg-white/10 text-white/60 rounded-xl text-sm transition-all"
-                    title="Ajouter QR code">
+                    title="Ajouter QR code" aria-label="Ajouter un QR code">
                     <QrCode size={14} />
                   </button>
                 </div>
@@ -682,7 +696,7 @@ export default function CoverPage() {
             {showQr && (
               <div className="p-4 bg-white/[0.03] border border-white/[0.06] rounded-xl space-y-3">
                 <p className="text-white/60 text-sm font-medium">QR Code sur la couverture</p>
-                <input value={qrUrl} onChange={e => setQrUrl(e.target.value)}
+                <input value={qrUrl} onChange={e => setQrUrl(e.target.value)} aria-label="Lien du QR code" type="url"
                   placeholder="https://ton-site.com/livre" className={ic} />
                 <div className="flex gap-2">
                   <button onClick={applyQrCode} disabled={!qrUrl}

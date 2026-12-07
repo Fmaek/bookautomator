@@ -637,38 +637,71 @@ async def _find_first(page, selectors: list[str], timeout: int = 3000):
             pass
     return None
 
-async def _ensure_logged_in(page, context, session_file: str, platform: str,
-                             login_indicators: list[str]) -> bool:
-    """Vérifie si l'utilisateur est connecté, sinon attend le login manuel."""
-    needs_login = False
-    for ind in login_indicators:
-        if ind in page.url.lower():
-            needs_login = True
-            break
-    if not needs_login:
-        modal = await _find_first(page, [
-            '[data-e2e="login-modal"]', '#login-modal', '[aria-label="Log in"]',
-            'input[name="username"]', 'input[name="email"]',
-        ], timeout=2000)
-        if modal:
-            needs_login = True
+# ── Sessions navigateur : un profil Chrome persistant par plateforme (méthode de TikTok AutoPoster) ──
+# Le serveur tourne sans console : jamais d'input(), la connexion est détectée en surveillant la page.
+LOGIN_URL_HINTS = ("login", "checkpoint", "i/flow", "signup")
+LOGIN_WAIT_S = 270  # sous le délai de 5 min du navigateur côté app
+_PROFILE_LOCKS: dict = {}
 
-    if needs_login:
-        print(f"\n⚠  {platform}: fenêtre ouverte — connecte-toi puis APPUIE SUR ENTRÉE ici.")
-        input(f"[Entrée après login {platform}] > ")
+def _profile_lock(platform: str) -> asyncio.Lock:
+    """Un seul Chromium à la fois par profil (sinon erreur de verrou du dossier)."""
+    return _PROFILE_LOCKS.setdefault(platform, asyncio.Lock())
+
+async def _open_profile(p, platform: str, headless: bool):
+    """Contexte persistant (cookies + stockage gardés), vrai Chrome si présent, sans drapeau d'automatisation."""
+    profile = SESSIONS_DIR / f"{platform}_profile"
+    fresh = not profile.exists()
+    # Visible : fenêtre maximisée et page à sa taille (un viewport fixe 1280×800 débordait d'un écran 1280×800
+    # et cachait le champ du code de vérification). Pas de --no-sandbox : bandeau d'avertissement inutile.
+    size = {"no_viewport": True} if not headless else {"viewport": {"width": 1280, "height": 800}}
+    opts = dict(user_data_dir=str(profile), headless=headless, **size,
+                args=["--disable-blink-features=AutomationControlled", "--start-maximized"],
+                ignore_default_args=["--enable-automation"])
+    try:
+        ctx = await p.chromium.launch_persistent_context(channel="chrome", **opts)
+    except Exception:
+        ctx = await p.chromium.launch_persistent_context(**opts)
+    old = SESSIONS_DIR / f"{platform}_session.json"
+    if fresh and old.exists():  # reprend les cookies d'une ancienne session pour ne pas forcer une reconnexion
+        try:
+            await ctx.add_cookies(json.loads(old.read_text(encoding="utf-8")).get("cookies", []))
+        except Exception as e:
+            print(f"{platform}: anciens cookies non repris ({type(e).__name__})")
+    return ctx
+
+async def _is_logged_in(page) -> bool:
+    if any(h in page.url.lower() for h in LOGIN_URL_HINTS):
+        return False
+    try:
+        return not await page.locator('input[type="password"]').first.is_visible()
+    except Exception:
+        return True
+
+async def _wait_logged_in(page, seconds: int = LOGIN_WAIT_S) -> bool:
+    for _ in range(seconds // 2):
+        await asyncio.sleep(2)
+        try:
+            if await _is_logged_in(page):
+                await asyncio.sleep(3)  # laisser le site poser ses cookies
+                return True
+        except Exception:
+            return False  # fenêtre fermée par l'utilisateur
+    return False
+
+async def _ensure_logged_in(page, context, session_file: str, platform: str, headless: bool = False) -> bool:
+    """True si connecté. Fenêtre visible : attend que l'utilisateur se connecte (4 min 30). Invisible : False."""
+    if await _is_logged_in(page):
+        return True
+    if headless:
+        return False
+    print(f"⚠  {platform}: connecte-toi dans la fenêtre ouverte (détection automatique).")
+    if await _wait_logged_in(page):
         await context.storage_state(path=session_file)
-        print(f"✓ Session {platform} sauvegardée.")
         return True
     return False
 
-def _launch_args(headless: bool) -> dict:
-    return {
-        "headless": headless,
-        "args": [
-            "--no-sandbox", "--disable-blink-features=AutomationControlled",
-            "--disable-infobars", "--start-maximized",
-        ]
-    }
+def _session_expired(platform: str) -> dict:
+    return {"ok": False, "error": f"{platform} : pas connecté — onglet Comptes → « Se connecter »"}
 
 async def _human_type(el, text: str, delay: int = 35):
     """Frappe le texte caractère par caractère (anti-bot)."""
@@ -682,25 +715,20 @@ async def post_twitter_playwright(text: str) -> dict:
     session_file = str(SESSIONS_DIR / "twitter_session.json")
     has_session = os.path.exists(session_file)
 
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(**_launch_args(headless=has_session))
-        ctx_args: dict = {"user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"}
-        if has_session:
-            ctx_args["storage_state"] = session_file
-        context = await browser.new_context(**ctx_args)
-        page = await context.new_page()
+    async with _profile_lock("twitter"), async_playwright() as p:
+        context = browser = await _open_profile(p, "twitter", headless=has_session)
+        page = context.pages[0] if context.pages else await context.new_page()
 
         try:
             # Aller sur X/Twitter
-            await page.goto("https://x.com", wait_until="domcontentloaded")
+            await page.goto("https://x.com/home", wait_until="domcontentloaded")
             await asyncio.sleep(3)
 
-            # Login si nécessaire
-            if "login" in page.url or "i/flow" in page.url or not has_session:
-                await _ensure_logged_in(page, context, session_file, "Twitter/X",
-                                        ["login", "i/flow"])
-                await page.goto("https://x.com", wait_until="domcontentloaded")
-                await asyncio.sleep(3)
+            if not await _ensure_logged_in(page, context, session_file, "Twitter/X", headless=has_session):
+                await browser.close()
+                return _session_expired("X")
+            await page.goto("https://x.com/home", wait_until="domcontentloaded")
+            await asyncio.sleep(3)
 
             # Cliquer sur le bouton "Poster" (compose)
             compose_btn = await _find_first(page, [
@@ -762,22 +790,19 @@ async def post_facebook_playwright(text: str, image_base64: Optional[str] = None
     session_file = str(SESSIONS_DIR / "facebook_session.json")
     has_session = os.path.exists(session_file)
 
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(**_launch_args(headless=has_session))
-        ctx_args: dict = {"user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"}
-        if has_session:
-            ctx_args["storage_state"] = session_file
-        context = await browser.new_context(**ctx_args)
-        page = await context.new_page()
+    async with _profile_lock("facebook"), async_playwright() as p:
+        context = browser = await _open_profile(p, "facebook", headless=has_session)
+        page = context.pages[0] if context.pages else await context.new_page()
 
         try:
             await page.goto("https://www.facebook.com", wait_until="domcontentloaded")
             await asyncio.sleep(4)
 
-            if "login" in page.url or not has_session:
-                await _ensure_logged_in(page, context, session_file, "Facebook", ["login"])
-                await page.goto("https://www.facebook.com", wait_until="domcontentloaded")
-                await asyncio.sleep(4)
+            if not await _ensure_logged_in(page, context, session_file, "Facebook", headless=has_session):
+                await browser.close()
+                return _session_expired("Facebook")
+            await page.goto("https://www.facebook.com", wait_until="domcontentloaded")
+            await asyncio.sleep(4)
 
             # Cliquer sur la boîte "Créer une publication"
             create_box = await _find_first(page, [
@@ -904,38 +929,22 @@ async def post_tiktok_playwright(text: str, image_base64: Optional[str] = None) 
             print(f"TikTok: préparation du média impossible: {type(e).__name__}")
             video_path = None
 
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(**_launch_args(headless=False))  # toujours visible (TikTok détecte headless)
-        ctx_args: dict = {
-            "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-            "viewport": {"width": 1280, "height": 800},
-        }
-        if has_session:
-            ctx_args["storage_state"] = session_file
-        context = await browser.new_context(**ctx_args)
-        # Masquer l'automatisation
-        await context.add_init_script("""
-            Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
-            window.chrome = {runtime: {}};
-        """)
-        page = await context.new_page()
+    async with _profile_lock("tiktok"), async_playwright() as p:
+        # Toujours visible (TikTok repère le mode invisible) ; profil persistant = session gardée.
+        context = browser = await _open_profile(p, "tiktok", headless=False)
+        page = context.pages[0] if context.pages else await context.new_page()
 
         try:
-            await page.goto("https://www.tiktok.com", wait_until="domcontentloaded")
-            await asyncio.sleep(4)
-
-            if "login" in page.url or not has_session:
-                await _ensure_logged_in(page, context, session_file, "TikTok", ["login"])
-                await asyncio.sleep(2)
-
-            # Aller sur la page d'upload
+            # La page d'upload renvoie vers /login si la session a expiré.
             await page.goto("https://www.tiktok.com/creator-center/upload?lang=fr",
                             wait_until="domcontentloaded")
             await asyncio.sleep(5)
 
-            # Si toujours redirigé vers login
-            if "login" in page.url:
-                await _ensure_logged_in(page, context, session_file, "TikTok", ["login"])
+            if not await _ensure_logged_in(page, context, session_file, "TikTok"):
+                await browser.close()
+                if tmp_created and video_path: Path(video_path).unlink(missing_ok=True)
+                return _session_expired("TikTok")
+            if "upload" not in page.url:
                 await page.goto("https://www.tiktok.com/creator-center/upload?lang=fr",
                                 wait_until="domcontentloaded")
                 await asyncio.sleep(5)
@@ -1244,24 +1253,34 @@ async def login_platform(platform: str):
     if not HAS_PLAYWRIGHT:
         return {"ok": False, "error": "playwright non installé"}
 
-    urls = {"tiktok": "https://www.tiktok.com/login", "twitter": "https://twitter.com/i/flow/login",
-            "facebook": "https://www.facebook.com/login", "instagram": "https://www.instagram.com/accounts/login/"}
+    # Pages qui redirigent ailleurs si on est déjà connecté (TikTok, X) ou affichent le formulaire sinon (Facebook).
+    urls = {"tiktok": "https://www.tiktok.com/login", "twitter": "https://x.com/i/flow/login",
+            "facebook": "https://www.facebook.com/", "instagram": "https://www.instagram.com/accounts/login/"}
     if platform not in urls:
         return JSONResponse({"ok": False, "error": "plateforme inconnue"}, status_code=400)
     session_file = str(SESSIONS_DIR / f"{platform}_session.json")
-    url = urls[platform]
+    if _profile_lock(platform).locked():  # un 2e clic attendrait 4 min 30 derrière le 1er
+        return {"ok": False, "message": "Une fenêtre de connexion (ou une publication) est déjà ouverte : termine-la d'abord."}
 
-    async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=False, args=["--start-maximized"])
-        context = await browser.new_context(viewport=None)
-        page = await context.new_page()
-        await page.goto(url)
-        print(f"\n✓ Fenêtre {platform} ouverte. Connecte-toi et appuie sur Entrée ici.")
-        input(f"[Entrée une fois connecté à {platform}]")
-        await context.storage_state(path=session_file)
-        await browser.close()
-        print(f"✓ Session {platform} sauvegardée dans {session_file}")
-    return {"ok": True, "message": f"Session {platform} sauvegardée"}
+    async with _profile_lock(platform), async_playwright() as pw:
+        context = await _open_profile(pw, platform, headless=False)
+        page = context.pages[0] if context.pages else await context.new_page()
+        try:
+            await page.goto(urls[platform], wait_until="domcontentloaded")
+            await asyncio.sleep(3)
+            print(f"{platform}: fenêtre ouverte — connexion détectée automatiquement (4 min 30 max).")
+            ok = await _is_logged_in(page) or await _wait_logged_in(page)
+            if ok:
+                await context.storage_state(path=session_file)  # marque « connecté » + copie des cookies
+        except Exception as e:
+            ok = False
+            print(f"{platform}: connexion interrompue ({type(e).__name__})")
+        finally:
+            try: await context.close()
+            except Exception: pass
+    if ok:
+        return {"ok": True, "message": f"Session {platform} sauvegardée"}
+    return {"ok": False, "message": "Connexion non détectée (fenêtre fermée ou délai de 4 min 30 dépassé) : réessaie."}
 
 # ── Générateur vidéo HD (imageio + Pillow) ────────────────────────────────────
 @app.get("/api/book/wan-status")

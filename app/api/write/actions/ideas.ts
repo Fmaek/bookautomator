@@ -6,7 +6,7 @@ import { isFictionCategory, NOVEL_GENRES } from "@/lib/genres";
 import { FICTION_STRUCTURES, NONFICTION_STRUCTURES } from "@/lib/structures";
 import { parseStudioPrefill, subStylesFor } from "@/lib/studioOptions";
 import { memo } from "@/lib/memo";
-import { type ActionHandler, cleanText, extractJson } from "../shared";
+import { type ActionHandler, cleanText, extractJson, NO_FAKE, NO_MARKDOWN } from "../shared";
 
 const WORK_CHECK_TTL = 7 * 24 * 3600_000; // une œuvre trouvée (ou non) dans Open Library ne change pas d'un jour à l'autre
 
@@ -272,7 +272,7 @@ Analyse:
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu crées des personas d'auteur fictifs authentiques pour l'édition indépendante." },
+          { role: "system", content: "Tu crées des personas d'auteur fictifs authentiques pour l'édition indépendante. N'invente jamais de diplôme, certification, titre professionnel, chiffre de ventes, classement, prix ou nombre de clients : ces fausses preuves tromperaient les lecteurs. La crédibilité vient du vécu, de la voix et de l'approche." },
           { role: "user", content: `Persona d'auteur pour niche: "${niche}" | Style: ${style || "expert accessible"} | Valeurs: ${values || "authenticité, impact"} | Inspiration: ${realName || "non fourni"}
 
 1. NOM DE PLUME mémorable
@@ -283,7 +283,9 @@ Analyse:
 6. DESCRIPTION PHOTO (pour génération IA)
 7. PROFILS SOCIAUX: Instagram (150 chars) + LinkedIn + TikTok
 8. 5 ACTIONS pour rendre ce persona crédible
-9. LIGNE ÉDITORIALE: 3 thèmes principaux` },
+9. LIGNE ÉDITORIALE: 3 thèmes principaux
+
+Règle absolue : aucun mot « certifié(e) », « diplômé(e) », « best-seller », aucun classement, prix, chiffre de ventes ou nombre de clients inventé.` },
         ],
         temperature: 0.85, max_tokens: 2000,
       });
@@ -318,6 +320,8 @@ ${bookDigest}` : ""}
 
 Genere 3 PERSONAS RADICALEMENT DIFFERENTS — ages, profils socio-economiques, motivations et rapports au livre vraiment distincts.
 IMPORTANT: chaque champ doit etre specifique a CE livre et CE profil — zero reponse generique.
+"ce_quils_vont_adorer" et "ce_qui_peut_les_decevoir" : uniquement des elements presents dans le contenu fourni (sans contenu, parle du genre et du sujet, jamais d'une scene ou d'un personnage invente).
+"message_marketing" et "angle_marketing_principal" : n'invente aucun avis, prix, chiffre de ventes, classement ni temoignage.
 
 Reponds UNIQUEMENT avec ce JSON (3 objets complets):
 [
@@ -399,19 +403,17 @@ Reponds UNIQUEMENT avec ce JSON (3 objets complets):
 
     // ── IP EXPANSION PLANNER ──────────────────────────────────────────────────
   ip_expansion: async ({ body, groq }) => {
-      const { bookTitle, category, authorName } = body;
+      const { bookTitle, category, authorName, genre, description } = body;
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en développement de propriété intellectuelle et stratégie multi-format pour auteurs." },
-          { role: "user", content: `Plan d'expansion IP pour "${bookTitle}" (${category}) de ${authorName || "l'auteur"}.
+          { role: "system", content: `Tu es expert en développement de propriété intellectuelle et stratégie multi-format pour auteurs. Tu n'as aucune donnée de ventes : ne chiffre aucun revenu.\n${NO_MARKDOWN}\n${NO_FAKE}` },
+          { role: "user", content: `Plan d'expansion pour "${bookTitle}" (${category}${genre ? `, ${genre}` : ""})${authorName ? ` de ${authorName}` : ""}.${description ? `\nDescription: ${String(description).slice(0, 800)}` : ""}
 
-PHASE 1 (0-3 mois): Workbook, threads, lead magnet, quiz
-PHASE 2 (3-6 mois): Formation en ligne, challenge 30 jours, communauté payante, webinaire
-PHASE 3 (6-12 mois): Livre papier, planner physique, deck de cartes, coaching premium
-PHASE 4 (12+ mois): Podcast, licences, conférences, partenariats auteurs
+Adapte les produits au type de livre : un roman appelle des dérivés de fiction (livre audio, édition illustrée, nouvelles dans le même univers, adaptation), un guide pratique des outils (workbook, formation, coaching). Écarte ce qui ne convient pas à ce livre.
+PHASE 1 (0-3 mois), PHASE 2 (3-6 mois), PHASE 3 (6-12 mois), PHASE 4 (12 mois et plus).
 
-Pour chaque produit: revenus estimés, effort (1-5), priorité (Haute/Moyenne/Basse)` },
+Pour chaque produit : ce que c'est en une phrase, pourquoi il convient à CE livre, effort (1 à 5), priorité (Haute, Moyenne, Basse). Termine par les 3 premières actions à faire cette semaine.` },
         ],
         temperature: 0.75, max_tokens: 3000,
       });
@@ -461,13 +463,16 @@ JSON :
 
     // ── BOOK-TO-COURSE ────────────────────────────────────────────────────────
   book_to_course: async ({ body, groq }) => {
-      const { bookTitle, category, chapters } = body;
-      const chapterList = (chapters as { title: string; content: string }[])
-        .map((c, i) => `Module ${i + 1}: "${c.title}" — ${c.content.substring(0, 200)}`).join("\n");
+      const { bookTitle, category } = body;
+      // Chapitres vides ignorés : ils donnaient des modules sans contenu, inventés par l'IA.
+      const chapters = (Array.isArray(body.chapters) ? body.chapters : []).filter((c: { content?: string }) => c?.content?.trim()) as { title: string; content: string }[];
+      if (!chapters.length) return NextResponse.json({ error: "Le livre n'a aucun chapitre écrit." }, { status: 400 });
+      const chapterList = chapters
+        .map((c, i) => `Module ${i + 1}: "${c.title}" — ${c.content.substring(0, 600)}`).join("\n");
       const completion = await groq.chat.completions.create({
         model: MODEL,
         messages: [
-          { role: "system", content: "Tu es expert en ingénierie pédagogique et création de formations en ligne." },
+          { role: "system", content: `Tu es expert en ingénierie pédagogique et création de formations en ligne. Les leçons, exercices et quiz viennent du contenu fourni, sans inventer de faits.\n${NO_MARKDOWN}\n${NO_FAKE}` },
           { role: "user", content: `Transforme "${bookTitle}" (${category}) en formation en ligne structurée.
 Chapitres: ${chapterList}
 
@@ -475,11 +480,11 @@ Chapitres: ${chapterList}
 2. PRÉREQUIS
 3. MODULES (basés sur les chapitres): titre, objectif, 3-4 leçons, exercice pratique, quiz 3 questions
 4. BONUS suggérés (workbook, templates, communauté)
-5. PRIX RECOMMANDÉ
+5. PRIX : fourchette indicative et sur quoi elle repose
 6. PLATEFORME RECOMMANDÉE (Teachable, Kajabi, Gumroad...)` },
         ],
         // ~450 jetons par module (leçons, exercice, quiz) : 3000 fixes coupaient la formation après 6-8 chapitres.
-        temperature: 0.75, max_tokens: Math.min(7500, Math.max(3000, 1200 + (chapters as unknown[]).length * 450)),
+        temperature: 0.75, max_tokens: Math.min(7500, Math.max(3000, 1200 + chapters.length * 450)),
       });
       return NextResponse.json({ course: cleanText(completion.choices[0].message.content || "") });
   },

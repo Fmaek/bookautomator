@@ -1,9 +1,10 @@
 "use client";
 import { useState } from "react";
-import { Globe, Loader2, Download, Copy, Eye, Sparkles } from "lucide-react";
+import { Globe, Loader2, Download, Eye, Sparkles } from "lucide-react";
 import { type Book } from "@/lib/books";
 import { callWrite, errorMessage } from "@/lib/api";
 import RichText from "@/components/RichText";
+import CopyButton from "@/components/CopyButton";
 import { useBooks } from "@/lib/useBooks";
 
 // Échappe le texte injecté dans la page HTML exportée.
@@ -24,7 +25,7 @@ export default function LandingTool() {
   const book = books.find(b => b.id === selectedBook);
 
   const generate = async () => {
-    if (!selectedBook && !book) return;
+    if (!book) return;
     setLoading(true);
     setError("");
     try {
@@ -48,7 +49,7 @@ export default function LandingTool() {
       ? `<a class="cta-btn" href="${safeUrl}" target="_blank" rel="noopener noreferrer">${label}</a>`
       : `<span class="cta-btn" title="Ajoute ton lien d'achat dans BookAutomator puis réexporte">${label} (lien d'achat à ajouter)</span>`;
     const coverImg = b?.coverDataUrl
-      ? `<img src="${b.coverDataUrl}" alt="${esc(b.title)}" style="width:200px;border-radius:12px;box-shadow:0 20px 60px rgba(0,0,0,0.4);" />`
+      ? `<img src="${esc(b.coverDataUrl)}" alt="${esc(b.title)}" style="width:200px;border-radius:12px;box-shadow:0 20px 60px rgba(0,0,0,0.4);" />`
       : `<div style="width:200px;height:300px;background:linear-gradient(135deg,#6d28d9,#db2777);border-radius:12px;display:flex;align-items:center;justify-content:center;color:white;font-weight:bold;font-size:18px;text-align:center;padding:20px;">${esc(b?.title || "Livre")}</div>`;
 
     return `<!DOCTYPE html>
@@ -139,7 +140,7 @@ export default function LandingTool() {
       </div>
 
       {showPreview && previewHtml && (
-        <div className="fixed inset-0 z-50 bg-black/80 flex flex-col">
+        <div role="dialog" aria-modal="true" aria-label="Aperçu de la page de vente" onKeyDown={e => { if (e.key === "Escape") setShowPreview(false); }} className="fixed inset-0 z-50 bg-black/80 flex flex-col">
           <div className="flex items-center justify-between px-6 py-3 bg-[#1a1a2e] border-b border-white/10">
             <h3 className="text-white font-semibold">Aperçu de la page de vente</h3>
             <div className="flex gap-2">
@@ -147,13 +148,13 @@ export default function LandingTool() {
                 className="flex items-center gap-2 px-4 py-2 bg-purple-500 hover:bg-purple-600 text-white rounded-xl text-sm transition-colors">
                 <Download size={13} /> Télécharger HTML
               </button>
-              <button onClick={() => setShowPreview(false)}
+              <button onClick={() => setShowPreview(false)} autoFocus
                 className="px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xl text-sm transition-colors">
                 Fermer
               </button>
             </div>
           </div>
-          <iframe srcDoc={previewHtml} className="flex-1 w-full" title="preview" />
+          <iframe srcDoc={previewHtml} sandbox="allow-popups allow-popups-to-escape-sandbox" className="flex-1 w-full bg-white" title="Aperçu de la page de vente" />
         </div>
       )}
 
@@ -162,8 +163,9 @@ export default function LandingTool() {
           <h2 className="text-white font-semibold">Configuration</h2>
 
           <div>
-            <label className="text-white/60 text-sm mb-1.5 block">Livre</label>
-            <select value={selectedBook} onChange={e => setSelectedBook(e.target.value)}
+            <label htmlFor="ld-book" className="text-white/60 text-sm mb-1.5 block">Livre</label>
+            {/* Le texte généré appartient au livre choisi : changer de livre l'efface. */}
+            <select id="ld-book" value={selectedBook} disabled={loading} onChange={e => { setSelectedBook(e.target.value); setContent(""); }}
               className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:outline-none">
               <option value="">Choisir un livre...</option>
               {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
@@ -171,17 +173,19 @@ export default function LandingTool() {
           </div>
 
           <div>
-            <label className="text-white/60 text-sm mb-1.5 block">Prix de vente</label>
+            <label htmlFor="ld-price" className="text-white/60 text-sm mb-1.5 block">Prix de vente</label>
             <div className="flex gap-2">
-              <input value={price} onChange={e => setPrice(e.target.value)} placeholder="9,99" className={`${ic} flex-1`} />
+              <input id="ld-price" inputMode="decimal" value={price} onChange={e => setPrice(e.target.value)} placeholder="9,99" className={`${ic} flex-1`} />
               <span className="flex items-center text-white/50 text-sm px-3">€</span>
             </div>
           </div>
 
           <div>
-            <label className="text-white/60 text-sm mb-1.5 block">Lien d&apos;achat (Kobo, Draft2Digital, Gumroad…)</label>
-            <input value={buyUrl} onChange={e => setBuyUrl(e.target.value)} placeholder="https://…" className={ic} />
-            <p className="text-white/25 text-xs mt-1">Les boutons de la page exportée mènent à ce lien.</p>
+            <label htmlFor="ld-url" className="text-white/60 text-sm mb-1.5 block">Lien d&apos;achat (Kobo, Draft2Digital, Gumroad…)</label>
+            <input id="ld-url" type="url" value={buyUrl} onChange={e => setBuyUrl(e.target.value)} placeholder="https://…" className={ic} />
+            {buyUrl.trim() && !/^https?:\/\//i.test(buyUrl.trim())
+              ? <p className="text-amber-300 text-xs mt-1">Le lien doit commencer par https:// sinon les boutons resteront inactifs.</p>
+              : <p className="text-white/25 text-xs mt-1">Les boutons de la page exportée mènent à ce lien.</p>}
           </div>
 
           {book && (
@@ -208,10 +212,7 @@ export default function LandingTool() {
                 className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-emerald-500/20 border border-emerald-500/30 hover:bg-emerald-500/30 text-emerald-300 rounded-xl text-sm transition-colors">
                 <Download size={13} /> Exporter HTML
               </button>
-              <button onClick={() => navigator.clipboard.writeText(content)}
-                className="px-4 py-2.5 bg-white/5 hover:bg-white/10 text-white/50 rounded-xl text-sm transition-colors">
-                <Copy size={13} />
-              </button>
+              <CopyButton text={content} label="copywriting" />
             </div>
           )}
         </div>

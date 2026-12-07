@@ -17,6 +17,9 @@ INTERDIT: **gras**, *italique*, ## titres, ### sous-titres, # h1, - listes à pu
 Utilise uniquement du texte brut. Pour les titres: écris-les en MAJUSCULES suivis de deux-points.
 Pour les listes: numérotation simple (1. 2. 3.) ou tirets simples sans espacement excessif.`;
 
+// L'IA n'a accès à aucune base de livres ni de ventes : un chiffre ou une œuvre inventés tromperaient l'auteur.
+export const NO_FAKE = "N'invente aucun chiffre (nombre de titres, pourcentages, ventes, revenus, classements), aucun témoignage ni avis, et ne cite un livre ou un auteur que si tu es certain qu'il existe. Pas de tableau.";
+
 /** Supprime tous les marqueurs markdown d'une chaîne de texte */
 export function cleanText(text: string): string {
   return text
@@ -26,6 +29,8 @@ export function cleanText(text: string): string {
     .replace(/^>\s+/gm, "")               // > citations → supprimé
     .replace(/`{1,3}[^`]*`{1,3}/g, "")   // `code` → supprimé
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1") // [lien](url) → texte
+    .replace(/^(\|.*)$/gm, l => l.replace(/<br\s*\/?>/gi, " · ")) // <br> dans un tableau : garde la ligne entière
+    .replace(/<br\s*\/?>/gi, "\n")
     .trim();
 }
 

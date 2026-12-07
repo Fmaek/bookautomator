@@ -1,21 +1,36 @@
 "use client";
 import { useState, useEffect } from "react";
-import { BarChart3, Sparkles, Loader2, DollarSign, TrendingUp, Copy } from "lucide-react";
+import { BarChart3, Sparkles, Loader2, DollarSign, TrendingUp } from "lucide-react";
 import { callWrite, errorMessage } from "@/lib/api";
 import RichText from "@/components/RichText";
+import CopyButton from "@/components/CopyButton";
 import { useBooks } from "@/lib/useBooks";
 
 type Tool = "forecast" | "price" | "ams";
+type ScenarioKey = "pessimiste" | "realiste" | "optimiste";
+interface Scenario { mensuel: number[]; annuel_total: number; description: string }
+interface Forecast { scenarios: Record<ScenarioKey, Scenario>; conseils: string[] }
 
-interface Forecast {
-  scenarios: {
-    pessimiste: { mensuel: number[]; annuel_total: number; description: string };
-    realiste: { mensuel: number[]; annuel_total: number; description: string };
-    optimiste: { mensuel: number[]; annuel_total: number; description: string };
-  };
-  breakEven: string;
-  conseils: string[];
+const SCENARIOS: { key: ScenarioKey; label: string }[] = [
+  { key: "pessimiste", label: "Pessimiste" }, { key: "realiste", label: "Réaliste" }, { key: "optimiste", label: "Optimiste" },
+];
+
+/** Réponse de l'IA validée : les trois scénarios avec 12 nombres de ventes ; le total annuel est recalculé. */
+function toForecast(data: unknown): Forecast | null {
+  const d = data as { scenarios?: Record<string, { mensuel?: unknown; description?: unknown }>; conseils?: unknown };
+  const scenarios = {} as Record<ScenarioKey, Scenario>;
+  for (const { key } of SCENARIOS) {
+    const s = d?.scenarios?.[key];
+    const mensuel = Array.isArray(s?.mensuel) ? s.mensuel.slice(0, 12).map(Number).map(n => (Number.isFinite(n) && n > 0 ? Math.round(n) : 0)) : [];
+    if (mensuel.length < 12) return null;
+    scenarios[key] = { mensuel, annuel_total: mensuel.reduce((a, b) => a + b, 0), description: typeof s?.description === "string" ? s.description : "" };
+  }
+  const conseils = Array.isArray(d?.conseils) ? d.conseils.filter((c): c is string => typeof c === "string" && c.trim() !== "") : [];
+  return { scenarios, conseils };
 }
+
+// Taux ebook KDP : 70 % entre 2,99 et 9,99 €, 35 % en dehors (les autres plateformes ont leurs propres grilles).
+const royaltyRate = (price: number) => (price >= 2.99 && price <= 9.99 ? 0.7 : 0.35);
 
 export default function ForecastTool() {
   const books = useBooks();
@@ -28,7 +43,7 @@ export default function ForecastTool() {
   const [error, setError] = useState("");
   const [forecast, setForecast] = useState<Forecast | null>(null);
   const [textResult, setTextResult] = useState("");
-  const [activeScenario, setActiveScenario] = useState<"pessimiste" | "realiste" | "optimiste">("realiste");
+  const [activeScenario, setActiveScenario] = useState<ScenarioKey>("realiste");
 
 
   const book = books.find(b => b.id === selectedId);
@@ -52,13 +67,15 @@ export default function ForecastTool() {
     try {
       let body: Record<string, string | number> = {};
       if (tool === "forecast") body = { action: "royalty_forecast", bookTitle: book.title, price, currentSales, category: book.category, platforms: book.platforms.length ? book.platforms.join(", ") : "Kobo, Draft2Digital" };
-      if (tool === "price") body = { action: "price_optimizer", bookTitle: book.title, category: book.category, pages: String(book.pages) };
-      if (tool === "ams") body = { action: "ams_ads", bookTitle: book.title, category: book.category, targetKeywords, authorName: book.authorName || "" };
+      const about = { genre: book.genre || "", description: (book.description || "").slice(0, 800) };
+      if (tool === "price") body = { action: "price_optimizer", bookTitle: book.title, category: book.category, pages: String(book.pages), ...about };
+      if (tool === "ams") body = { action: "ams_ads", bookTitle: book.title, category: book.category, targetKeywords, authorName: book.authorName || "", ...about };
 
-      const data = await callWrite<Partial<Forecast> & { result?: string }>(body);
+      const data = await callWrite<{ result?: string }>(body);
 
       if (tool === "forecast") {
-        if (data.scenarios?.[activeScenario]?.mensuel) setForecast(data as Forecast);
+        const f = toForecast(data);
+        if (f) setForecast(f);
         else setError("L'IA n'a pas renvoyé de scénarios lisibles, réessaie.");
       } else if (data.result) setTextResult(data.result);
       else setError("L'IA n'a rien renvoyé, réessaie.");
@@ -66,9 +83,11 @@ export default function ForecastTool() {
     setLoading(false);
   };
 
-  const royaltiesPerSale = Number(price) * 0.7;
+  const rate = royaltyRate(Number(price));
+  const royaltiesPerSale = Number(price) * rate;
   const scenarioData = forecast?.scenarios[activeScenario];
-  const maxVal = scenarioData ? Math.max(...scenarioData.mensuel) : 1;
+  const maxVal = Math.max(1, ...(scenarioData?.mensuel ?? []));
+  const firstMonth = new Date().getMonth();
 
   const SCENARIO_COLORS = {
     pessimiste: "from-red-500 to-orange-500",
@@ -94,8 +113,8 @@ export default function ForecastTool() {
 
       {/* Tool tabs */}
       <div className="flex gap-2 mb-6">
-        {([["forecast", BarChart3, "Forecast Royalties"], ["price", DollarSign, "Prix Optimal"], ["ams", TrendingUp, "Pub AMS"]] as const).map(([id, Icon, label]) => (
-          <button key={id} onClick={() => { setTool(id); setForecast(null); setTextResult(""); }}
+        {([["forecast", BarChart3, "Prévision royalties"], ["price", DollarSign, "Prix conseillé"], ["ams", TrendingUp, "Pub Amazon Ads"]] as const).map(([id, Icon, label]) => (
+          <button key={id} aria-pressed={tool === id} onClick={() => { setTool(id); setForecast(null); setTextResult(""); setError(""); }}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm border transition-all ${tool === id ? "bg-white/10 border-white/20 text-white" : "border-white/5 text-white/40 hover:text-white/70"}`}>
             <Icon size={14} /> {label}
           </button>
@@ -106,8 +125,8 @@ export default function ForecastTool() {
         <div className="space-y-4">
           <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-5 space-y-4">
             <div>
-              <label className="text-white/60 text-xs mb-1.5 block">Livre</label>
-              <select value={selectedId} onChange={e => setSelectedId(e.target.value)}
+              <label htmlFor="fc-book" className="text-white/60 text-xs mb-1.5 block">Livre</label>
+              <select id="fc-book" value={selectedId} disabled={loading} onChange={e => { setSelectedId(e.target.value); setForecast(null); setTextResult(""); setError(""); }}
                 className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:outline-none">
                 <option value="">Choisir...</option>
                 {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
@@ -117,16 +136,17 @@ export default function ForecastTool() {
             {tool === "forecast" && (
               <>
                 <div>
-                  <label className="text-white/60 text-xs mb-1.5 block">Prix de vente (€)</label>
-                  <input type="number" step="0.99" value={price} onChange={e => setPrice(e.target.value)} className={ic} />
+                  <label htmlFor="fc-price" className="text-white/60 text-xs mb-1.5 block">Prix de vente (€)</label>
+                  <input id="fc-price" type="number" min={0} step="0.01" value={price} onChange={e => setPrice(e.target.value)} className={ic} />
                 </div>
                 <div>
-                  <label className="text-white/60 text-xs mb-1.5 block">Ventes actuelles/mois</label>
-                  <input type="number" value={currentSales} onChange={e => setCurrentSales(e.target.value)} className={ic} />
+                  <label htmlFor="fc-sales" className="text-white/60 text-xs mb-1.5 block">Ventes actuelles/mois</label>
+                  <input id="fc-sales" type="number" min={0} step={1} value={currentSales} onChange={e => setCurrentSales(e.target.value)} className={ic} />
                 </div>
                 {price && (
                   <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl">
-                    <p className="text-emerald-300 text-xs">Royaltie par vente (70%): <span className="font-bold">{(Number(price) * 0.7).toFixed(2)}€</span></p>
+                    <p className="text-emerald-300 text-xs">Royalties par vente ({rate * 100} %, taux ebook KDP) : <span className="font-bold">{royaltiesPerSale.toFixed(2)} €</span></p>
+                    <p className="text-white/30 text-[11px] mt-1">70 % entre 2,99 et 9,99 €, 35 % en dehors. Kobo et Draft2Digital ont leurs propres taux.</p>
                   </div>
                 )}
               </>
@@ -134,8 +154,8 @@ export default function ForecastTool() {
 
             {tool === "ams" && (
               <div>
-                <label className="text-white/60 text-xs mb-1.5 block">Mots-clés cibles</label>
-                <input value={targetKeywords} onChange={e => setTargetKeywords(e.target.value)}
+                <label htmlFor="fc-kw" className="text-white/60 text-xs mb-1.5 block">Mots-clés cibles</label>
+                <input id="fc-kw" value={targetKeywords} onChange={e => setTargetKeywords(e.target.value)}
                   placeholder="développement personnel, productivité..." className={ic} />
               </div>
             )}
@@ -154,10 +174,10 @@ export default function ForecastTool() {
             <div className="space-y-4">
               {/* Scenario selector */}
               <div className="flex gap-2">
-                {(["pessimiste", "realiste", "optimiste"] as const).map(s => (
-                  <button key={s} onClick={() => setActiveScenario(s)}
+                {SCENARIOS.map(({ key: s, label }) => (
+                  <button key={s} aria-pressed={activeScenario === s} onClick={() => setActiveScenario(s)}
                     className={`flex-1 py-2.5 rounded-xl text-sm font-medium border transition-all ${activeScenario === s ? `bg-gradient-to-r ${SCENARIO_COLORS[s]} border-transparent text-white` : "border-white/10 text-white/40 hover:text-white"}`}>
-                    {s.charAt(0).toUpperCase() + s.slice(1)}
+                    {label}
                   </button>
                 ))}
               </div>
@@ -177,26 +197,19 @@ export default function ForecastTool() {
 
                   {/* Bar chart */}
                   <div className="flex items-end gap-1.5 h-32">
-                    {scenarioData.mensuel.slice(0, 12).map((val, i) => (
-                      <div key={i} className="flex-1 h-full flex flex-col items-center justify-end gap-1">
+                    {scenarioData.mensuel.map((val, i) => (
+                      <div key={i} title={`${val} ventes`} className="flex-1 h-full flex flex-col items-center justify-end gap-1">
                         <div className="w-full rounded-t-sm relative" style={{ height: `${Math.round((val / maxVal) * 100)}%`, minHeight: "4px" }}>
                           <div className={`absolute inset-0 rounded-t-sm bg-gradient-to-t ${SCENARIO_COLORS[activeScenario]}`} />
                         </div>
-                        <span className="text-white/25 text-xs">{MONTHS[i]}</span>
+                        <span className="text-white/25 text-xs">{MONTHS[(firstMonth + i) % 12]}</span>
                       </div>
                     ))}
                   </div>
                 </div>
               )}
 
-              {forecast.breakEven && (
-                <div className="bg-amber-500/8 border border-amber-500/15 rounded-xl p-4">
-                  <p className="text-amber-300 text-xs font-medium mb-1">Break-even</p>
-                  <p className="text-white/60 text-sm">{forecast.breakEven}</p>
-                </div>
-              )}
-
-              {forecast.conseils?.length > 0 && (
+              {forecast.conseils.length > 0 && (
                 <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-4">
                   <p className="text-white/50 text-xs font-medium mb-2">Conseils</p>
                   {forecast.conseils.map((c, i) => (
@@ -211,10 +224,7 @@ export default function ForecastTool() {
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 md:p-6">
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-white font-semibold text-sm">Résultats</h3>
-                <button onClick={() => navigator.clipboard.writeText(textResult)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-white/5 hover:bg-white/10 text-white/50 rounded-lg text-xs">
-                  <Copy size={11} /> Copier
-                </button>
+                <CopyButton text={textResult} label={tool === "price" ? "prix conseillé" : "annonces Amazon Ads"} />
               </div>
               <div className="overflow-y-auto max-h-[60vh]">
                 <RichText text={textResult} />

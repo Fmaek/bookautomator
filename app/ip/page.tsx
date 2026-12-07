@@ -1,8 +1,9 @@
-﻿"use client";
+"use client";
 import { useState } from "react";
-import { Network, Sparkles, Loader2, Copy, Download } from "lucide-react";
+import { Network, Sparkles, Loader2, Download } from "lucide-react";
 import { callWrite, errorMessage } from "@/lib/api";
 import RichText from "@/components/RichText";
+import CopyButton from "@/components/CopyButton";
 import { useBooks } from "@/lib/useBooks";
 
 export default function IpExpansionPage() {
@@ -25,6 +26,8 @@ export default function IpExpansionPage() {
         bookTitle: book.title,
         category: book.category,
         authorName: book.authorName,
+        genre: book.genre || "",
+        description: book.description || "",
       });
       setResult(data.expansion || "");
     } catch (e) { setError(errorMessage(e)); }
@@ -35,7 +38,7 @@ export default function IpExpansionPage() {
     const blob = new Blob([result], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a"); a.href = url; a.download = `expansion-ip-${book?.title || "livre"}.txt`; a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const PHASES = [
@@ -78,7 +81,7 @@ export default function IpExpansionPage() {
         <div className="space-y-5">
           <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 md:p-6 space-y-4">
             <h2 className="text-white font-semibold">Ton livre à développer</h2>
-            <select value={selectedId} onChange={e => { setSelectedId(e.target.value); setResult(""); }}
+            <select value={selectedId} aria-label="Livre à développer" disabled={loading} onChange={e => { setSelectedId(e.target.value); setResult(""); setError(""); }}
               className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:outline-none">
               <option value="">Choisir un livre...</option>
               {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
@@ -87,12 +90,12 @@ export default function IpExpansionPage() {
             {book && (
               <div className="p-3 bg-purple-500/10 border border-purple-500/20 rounded-xl">
                 <p className="text-purple-300 text-sm font-medium">{book.title}</p>
-                <p className="text-white/40 text-xs">{book.category} · {book.authorName}</p>
+                <p className="text-white/40 text-xs">{book.category}{book.authorName ? ` · ${book.authorName}` : ""}</p>
               </div>
             )}
 
             <div className="p-4 bg-white/[0.02] border border-white/[0.05] rounded-xl">
-              <p className="text-white/40 text-xs leading-relaxed">L&apos;IA va créer un plan d&apos;expansion complet avec revenus estimés, effort de création et priorité pour chaque produit dérivé sur 4 phases.</p>
+              <p className="text-white/40 text-xs leading-relaxed">L&apos;IA va proposer des produits dérivés adaptés à ton livre, sur 4 phases, avec l&apos;effort de création et la priorité de chacun. Aucun revenu n&apos;est chiffré : elle n&apos;a pas de données de ventes.</p>
             </div>
 
             <button onClick={generate} disabled={loading || !book}
@@ -110,10 +113,7 @@ export default function IpExpansionPage() {
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-white font-semibold text-sm">Plan d&apos;expansion IP</h3>
                 <div className="flex gap-2">
-                  <button onClick={() => navigator.clipboard.writeText(result)}
-                    className="flex items-center gap-1.5 px-3 py-1.5 bg-white/5 hover:bg-white/10 text-white/50 rounded-lg text-xs">
-                    <Copy size={11} />
-                  </button>
+                  <CopyButton text={result} label="plan d'expansion" />
                   <button onClick={exportTxt}
                     className="flex items-center gap-1.5 px-3 py-1.5 bg-purple-500/20 border border-purple-500/30 hover:bg-purple-500/30 text-purple-300 rounded-lg text-xs">
                     <Download size={11} /> Export
@@ -128,7 +128,7 @@ export default function IpExpansionPage() {
             <div className="flex flex-col items-center justify-center h-full py-20">
               <Network size={56} className="text-white/10 mb-4" />
               <p className="text-white/30 text-sm">Le plan d&apos;expansion apparaîtra ici</p>
-              <p className="text-white/20 text-xs mt-1">16+ produits dérivés avec revenus estimés</p>
+              <p className="text-white/20 text-xs mt-1">Produits dérivés · Effort · Priorité</p>
             </div>
           )}
         </div>
