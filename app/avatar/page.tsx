@@ -1,7 +1,9 @@
 "use client";
-import { useState, useEffect } from "react";
-import { UserCircle, Sparkles, Loader2, Copy, RefreshCw, Heart, AlertTriangle, TrendingUp, Target, MessageSquare, ThumbsUp, ThumbsDown, Zap, Eye, ShoppingCart } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
+import { useState } from "react";
+import { UserCircle, Sparkles, Loader2, RefreshCw, Heart, AlertTriangle, TrendingUp, Target, MessageSquare, ThumbsUp, ThumbsDown, Zap, Eye, ShoppingCart } from "lucide-react";
+import { callWrite, errorMessage } from "@/lib/api";
+import { useBooks } from "@/lib/useBooks";
+import CopyButton from "@/components/CopyButton";
 
 interface Avatar {
   segment: string;
@@ -59,7 +61,7 @@ const SECTIONS: { key: SectionKey; label: string; icon: string }[] = [
 ];
 
 export default function AvatarPage() {
-  const [books, setBooks] = useState<Book[]>([]);
+  const books = useBooks();
   const [selectedId, setSelectedId] = useState("");
   const [targetDesc, setTargetDesc] = useState("");
   const [loading, setLoading] = useState(false);
@@ -67,9 +69,7 @@ export default function AvatarPage() {
   const [activeIdx, setActiveIdx] = useState(0);
   const [activeSection, setActiveSection] = useState<SectionKey>("profil");
   const [error, setError] = useState("");
-  const [copied, setCopied] = useState(false);
 
-  useEffect(() => { setBooks(getBooks()); }, []);
 
   const book = books.find(b => b.id === selectedId);
 
@@ -81,28 +81,17 @@ export default function AvatarPage() {
     setActiveIdx(0);
     setActiveSection("profil");
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "reader_avatar",
-          bookTitle: book.title,
-          category: book.category,
-          targetDescription: targetDesc,
-          chapters: book.chapters?.map(c => ({ title: c.title, content: c.content })) || [],
-        }),
+      const data = await callWrite<{ avatars?: Avatar[]; _error?: string }>({
+        action: "reader_avatar",
+        bookTitle: book.title,
+        category: book.category,
+        targetDescription: targetDesc,
+        chapters: book.chapters?.map(c => ({ title: c.title, content: c.content })) || [],
       });
-      const data = await res.json() as { avatars?: Avatar[]; _error?: string };
-      if (data._error) { setError("Génération échouée — réessaie."); return; }
-      setAvatars(data.avatars || []);
-    } catch { setError("Erreur réseau."); }
+      if (data._error || !data.avatars?.length) setError("Génération échouée — réessaie.");
+      else setAvatars(data.avatars.slice(0, SEGMENTS.length)); // une couleur par persona : au-delà de 3, SEGMENTS[i] plantait
+    } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
-  };
-
-  const copyAvatar = () => {
-    navigator.clipboard.writeText(JSON.stringify(avatar, null, 2));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
   };
 
   const avatar = avatars[activeIdx];
@@ -126,17 +115,17 @@ export default function AvatarPage() {
         <div className="space-y-4">
           <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-5 space-y-4">
             <h2 className="text-white font-semibold text-sm">Ton livre</h2>
-            <select value={selectedId} onChange={e => { setSelectedId(e.target.value); setAvatars([]); }}
+            <select value={selectedId} disabled={loading} aria-label="Livre à analyser" onChange={e => { setSelectedId(e.target.value); setAvatars([]); }}
               className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-2.5 text-white text-sm focus:outline-none focus:border-violet-500/40">
               <option value="">Choisir un livre…</option>
               {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
             </select>
             {book && (
-              <p className="text-white/30 text-xs">{book.category} · {book.chapters?.length || 0} chapitres analysés</p>
+              <p className="text-white/30 text-xs">{book.category} · {book.chapters?.length ? `début des ${Math.min(6, book.chapters.length)} premiers chapitres envoyé à l'IA` : "aucun chapitre : analyse sur le titre et la catégorie"}</p>
             )}
             <div>
-              <label className="text-white/50 text-xs mb-1.5 block">Précisions audience (optionnel)</label>
-              <textarea value={targetDesc} onChange={e => setTargetDesc(e.target.value)} rows={2}
+              <label htmlFor="av-target" className="text-white/50 text-xs mb-1.5 block">Précisions audience (optionnel)</label>
+              <textarea id="av-target" value={targetDesc} onChange={e => setTargetDesc(e.target.value)} rows={2}
                 placeholder="Ex: Entrepreneurs 30-50 ans, femmes actives Afrique..."
                 className="w-full bg-white/5 border border-white/10 rounded-xl px-3 py-2.5 text-white placeholder-white/20 text-sm focus:outline-none resize-none" />
             </div>
@@ -158,9 +147,9 @@ export default function AvatarPage() {
           {/* Segment selector */}
           {avatars.length > 0 && (
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 space-y-2">
-              <p className="text-white/40 text-xs font-semibold uppercase tracking-wider mb-3">3 personas générés</p>
+              <p className="text-white/40 text-xs font-semibold uppercase tracking-wider mb-3">{avatars.length} persona{avatars.length > 1 ? "s" : ""} généré{avatars.length > 1 ? "s" : ""}</p>
               {avatars.map((a, i) => (
-                <button key={i} onClick={() => { setActiveIdx(i); setActiveSection("profil"); }}
+                <button key={i} aria-pressed={i === activeIdx} onClick={() => { setActiveIdx(i); setActiveSection("profil"); }}
                   className={`w-full flex items-center gap-3 px-3 py-3 rounded-xl text-left transition-all border ${i === activeIdx ? SEGMENTS[i].border + " " + SEGMENTS[i].bg : "border-white/[0.05] hover:border-white/10"}`}>
                   <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-white text-sm font-bold ${i === activeIdx ? "bg-white/20" : "bg-white/5"}`}>
                     {a.prenom?.[0] || "?"}
@@ -172,10 +161,11 @@ export default function AvatarPage() {
                   <div className={`w-2 h-2 rounded-full shrink-0 ${SEGMENTS[i].dot}`} />
                 </button>
               ))}
-              <button onClick={copyAvatar}
-                className="w-full flex items-center justify-center gap-1.5 py-2 text-white/25 hover:text-white/50 text-xs transition-colors mt-1">
-                <Copy size={10} /> {copied ? "Copié !" : "Copier JSON"}
-              </button>
+              {avatar && (
+                <div className="flex justify-center pt-1">
+                  <CopyButton text={avatarText(avatar)} label={`persona ${avatar.prenom}`} />
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -207,7 +197,7 @@ export default function AvatarPage() {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap mb-1">
                       <h2 className="text-white font-bold text-xl">{avatar.prenom}, {avatar.age} ans</h2>
-                      {avatar.genre && <span className="text-white/30 text-sm">({avatar.genre === "F" ? "Femme" : "Homme"})</span>}
+                      {avatar.genre && <span className="text-white/30 text-sm">({/^f/i.test(avatar.genre) ? "Femme" : /^[hm]/i.test(avatar.genre) ? "Homme" : avatar.genre})</span>}
                       <span className={`text-xs px-2.5 py-1 rounded-full font-semibold ${colors.badge}`}>{avatar.segment?.split("—")[1]?.trim() || avatar.segment}</span>
                     </div>
                     <p className="text-white/60 text-sm mb-1">{avatar.profession}</p>
@@ -221,7 +211,7 @@ export default function AvatarPage() {
               {/* Section tabs */}
               <div className="flex gap-1 flex-wrap">
                 {SECTIONS.map(s => (
-                  <button key={s.key} onClick={() => setActiveSection(s.key)}
+                  <button key={s.key} aria-pressed={activeSection === s.key} onClick={() => setActiveSection(s.key)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border ${activeSection === s.key ? colors.border + " " + colors.tabActive : "border-white/[0.06] text-white/40 hover:text-white/60"}`}>
                     {s.icon} {s.label}
                   </button>
@@ -395,6 +385,37 @@ export default function AvatarPage() {
       </div>
     </div>
   );
+}
+
+// Texte lisible à coller dans un document, plutôt que du JSON.
+function avatarText(a: Avatar): string {
+  const list = (v: unknown) => (Array.isArray(v) ? v.map(x => `- ${x}`).join("\n") : String(v ?? ""));
+  const words = (v: unknown) => (Array.isArray(v) ? v.join(", ") : String(v ?? ""));
+  return [
+    `${a.prenom}, ${a.age} ans — ${a.segment}`,
+    `${a.profession}${a.revenu_mensuel ? ` · ${a.revenu_mensuel} / mois` : ""}`,
+    `Situation : ${a.situation}`,
+    `Frustration : ${a.frustration_quotidienne}`,
+    `Problème que le livre résout : ${a.probleme_principal}`,
+    `Transformation espérée : ${a.transformation_esperee}`,
+    `Va adorer :\n${list(a.ce_quils_vont_adorer)}`,
+    `Peut décevoir :\n${list(a.ce_qui_peut_les_decevoir)}`,
+    `Désirs :\n${list(a.desirs_profonds)}`,
+    `Peurs :\n${list(a.peurs)}`,
+    `Résistance : ${a.resistance_profonde}`,
+    `Objections :\n${list(a.objections_achat)}`,
+    `Déclencheurs :\n${list(a.declencheurs_dachat)}`,
+    `Moment d'achat : ${a.moment_dachat_ideal}`,
+    `Parcours : ${a.parcours_client}`,
+    `Angle marketing : ${a.angle_marketing_principal}`,
+    `Message : ${a.message_marketing}`,
+    `Mots qui convertissent : ${words(a.mots_qui_convertissent)}`,
+    `Mots à éviter : ${words(a.mots_a_eviter)}`,
+    `Ton : ${a.ton_communication}`,
+    `Canaux : ${words(a.canaux_prioritaires)}`,
+    `Contenus : ${words(a.type_contenu_prefere)}`,
+    `Erreurs à éviter : ${a.erreurs_marketing_a_eviter}`,
+  ].join("\n\n");
 }
 
 function InfoCard({ icon, title, accent, children }: { icon: React.ReactNode; title: string; accent: string; children: React.ReactNode }) {

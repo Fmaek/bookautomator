@@ -1,7 +1,15 @@
 import JSZip from "jszip";
 import type { Book } from "./books";
 
-export async function generateEpub(book: Book, watermark?: string): Promise<Blob> {
+/** Fichier image EPUB d'un chapitre (index 0) selon le type MIME ; null si le type n'est pas un média EPUB 2 de base. */
+export function epubImageFile(idx: number, mime: string): { href: string; mediaType: string } | null {
+  const ext: Record<string, string> = { "image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/gif": "gif" };
+  const type = mime.split(";")[0].trim().toLowerCase();
+  const e = ext[type];
+  return e ? { href: `images/ch${idx + 1}.${e}`, mediaType: type === "image/jpg" ? "image/jpeg" : type } : null;
+}
+
+export async function generateEpub(book: Book, watermark?: string, images: (Blob | null)[] = []): Promise<Blob> {
   const zip = new JSZip();
 
   const id = `book-${book.id}`;
@@ -20,6 +28,14 @@ export async function generateEpub(book: Book, watermark?: string): Promise<Blob
 
   const oebps = zip.folder("OEBPS")!;
 
+  // ── Illustrations (une par chapitre, facultatives) ─────────────────────────
+  const imgs = chapters.map((_, i) => {
+    const blob = images[i];
+    const file = blob ? epubImageFile(i, blob.type) : null;
+    if (blob && file) oebps.file(file.href, blob.arrayBuffer());
+    return file;
+  });
+
   // ── CSS ────────────────────────────────────────────────────────────────────
   oebps.file("style.css", `
 body { font-family: Georgia, serif; font-size: 1em; line-height: 1.8; margin: 0; padding: 0; color: #1a1a1a; }
@@ -30,6 +46,7 @@ p { margin: 0.8em 0; text-align: justify; }
 .cover { text-align: center; padding: 3em 2em; background: #1a1a2e; color: white; min-height: 80vh; display: flex; flex-direction: column; justify-content: center; }
 .cover h1 { color: white; font-size: 2.5em; }
 .cover .author { color: #a78bfa; font-size: 1.2em; margin-top: 1em; }
+.illus { text-align: center; margin: 0 0 1.2em; } .illus img { max-width: 100%; max-height: 90vh; }
 .watermark { color: #ccc; font-size: 0.7em; text-align: center; margin-top: 4em; font-style: italic; }
 `);
 
@@ -82,6 +99,7 @@ p { margin: 0.8em 0; text-align: justify; }
 <head><title>${esc(ch.title)}</title><link rel="stylesheet" type="text/css" href="style.css"/></head>
 <body>
   <h1>${esc(ch.title)}</h1>
+  ${imgs[i] ? `<div class="illus"><img src="${imgs[i]!.href}" alt="${esc(ch.title)}"/></div>` : ""}
   ${bodyHtml}
   ${watermark ? `<p class="watermark">Copie de révision — ${esc(watermark)}</p>` : ""}
 </body>
@@ -94,6 +112,7 @@ p { margin: 0.8em 0; text-align: justify; }
     `<item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>`,
     `<item id="toc-page" href="toc.xhtml" media-type="application/xhtml+xml"/>`,
     ...chapters.map((_, i) => `<item id="ch${i + 1}" href="chapter${i + 1}.xhtml" media-type="application/xhtml+xml"/>`),
+    ...imgs.flatMap((f, i) => f ? [`<item id="img${i + 1}" href="${f.href}" media-type="${f.mediaType}"/>`] : []),
     `<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>`,
   ].join("\n    ");
 
@@ -159,5 +178,5 @@ export function downloadEpub(blob: Blob, filename: string) {
   a.href = url;
   a.download = filename.endsWith(".epub") ? filename : `${filename}.epub`;
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000); // révoquer tout de suite peut annuler le téléchargement (Firefox, Safari)
 }

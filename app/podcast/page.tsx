@@ -1,20 +1,24 @@
 "use client";
-import { useState, useEffect, useRef, Suspense } from "react";
+import { useState, useEffect, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import {
-  Mic, Play, Square, Copy, FileDown, Loader2, BookOpen,
+  Mic, Play, Square, FileDown, Loader2, BookOpen,
   ChevronRight, Radio, Headphones, Sparkles, RefreshCw,
 } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
+import { callWrite, errorMessage } from "@/lib/api";
+import RichText from "@/components/RichText";
+import CopyButton from "@/components/CopyButton";
+import { useBooks } from "@/lib/useBooks";
+import { useBrowserVoices, useReadAloud } from "@/lib/useReadAloud";
 
 type Tab = "plan" | "script";
 type PodMode = "chapter" | "full";
 
 function PodcastInner() {
   const searchParams = useSearchParams();
-  const [books, setBooks] = useState<Book[]>([]);
+  const books = useBooks();
   const [selectedId, setSelectedId] = useState(searchParams.get("bookId") || "");
-  const [chapterIdx, setChapterIdx] = useState(0);
+  const [chapterIdx, setChapterIdx] = useState(() => Math.max(0, Number(searchParams.get("chapter")) || 0)); // ?chapter= depuis le Studio
   const [mode, setMode] = useState<PodMode>("chapter");
 
   const [generating, setGenerating] = useState(false);
@@ -22,65 +26,30 @@ function PodcastInner() {
   const [script, setScript] = useState("");
   const [episodeTitle, setEpisodeTitle] = useState("");
   const [tab, setTab] = useState<Tab>("plan");
+  const [error, setError] = useState("");
 
-  const [playing, setPlaying] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const utterRef = useRef<SpeechSynthesisUtterance | null>(null);
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  // Lecture ligne par ligne : un seul long énoncé est coupé au bout de ~15 s par certaines voix de Chrome.
+  const voices = useBrowserVoices();
+  const reader = useReadAloud(voices);
+  const playing = reader.status !== "idle";
+  const progress = reader.progress;
   const [selectedVoice, setSelectedVoice] = useState("");
   const [rate, setRate] = useState(0.95);
-  const [copied, setCopied] = useState(false);
 
-  useEffect(() => {
-    setBooks(getBooks());
-    const load = () => setVoices(window.speechSynthesis.getVoices());
-    load();
-    window.speechSynthesis.onvoiceschanged = load;
-    return () => {
-      window.speechSynthesis.cancel();
-      if (intervalRef.current) clearInterval(intervalRef.current);
-    };
-  }, []);
+  const { stop } = reader;
+  useEffect(() => stop, [stop]); // couper la voix en quittant la page
 
   const book = books.find(b => b.id === selectedId);
   const chapter = book?.chapters[chapterIdx];
   const frVoices = voices.filter(v => v.lang.startsWith("fr"));
   const allVoices = voices.slice(0, 12);
 
-  const stopAudio = () => {
-    window.speechSynthesis.cancel();
-    setPlaying(false);
-    setProgress(0);
-    if (intervalRef.current) clearInterval(intervalRef.current);
-  };
+  const stopAudio = () => reader.stop();
 
   const speakScript = () => {
     if (!script) return;
-    window.speechSynthesis.cancel();
-    const text = script.replace(/\[PAUSE\]/g, "...").replace(/\[EMPHASE\]/g, "");
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = "fr-FR";
-    utter.rate = rate;
-    utter.pitch = 1.0;
-    const voice = voices.find(v => v.name === selectedVoice)
-      || frVoices[0]
-      || undefined;
-    if (voice) utter.voice = voice;
-    const wordCount = text.split(/\s+/).length;
-    const duration = (wordCount / (rate * 150)) * 1000;
-    const start = Date.now();
-    utter.onend = () => { setPlaying(false); setProgress(100); if (intervalRef.current) clearInterval(intervalRef.current); };
-    utter.onerror = () => { setPlaying(false); if (intervalRef.current) clearInterval(intervalRef.current); };
-    utterRef.current = utter;
-    window.speechSynthesis.speak(utter);
-    setPlaying(true);
-    setProgress(0);
-    intervalRef.current = setInterval(() => {
-      const pct = Math.min(99, Math.round(((Date.now() - start) / duration) * 100));
-      setProgress(pct);
-    }, 300);
+    const lines = script.replace(/\[PAUSE\]/g, "...").replace(/\[EMPHASE\]/g, "").split(/\n+/).map(l => l.trim()).filter(Boolean);
+    reader.speak(lines, { lang: "fr-FR", voiceName: selectedVoice || frVoices[0]?.name, rate, pitch: 1 });
   };
 
   const generate = async () => {
@@ -90,8 +59,8 @@ function PodcastInner() {
     setPlan("");
     setScript("");
     setEpisodeTitle("");
+    setError("");
     setTab("plan");
-    setProgress(0);
     try {
       const payload = mode === "full"
         ? {
@@ -108,28 +77,15 @@ function PodcastInner() {
             content: chapter?.content,
             mode: "chapter",
           };
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json() as { podcast?: string; script?: string; episodeTitle?: string; error?: string };
+      const data = await callWrite<{ podcast?: string; script?: string; episodeTitle?: string; error?: string }>(payload);
       if (data.error) throw new Error(data.error);
       setPlan(data.podcast || "");
       setScript(data.script || "");
       setEpisodeTitle(data.episodeTitle || (mode === "full" ? book.title : chapter?.title || ""));
     } catch (e) {
-      setPlan("Erreur lors de la génération. Réessaie.");
-      console.error(e);
+      setError(`Erreur lors de la génération : ${errorMessage(e)}`);
     }
     setGenerating(false);
-  };
-
-  const copyContent = () => {
-    const text = tab === "plan" ? plan : script;
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
   };
 
   const downloadScript = () => {
@@ -140,7 +96,7 @@ function PodcastInner() {
     a.href = url;
     a.download = `podcast-${(episodeTitle || "episode").replace(/[^a-z0-9]/gi, "-").toLowerCase()}.txt`;
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const wordCount = script ? script.split(/\s+/).length : 0;
@@ -169,7 +125,7 @@ function PodcastInner() {
             <h2 className="text-white font-semibold text-sm flex items-center gap-2">
               <BookOpen size={14} className="text-pink-400" /> Livre source
             </h2>
-            <select value={selectedId} onChange={e => { setSelectedId(e.target.value); setChapterIdx(0); stopAudio(); }}
+            <select value={selectedId} aria-label="Livre source" onChange={e => { setSelectedId(e.target.value); setChapterIdx(0); stopAudio(); }}
               className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-2.5 text-white text-sm focus:outline-none focus:border-pink-500/40">
               <option value="">Choisir un livre…</option>
               {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
@@ -178,11 +134,11 @@ function PodcastInner() {
             {/* Mode */}
             {book && (
               <div className="flex gap-2">
-                <button onClick={() => setMode("chapter")}
+                <button aria-pressed={mode === "chapter"} onClick={() => setMode("chapter")}
                   className={`flex-1 py-2 rounded-lg text-xs font-medium transition-colors border ${mode === "chapter" ? "bg-pink-500/20 border-pink-500/30 text-pink-300" : "bg-white/[0.03] border-white/[0.06] text-white/40 hover:text-white/60"}`}>
                   Chapitre
                 </button>
-                <button onClick={() => setMode("full")}
+                <button aria-pressed={mode === "full"} onClick={() => setMode("full")}
                   className={`flex-1 py-2 rounded-lg text-xs font-medium transition-colors border ${mode === "full" ? "bg-pink-500/20 border-pink-500/30 text-pink-300" : "bg-white/[0.03] border-white/[0.06] text-white/40 hover:text-white/60"}`}>
                   Livre complet
                 </button>
@@ -193,7 +149,7 @@ function PodcastInner() {
             {book && mode === "chapter" && book.chapters.length > 0 && (
               <div className="space-y-1 max-h-48 overflow-y-auto">
                 {book.chapters.map((c, i) => (
-                  <button key={i} onClick={() => { setChapterIdx(i); stopAudio(); }}
+                  <button key={i} aria-pressed={i === chapterIdx} onClick={() => { setChapterIdx(i); stopAudio(); }}
                     className={`w-full text-left px-3 py-2 rounded-xl text-xs transition-all border ${i === chapterIdx ? "bg-pink-500/15 border-pink-500/25 text-pink-200" : "border-white/[0.04] text-white/40 hover:border-white/10 hover:text-white/60"}`}>
                     <ChevronRight size={10} className="inline mr-1 opacity-50" />
                     {c.title}
@@ -204,7 +160,8 @@ function PodcastInner() {
 
             {book && mode === "full" && (
               <p className="text-white/30 text-xs">
-                {book.chapters.length} chapitres · épisode complet ~{Math.round(book.chapters.reduce((s, c) => s + c.content.split(/\s+/).length, 0) / 150)} min
+                {/* Le serveur ne lit que le début de chaque chapitre et vise un épisode de 12 à 18 min. */}
+                {book.chapters.filter(c => c.content.trim()).length} chapitres écrits · épisode de synthèse de 12 à 18 min (début de chaque chapitre)
               </p>
             )}
           </div>
@@ -215,8 +172,8 @@ function PodcastInner() {
               <Headphones size={14} className="text-pink-400" /> Paramètres voix
             </h2>
             <div>
-              <label className="text-white/40 text-xs mb-1 block">Voix</label>
-              <select value={selectedVoice} onChange={e => setSelectedVoice(e.target.value)}
+              <label htmlFor="pod-voice" className="text-white/40 text-xs mb-1 block">Voix</label>
+              <select id="pod-voice" value={selectedVoice} onChange={e => setSelectedVoice(e.target.value)}
                 className="w-full bg-[#111] border border-white/10 rounded-xl px-3 py-2 text-white text-xs focus:outline-none">
                 <option value="">Auto (fr-FR)</option>
                 {(frVoices.length > 0 ? frVoices : allVoices).map(v => (
@@ -225,15 +182,19 @@ function PodcastInner() {
               </select>
             </div>
             <div>
-              <label className="text-white/40 text-xs mb-1 block">Vitesse: {rate}x</label>
-              <input type="range" min={0.6} max={1.4} step={0.05} value={rate}
+              <label htmlFor="pod-rate" className="text-white/40 text-xs mb-1 block">Vitesse: {rate}x</label>
+              <input id="pod-rate" type="range" min={0.6} max={1.4} step={0.05} value={rate}
                 onChange={e => setRate(parseFloat(e.target.value))}
                 className="w-full accent-pink-500" />
             </div>
           </div>
 
           {/* Generate button */}
-          <button onClick={generate} disabled={!book || generating}
+          {book && mode === "chapter" && !chapter?.content.trim() && (
+            <p className="text-amber-300/80 text-xs">Ce chapitre est vide : écris-le d&apos;abord dans le Studio.</p>
+          )}
+          {error && <p role="alert" className="text-red-300 text-sm">{error}</p>}
+          <button onClick={generate} disabled={!book || generating || (mode === "chapter" && !chapter?.content.trim())}
             className="w-full flex items-center justify-center gap-2 py-3 rounded-xl font-semibold text-sm transition-all bg-gradient-to-r from-pink-500 to-rose-600 hover:from-pink-600 hover:to-rose-700 text-white disabled:opacity-40 disabled:cursor-not-allowed shadow-lg shadow-pink-900/20">
             {generating ? (
               <><Loader2 size={15} className="animate-spin" /> Génération…</>
@@ -256,7 +217,7 @@ function PodcastInner() {
                 <div className="absolute inset-0 rounded-full border-2 border-pink-500/30 animate-ping" />
               </div>
               <p className="text-white/70 text-sm font-medium">Génération plan + script…</p>
-              <p className="text-white/30 text-xs">Groq génère plan détaillé et script word-for-word en parallèle</p>
+              <p className="text-white/30 text-xs">Le plan et le script mot pour mot sont écrits en parallèle</p>
             </div>
           )}
 
@@ -282,11 +243,11 @@ function PodcastInner() {
 
               {/* Tabs */}
               <div className="flex gap-1 px-5 pt-3 pb-0 border-b border-white/[0.06]">
-                <button onClick={() => setTab("plan")}
+                <button aria-pressed={tab === "plan"} onClick={() => setTab("plan")}
                   className={`px-4 py-2 text-xs font-medium border-b-2 transition-colors ${tab === "plan" ? "border-pink-500 text-pink-300" : "border-transparent text-white/40 hover:text-white/60"}`}>
                   📋 Plan épisode
                 </button>
-                <button onClick={() => setTab("script")}
+                <button aria-pressed={tab === "script"} onClick={() => setTab("script")}
                   className={`px-4 py-2 text-xs font-medium border-b-2 transition-colors ${tab === "script" ? "border-pink-500 text-pink-300" : "border-transparent text-white/40 hover:text-white/60"}`}>
                   🎙️ Script complet
                 </button>
@@ -295,7 +256,7 @@ function PodcastInner() {
               {/* Content */}
               <div className="p-5 max-h-[420px] overflow-y-auto">
                 {tab === "plan" ? (
-                  <pre className="text-white/80 text-sm leading-relaxed whitespace-pre-wrap font-sans">{plan}</pre>
+                  <RichText text={plan} />
                 ) : (
                   <pre className="text-white/80 text-sm leading-relaxed whitespace-pre-wrap font-sans">{script}</pre>
                 )}
@@ -331,17 +292,14 @@ function PodcastInner() {
 
               {/* Actions */}
               <div className="px-5 py-3 border-t border-white/[0.06] flex items-center gap-2">
-                <button onClick={copyContent}
-                  className="flex items-center gap-2 px-3 py-2 bg-pink-500/15 hover:bg-pink-500/25 text-pink-300 rounded-lg text-xs transition-colors">
-                  <Copy size={12} /> {copied ? "Copié !" : `Copier ${tab === "plan" ? "plan" : "script"}`}
-                </button>
+                <CopyButton text={tab === "plan" ? plan : script} label={tab === "plan" ? "plan de l'épisode" : "script"} />
                 {script && (
                   <button onClick={downloadScript}
                     className="flex items-center gap-2 px-3 py-2 bg-white/[0.05] hover:bg-white/10 text-white/60 rounded-lg text-xs transition-colors">
                     <FileDown size={12} /> Télécharger .txt
                   </button>
                 )}
-                <button onClick={generate}
+                <button onClick={generate} disabled={generating}
                   className="flex items-center gap-2 px-3 py-2 bg-white/[0.04] hover:bg-white/10 text-white/40 rounded-lg text-xs transition-colors ml-auto">
                   <RefreshCw size={11} /> Regénérer
                 </button>

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { generateImage } from "@/lib/imageGen";
 
-export const maxDuration = 55;
+export const maxDuration = 120;
 
 // ── Prompts cinématiques selon thème / type ────────────────────────────────────
 const IMAGE_PROMPTS: Record<string, Record<string, string>> = {
@@ -54,82 +55,20 @@ function getImagePrompt(theme: string, videoType: string): string {
     ?? "cinematic abstract atmospheric background, bokeh, dramatic light, photorealistic, no text, no people";
 }
 
-// ── Génération d'image via HuggingFace FLUX.1-schnell ─────────────────────────
+// ── Image de fond : FLUX.1-schnell (Space Hugging Face, sans filigrane) ─────────
 export async function POST(req: NextRequest) {
-  const hfToken = process.env.HF_TOKEN;
-  if (!hfToken) {
-    return NextResponse.json({ error: "HF_TOKEN manquant" }, { status: 503 });
+  const body = await req.json().catch(() => null) as { theme?: unknown; videoType?: unknown; customPrompt?: unknown; width?: unknown; height?: unknown } | null;
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "Corps JSON invalide" }, { status: 400 });
+  const prompt = (typeof body.customPrompt === "string" && body.customPrompt.trim())
+    || getImagePrompt(typeof body.theme === "string" ? body.theme : "dark", typeof body.videoType === "string" ? body.videoType : "teaser");
+  // Dimensions venues du client : un nombre positif, sinon le défaut (NaN casserait le calcul des côtés).
+  const dim = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : fallback);
+  const width  = dim(body.width, 768);
+  const height = dim(body.height, 1344); // portrait 9:16 par défaut
+  try {
+    const { image, type } = await generateImage(prompt, width, height, undefined, req.signal);
+    return NextResponse.json({ imageBase64: image.toString("base64"), contentType: type, model: "FLUX.1-schnell", width, height });
+  } catch (e) {
+    return NextResponse.json({ error: e instanceof Error ? e.message : "Génération image échouée" }, { status: 503 });
   }
-
-  const body = await req.json() as { theme?: string; videoType?: string; customPrompt?: string; width?: number; height?: number };
-  const prompt = body.customPrompt || getImagePrompt(body.theme || "dark", body.videoType || "teaser");
-  const width  = body.width  || 768;
-  const height = body.height || 1344; // portrait 9:16 par défaut
-
-  // Essai 1 : FLUX.1-schnell (rapide, 4 steps suffisent)
-  const models = [
-    "black-forest-labs/FLUX.1-schnell",
-    "stabilityai/stable-diffusion-xl-base-1.0",
-  ];
-
-  for (const model of models) {
-    try {
-      const res = await fetch(
-        `https://router.huggingface.co/hf-inference/models/${model}`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${hfToken}`,
-            "Content-Type": "application/json",
-            "x-wait-for-model": "true",
-          },
-          body: JSON.stringify({
-            inputs: prompt,
-            parameters: {
-              num_inference_steps: model.includes("schnell") ? 4 : 25,
-              width,
-              height,
-              guidance_scale: model.includes("schnell") ? 0 : 7.5,
-            },
-          }),
-          signal: AbortSignal.timeout(50_000),
-        }
-      );
-
-      if (!res.ok) {
-        const err = await res.text();
-        console.warn(`[wan-video] ${model} → ${res.status}:`, err.slice(0, 200));
-        continue;
-      }
-
-      const contentType = res.headers.get("content-type") || "image/jpeg";
-      // Vérifier que c'est bien une image (pas un JSON d'erreur)
-      if (!contentType.includes("image") && !contentType.includes("octet-stream")) {
-        const text = await res.text();
-        console.warn(`[wan-video] ${model} returned non-image:`, text.slice(0, 200));
-        continue;
-      }
-
-      const imageBuffer = await res.arrayBuffer();
-      if (imageBuffer.byteLength < 1000) {
-        console.warn(`[wan-video] ${model} image trop petite (${imageBuffer.byteLength}b)`);
-        continue;
-      }
-
-      const base64 = Buffer.from(imageBuffer).toString("base64");
-      console.log(`[wan-video] ✅ ${model} → ${Math.round(imageBuffer.byteLength / 1024)}KB`);
-
-      return NextResponse.json({
-        imageBase64: base64,
-        contentType: contentType.split(";")[0].trim(),
-        model,
-        width,
-        height,
-      });
-    } catch (e) {
-      console.warn(`[wan-video] ${model} exception:`, String(e));
-    }
-  }
-
-  return NextResponse.json({ error: "Génération image échouée (HF indisponible)" }, { status: 503 });
 }

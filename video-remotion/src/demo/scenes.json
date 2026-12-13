@@ -1,0 +1,17 @@
+[
+ {
+  "narration": "Le wagon siffle, le souffle du crépuscule s'engouffre entre les vitres ternies. Awa Ndiaye franchit le seuil du dernier wagon, dans l'obscurité d'une nuit qui ne fait que commencer.",
+  "imageSrc": "demo/s0.jpg",
+  "audioSrc": "demo/s0.mp3"
+ },
+ {
+  "narration": "Le corps de Mamadou Diarra repose, figé, au centre du compartiment. Le silence est brisé par le souffle irrégulier de la locomotive qui file vers Saint-Louis.",
+  "imageSrc": "demo/s1.jpg",
+  "audioSrc": "demo/s1.mp3"
+ },
+ {
+  "narration": "Awa ouvre le carnet de bord, la main tremblante. Un parfum de jasmin flotte dans l'air, et le train s'enfonce dans la nuit.",
+  "imageSrc": "demo/s2.jpg",
+  "audioSrc": "demo/s2.mp3"
+ }
+]

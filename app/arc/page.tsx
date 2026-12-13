@@ -1,7 +1,9 @@
 "use client";
-import { useState, useEffect, useRef } from "react";
+import { useState, useRef } from "react";
 import { Activity, Sparkles, Loader2, TrendingUp, AlertTriangle, RotateCcw, Zap, ChevronDown, ChevronUp } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
+import { callWrite, errorMessage } from "@/lib/api";
+import { useBooks } from "@/lib/useBooks";
+import { getBook, saveBook, saveChapterVersion } from "@/lib/books";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface ArcEntry {
@@ -95,9 +97,6 @@ function ArcChart({ arcs, onHover }: { arcs: ArcEntry[]; onHover: (i: number | n
     return { d, col, opacity: 0.22 };
   });
 
-  // Line path
-  const linePath = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ");
-
   // Grid Y values
   const gridYs = [0, 25, 50, 75, 100];
 
@@ -182,13 +181,17 @@ function ArcChart({ arcs, onHover }: { arcs: ArcEntry[]; onHover: (i: number | n
 
 // ── Main page ──────────────────────────────────────────────────────────────────
 export default function ArcPage() {
-  const [books, setBooks] = useState<Book[]>([]);
+  const books = useBooks();
   const [selectedId, setSelectedId] = useState("");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [result, setResult] = useState<ArcResult | null>(null);
   const [tab, setTab] = useState<Tab>("graphe");
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [expandedRec, setExpandedRec] = useState<number | null>(null);
+  const [applying, setApplying] = useState<number[]>([]);
+  const [appliedRecs, setAppliedRecs] = useState<number[]>([]);
+  const [applyMsg, setApplyMsg] = useState("");
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const setHoveredDebounced = (i: number | null) => {
@@ -202,28 +205,59 @@ export default function ArcPage() {
     }
   };
 
-  useEffect(() => { setBooks(getBooks()); }, []);
   const book = books.find(b => b.id === selectedId);
+  const written = book?.chapters.filter(c => c.content?.trim()).length ?? 0;
 
   const analyze = async () => {
-    if (!book) return;
+    if (!book || !written) return;
     setLoading(true);
+    setError("");
     setResult(null);
     setTab("graphe");
+    setAppliedRecs([]);
+    setApplyMsg("");
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "emotional_arc",
-          bookTitle: book.title,
-          chapters: book.chapters.map(c => ({ title: c.title, content: c.content })),
-        }),
+      const data = await callWrite<ArcResult>({
+        action: "emotional_arc",
+        bookTitle: book.title,
+        chapters: book.chapters.map(c => ({ title: c.title, content: c.content })),
       });
-      const data = await res.json() as ArcResult;
       if (data.arcs) setResult(data);
-    } catch { }
+      else setError("L'IA n'a pas renvoyé de courbe, réessaie.");
+    } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
+  };
+
+  // Applique des recommandations de dynamisme au texte (un appel par chapitre, seuls les paragraphes concernés changent).
+  const applyRecs = async (indexes: number[]) => {
+    const recs = result?.dynamism?.recommendations ?? [];
+    if (!book || !indexes.length) return;
+    setApplying(indexes);
+    setApplyMsg("");
+    const byChapter = new Map<number, number[]>();
+    for (const i of indexes) byChapter.set(recs[i].chapter, [...(byChapter.get(recs[i].chapter) ?? []), i]);
+    const done: string[] = [], failed: string[] = [];
+    for (const [chapter, recIdx] of byChapter) {
+      const idx = chapter - 1;
+      const current = getBook(book.id);
+      const ch = current?.chapters[idx];
+      if (!current || !ch?.content.trim()) { failed.push(`ch. ${chapter} (vide)`); continue; }
+      try {
+        const data = await callWrite<{ content: string; changed: boolean }>({
+          action: "apply_fixes", mode: "style", bookTitle: current.title, chapterTitle: ch.title, content: ch.content,
+          fixes: recIdx.map(i => `Dynamisme — ${recs[i].issue} : ${recs[i].suggestion}`),
+        });
+        if (!data.changed) { failed.push(`ch. ${chapter} (aucun changement proposé)`); continue; }
+        saveChapterVersion(book.id, idx, ch.content, "Avant recommandation de dynamisme");
+        const latest = getBook(book.id) ?? current; // relu après l'appel : ne pas écraser ce qui a changé entre-temps
+        saveBook({ ...latest, chapters: latest.chapters.map((c, i) => i === idx ? { ...c, content: data.content } : c), updatedAt: new Date().toISOString() });
+        done.push(`ch. ${chapter}`);
+        setAppliedRecs(prev => [...new Set([...prev, ...recIdx])]);
+      } catch (e) { failed.push(`ch. ${chapter} (${errorMessage(e)})`); }
+    }
+    setApplying([]);
+    setApplyMsg([done.length ? `✓ Appliqué : ${done.join(", ")}. Version précédente gardée dans l'historique du chapitre.` : "",
+      failed.length ? `Non appliqué : ${failed.join(", ")}.` : ""].filter(Boolean).join(" "));
   };
 
   const hoveredArc = hoveredIdx !== null ? result?.arcs[hoveredIdx] : null;
@@ -262,7 +296,7 @@ export default function ArcPage() {
         <div className="space-y-4">
           <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-5 space-y-4">
             <h2 className="text-white font-semibold text-sm">Livre à analyser</h2>
-            <select value={selectedId} onChange={e => { setSelectedId(e.target.value); setResult(null); }}
+            <select aria-label="Livre à analyser" value={selectedId} onChange={e => { setSelectedId(e.target.value); setResult(null); }}
               className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-2.5 text-white text-sm focus:outline-none focus:border-rose-500/40">
               <option value="">Choisir un livre…</option>
               {books.map(b => <option key={b.id} value={b.id}>{b.title} ({b.chapters.length} ch.)</option>)}
@@ -270,14 +304,16 @@ export default function ArcPage() {
             {book && (
               <div className="p-3 bg-rose-500/10 border border-rose-500/20 rounded-xl">
                 <p className="text-rose-300 text-xs font-semibold">{book.title}</p>
-                <p className="text-white/35 text-xs">{book.chapters.length} chapitres · analyse complète</p>
+                <p className="text-white/35 text-xs">{written} chapitre{written > 1 ? "s" : ""} écrit{written > 1 ? "s" : ""} sur {book.chapters.length} · extraits du début et de la fin de chaque chapitre</p>
+                {!written && <p className="text-amber-300 text-xs mt-1">Aucun chapitre écrit : rien à analyser.</p>}
               </div>
             )}
-            <button onClick={analyze} disabled={loading || !book}
+            <button onClick={analyze} disabled={loading || !written}
               className="w-full flex items-center justify-center gap-2 py-3 bg-gradient-to-r from-rose-500 to-orange-500 hover:from-rose-600 hover:to-orange-600 disabled:opacity-40 text-white rounded-xl font-semibold text-sm transition-all shadow-lg shadow-rose-900/20">
               {loading ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
               {loading ? "Analyse en cours…" : "Analyser l'arc"}
             </button>
+            {error && <p className="text-red-300 text-sm mt-2">{error}</p>}
           </div>
 
           {/* Emotion legend */}
@@ -344,7 +380,7 @@ export default function ArcPage() {
               {/* Tabs */}
               <div className="flex gap-1 bg-white/[0.03] border border-white/[0.06] rounded-2xl p-1">
                 {TABS.map(t => (
-                  <button key={t.key} onClick={() => t.available && setTab(t.key)}
+                  <button key={t.key} onClick={() => t.available && setTab(t.key)} aria-pressed={tab === t.key}
                     disabled={!t.available}
                     className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-medium transition-all ${tab === t.key ? "bg-rose-500/20 text-rose-300 border border-rose-500/25" : t.available ? "text-white/40 hover:text-white/70" : "text-white/15 cursor-not-allowed"}`}>
                     {t.icon} {t.label}
@@ -516,7 +552,7 @@ export default function ArcPage() {
 
                   {/* Weak + overloaded chapters */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {result.dynamism.weakChapters.length > 0 && (
+                    {result.dynamism.weakChapters?.length > 0 && (
                       <div className="bg-blue-500/[0.06] border border-blue-500/20 rounded-2xl p-4">
                         <p className="text-blue-300 text-xs font-semibold uppercase tracking-wide mb-2 flex items-center gap-1.5">
                           <AlertTriangle size={11} /> Chapitres trop plats
@@ -530,7 +566,7 @@ export default function ArcPage() {
                         </div>
                       </div>
                     )}
-                    {result.dynamism.overloadedChapters.length > 0 && (
+                    {result.dynamism.overloadedChapters?.length > 0 && (
                       <div className="bg-red-500/[0.06] border border-red-500/20 rounded-2xl p-4">
                         <p className="text-red-300 text-xs font-semibold uppercase tracking-wide mb-2 flex items-center gap-1.5">
                           <AlertTriangle size={11} /> Chapitres surchargés
@@ -547,13 +583,21 @@ export default function ArcPage() {
                   </div>
 
                   {/* Recommendations */}
-                  {result.dynamism.recommendations.length > 0 && (
+                  {result.dynamism.recommendations?.length > 0 && (
                     <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-4 space-y-2">
-                      <h3 className="text-white font-semibold text-sm mb-1">Recommandations</h3>
+                      <div className="flex items-center justify-between gap-3 mb-1">
+                        <h3 className="text-white font-semibold text-sm">Recommandations</h3>
+                        <button disabled={applying.length > 0}
+                          onClick={() => applyRecs(result.dynamism!.recommendations.map((_, i) => i).filter(i => !appliedRecs.includes(i)))}
+                          className="flex items-center gap-1.5 px-3 py-1.5 bg-purple-500 hover:bg-purple-600 disabled:opacity-40 text-white rounded-lg text-xs font-medium">
+                          {applying.length > 1 ? <><Loader2 size={12} className="animate-spin" /> Application…</> : <><Sparkles size={12} /> Tout appliquer au livre</>}
+                        </button>
+                      </div>
+                      {applyMsg && <p role="status" className={`text-xs ${applyMsg.startsWith("✓") ? "text-emerald-300" : "text-amber-300"}`}>{applyMsg}</p>}
                       {result.dynamism.recommendations.map((rec, i) => (
                         <div key={i} className="border border-white/[0.06] rounded-xl overflow-hidden">
                           <button className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-white/5 transition-colors"
-                            onClick={() => setExpandedRec(expandedRec === i ? null : i)}>
+                            onClick={() => setExpandedRec(expandedRec === i ? null : i)} aria-expanded={expandedRec === i}>
                             <span className="text-white/30 text-xs font-mono w-12 shrink-0">Ch. {rec.chapter}</span>
                             <span className="text-white/65 text-sm flex-1">{rec.issue}</span>
                             {expandedRec === i ? <ChevronUp size={13} className="text-white/30 shrink-0" /> : <ChevronDown size={13} className="text-white/30 shrink-0" />}
@@ -561,6 +605,11 @@ export default function ArcPage() {
                           {expandedRec === i && (
                             <div className="px-4 pb-3 border-t border-white/[0.06]">
                               <p className="text-white/55 text-sm leading-relaxed pt-3">{rec.suggestion}</p>
+                              <button disabled={applying.length > 0 || appliedRecs.includes(i)} onClick={() => applyRecs([i])}
+                                className="mt-3 flex items-center gap-1.5 px-3 py-1.5 bg-white/5 hover:bg-white/10 disabled:opacity-40 text-purple-200 rounded-lg text-xs">
+                                {applying.includes(i) ? <><Loader2 size={12} className="animate-spin" /> Application…</>
+                                  : appliedRecs.includes(i) ? "✓ Appliquée" : <><Sparkles size={12} /> Appliquer au chapitre {rec.chapter}</>}
+                              </button>
                             </div>
                           )}
                         </div>
@@ -580,8 +629,6 @@ export default function ArcPage() {
                       <div className="absolute left-[22px] top-4 bottom-4 w-px bg-white/[0.06]" />
                       <div className="space-y-4">
                         {result.turningPoints.map((tp, i) => {
-                          const fromEc = emotionColor(tp.fromEmotion);
-                          const toEc = emotionColor(tp.toEmotion);
                           const km = KEY_MOMENT_STYLES[tp.type] || KEY_MOMENT_STYLES["twist"];
                           return (
                             <div key={i} className="flex gap-4">

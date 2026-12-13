@@ -1,14 +1,14 @@
-﻿"""
+"""
 BookAutomator — Serveur de publication automatique
 Lance: python social_server.py
 Puis ouvre l'app et configure les identifiants dans Studio Social > Comptes
 """
-import asyncio, base64, io, json, os, subprocess, time, uuid, threading
+import asyncio, base64, re, io, json, os, subprocess, time, uuid, threading
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, List
 
-from fastapi import FastAPI, BackgroundTasks
+from fastapi import FastAPI, BackgroundTasks, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, JSONResponse
 from pydantic import BaseModel
@@ -74,10 +74,99 @@ SESSIONS_DIR.mkdir(exist_ok=True)
 COVERS_DIR = Path("covers")
 COVERS_DIR.mkdir(exist_ok=True)
 
+# ── Identifiants : trousseau de l'OS (Windows Credential Manager) ─────────────
+try:
+    import keyring
+    from keyring.errors import PasswordDeleteError
+    HAS_KEYRING = True
+except ImportError:
+    keyring = None
+    HAS_KEYRING = False
+    print("⚠  keyring non installé — identifiants désactivés. Lance: python -m pip install keyring")
+
+KEYRING_SERVICE = "bookautomator-social"
+# Liste blanche : plateforme -> champs acceptés (tous obligatoires).
+CRED_FIELDS = {"instagram": ("username", "password"), "pexels": ("api_key",)}
+SESSION_PLATFORMS = ("tiktok", "twitter", "facebook")  # sessions navigateur (fichiers), pas de secret saisi
+KEYRING_MISSING = "Trousseau système indisponible : installe keyring (python -m pip install keyring). Aucun identifiant n'est enregistré en clair."
+
+class KeyringUnavailable(RuntimeError):
+    pass
+
+def is_valid_platform(platform: str) -> bool:
+    return platform in CRED_FIELDS
+
+def clean_credential(platform: str, data: dict) -> dict:
+    """Garde seulement les champs autorisés, non vides. ValueError si incomplet."""
+    if not is_valid_platform(platform):
+        raise ValueError("plateforme inconnue")
+    if not isinstance(data, dict):
+        raise ValueError("format invalide")
+    out = {}
+    for f in CRED_FIELDS[platform]:
+        v = data.get(f)
+        if not isinstance(v, str) or not v.strip():
+            raise ValueError(f"champ manquant : {f}")
+        # Clé API : ASCII imprimable uniquement (pas d'espaces cachés ni d'emojis).
+        out[f] = re.sub(r"[^\x20-\x7E]", "", v).strip() if f == "api_key" else v.strip()
+    return out
+
+def get_credential(platform: str) -> dict:
+    if not HAS_KEYRING or not is_valid_platform(platform):
+        return {}
+    try:
+        raw = keyring.get_password(KEYRING_SERVICE, platform)
+        return json.loads(raw) if raw else {}
+    except Exception as e:
+        print(f"keyring lecture {platform}: {type(e).__name__}")
+        return {}
+
+def set_credential(platform: str, data: dict) -> dict:
+    clean = clean_credential(platform, data)
+    if not HAS_KEYRING:
+        raise KeyringUnavailable(KEYRING_MISSING)
+    keyring.set_password(KEYRING_SERVICE, platform, json.dumps(clean))
+    return clean
+
+def delete_credential(platform: str) -> None:
+    if not HAS_KEYRING:
+        raise KeyringUnavailable(KEYRING_MISSING)
+    try:
+        keyring.delete_password(KEYRING_SERVICE, platform)
+    except PasswordDeleteError:
+        pass  # déjà absent
+
+def adopt_legacy_credentials(creds) -> None:
+    """Migration unique : un ancien client envoie encore ses identifiants → trousseau si vide."""
+    if not isinstance(creds, dict) or not HAS_KEYRING:
+        return
+    legacy = {"instagram": creds.get("instagram"), "pexels": {"api_key": creds.get("pexelsKey") or creds.get("pexels_key")}}
+    for platform, data in legacy.items():
+        if get_credential(platform):
+            continue
+        try:
+            set_credential(platform, data or {})
+        except (ValueError, KeyringUnavailable):
+            pass
+        except Exception as e:
+            print(f"keyring migration {platform}: {type(e).__name__}")
+
+def strip_queue_credentials(q: list) -> tuple[list, list]:
+    """Retire `credentials` des entrées de file. Renvoie (file propre, identifiants trouvés)."""
+    found = [i["credentials"] for i in q if isinstance(i, dict) and i.get("credentials")]
+    clean = [{k: v for k, v in i.items() if k != "credentials"} if isinstance(i, dict) else i for i in q]
+    return clean, found
+
 def load_queue():
-    if QUEUE_FILE.exists():
-        return json.loads(QUEUE_FILE.read_text(encoding="utf-8"))
-    return []
+    if not QUEUE_FILE.exists():
+        return []
+    q = json.loads(QUEUE_FILE.read_text(encoding="utf-8"))
+    clean, legacy = strip_queue_credentials(q)
+    if clean != q:
+        for creds in legacy:
+            adopt_legacy_credentials(creds)
+        save_queue(clean)  # réécrit la file sans aucun secret
+    return clean
 
 def save_queue(q):
     QUEUE_FILE.write_text(json.dumps(q, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -442,7 +531,25 @@ if HAS_VIDGEN:
 
 # ── FastAPI ───────────────────────────────────────────────────────────────────
 app = FastAPI(title="BookAutomator Social Server")
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+# Serveur local uniquement : seule l'app Next (localhost) peut l'appeler depuis un navigateur.
+ALLOWED_ORIGINS = {"http://localhost:3000", "http://localhost:3001", "http://127.0.0.1:3000",
+                   "http://127.0.0.1:3001", "http://localhost:8001", "http://127.0.0.1:8001"}
+ALLOWED_HOSTS = {"localhost", "127.0.0.1"}
+
+@app.middleware("http")
+async def local_only(request: Request, call_next):
+    # Bloque CSRF (Origin étrangère) et DNS rebinding (Host étranger).
+    origin = request.headers.get("origin")
+    host = (request.headers.get("host") or "").rsplit(":", 1)[0]
+    if (origin and origin not in ALLOWED_ORIGINS) or host not in ALLOWED_HOSTS:
+        return JSONResponse({"ok": False, "error": "origine refusée"}, status_code=403)
+    return await call_next(request)
+
+app.add_middleware(CORSMiddleware, allow_origins=sorted(ALLOWED_ORIGINS), allow_methods=["*"], allow_headers=["*"])
+
+def _public(item: dict) -> dict:
+    """Ne renvoie jamais les identifiants stockés."""
+    return {k: v for k, v in item.items() if k != "credentials"}
 
 class PostRequest(BaseModel):
     text: str
@@ -479,6 +586,8 @@ _insta_client: Optional["InstaClient"] = None  # type: ignore
 
 def get_insta_client(username: str, password: str):
     global _insta_client
+    if not re.fullmatch(r"[A-Za-z0-9._]{1,30}", username or ""):
+        raise ValueError("nom d'utilisateur Instagram invalide")
     session_file = SESSIONS_DIR / f"ig_{username}.json"
     cl = InstaClient() if HAS_INSTA else None
     if cl is None:
@@ -528,38 +637,71 @@ async def _find_first(page, selectors: list[str], timeout: int = 3000):
             pass
     return None
 
-async def _ensure_logged_in(page, context, session_file: str, platform: str,
-                             login_indicators: list[str]) -> bool:
-    """Vérifie si l'utilisateur est connecté, sinon attend le login manuel."""
-    needs_login = False
-    for ind in login_indicators:
-        if ind in page.url.lower():
-            needs_login = True
-            break
-    if not needs_login:
-        modal = await _find_first(page, [
-            '[data-e2e="login-modal"]', '#login-modal', '[aria-label="Log in"]',
-            'input[name="username"]', 'input[name="email"]',
-        ], timeout=2000)
-        if modal:
-            needs_login = True
+# ── Sessions navigateur : un profil Chrome persistant par plateforme (méthode de TikTok AutoPoster) ──
+# Le serveur tourne sans console : jamais d'input(), la connexion est détectée en surveillant la page.
+LOGIN_URL_HINTS = ("login", "checkpoint", "i/flow", "signup")
+LOGIN_WAIT_S = 270  # sous le délai de 5 min du navigateur côté app
+_PROFILE_LOCKS: dict = {}
 
-    if needs_login:
-        print(f"\n⚠  {platform}: fenêtre ouverte — connecte-toi puis APPUIE SUR ENTRÉE ici.")
-        input(f"[Entrée après login {platform}] > ")
+def _profile_lock(platform: str) -> asyncio.Lock:
+    """Un seul Chromium à la fois par profil (sinon erreur de verrou du dossier)."""
+    return _PROFILE_LOCKS.setdefault(platform, asyncio.Lock())
+
+async def _open_profile(p, platform: str, headless: bool):
+    """Contexte persistant (cookies + stockage gardés), vrai Chrome si présent, sans drapeau d'automatisation."""
+    profile = SESSIONS_DIR / f"{platform}_profile"
+    fresh = not profile.exists()
+    # Visible : fenêtre maximisée et page à sa taille (un viewport fixe 1280×800 débordait d'un écran 1280×800
+    # et cachait le champ du code de vérification). Pas de --no-sandbox : bandeau d'avertissement inutile.
+    size = {"no_viewport": True} if not headless else {"viewport": {"width": 1280, "height": 800}}
+    opts = dict(user_data_dir=str(profile), headless=headless, **size,
+                args=["--disable-blink-features=AutomationControlled", "--start-maximized"],
+                ignore_default_args=["--enable-automation"])
+    try:
+        ctx = await p.chromium.launch_persistent_context(channel="chrome", **opts)
+    except Exception:
+        ctx = await p.chromium.launch_persistent_context(**opts)
+    old = SESSIONS_DIR / f"{platform}_session.json"
+    if fresh and old.exists():  # reprend les cookies d'une ancienne session pour ne pas forcer une reconnexion
+        try:
+            await ctx.add_cookies(json.loads(old.read_text(encoding="utf-8")).get("cookies", []))
+        except Exception as e:
+            print(f"{platform}: anciens cookies non repris ({type(e).__name__})")
+    return ctx
+
+async def _is_logged_in(page) -> bool:
+    if any(h in page.url.lower() for h in LOGIN_URL_HINTS):
+        return False
+    try:
+        return not await page.locator('input[type="password"]').first.is_visible()
+    except Exception:
+        return True
+
+async def _wait_logged_in(page, seconds: int = LOGIN_WAIT_S) -> bool:
+    for _ in range(seconds // 2):
+        await asyncio.sleep(2)
+        try:
+            if await _is_logged_in(page):
+                await asyncio.sleep(3)  # laisser le site poser ses cookies
+                return True
+        except Exception:
+            return False  # fenêtre fermée par l'utilisateur
+    return False
+
+async def _ensure_logged_in(page, context, session_file: str, platform: str, headless: bool = False) -> bool:
+    """True si connecté. Fenêtre visible : attend que l'utilisateur se connecte (4 min 30). Invisible : False."""
+    if await _is_logged_in(page):
+        return True
+    if headless:
+        return False
+    print(f"⚠  {platform}: connecte-toi dans la fenêtre ouverte (détection automatique).")
+    if await _wait_logged_in(page):
         await context.storage_state(path=session_file)
-        print(f"✓ Session {platform} sauvegardée.")
         return True
     return False
 
-def _launch_args(headless: bool) -> dict:
-    return {
-        "headless": headless,
-        "args": [
-            "--no-sandbox", "--disable-blink-features=AutomationControlled",
-            "--disable-infobars", "--start-maximized",
-        ]
-    }
+def _session_expired(platform: str) -> dict:
+    return {"ok": False, "error": f"{platform} : pas connecté — onglet Comptes → « Se connecter »"}
 
 async def _human_type(el, text: str, delay: int = 35):
     """Frappe le texte caractère par caractère (anti-bot)."""
@@ -573,25 +715,20 @@ async def post_twitter_playwright(text: str) -> dict:
     session_file = str(SESSIONS_DIR / "twitter_session.json")
     has_session = os.path.exists(session_file)
 
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(**_launch_args(headless=has_session))
-        ctx_args: dict = {"user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"}
-        if has_session:
-            ctx_args["storage_state"] = session_file
-        context = await browser.new_context(**ctx_args)
-        page = await context.new_page()
+    async with _profile_lock("twitter"), async_playwright() as p:
+        context = browser = await _open_profile(p, "twitter", headless=has_session)
+        page = context.pages[0] if context.pages else await context.new_page()
 
         try:
             # Aller sur X/Twitter
-            await page.goto("https://x.com", wait_until="domcontentloaded")
+            await page.goto("https://x.com/home", wait_until="domcontentloaded")
             await asyncio.sleep(3)
 
-            # Login si nécessaire
-            if "login" in page.url or "i/flow" in page.url or not has_session:
-                await _ensure_logged_in(page, context, session_file, "Twitter/X",
-                                        ["login", "i/flow"])
-                await page.goto("https://x.com", wait_until="domcontentloaded")
-                await asyncio.sleep(3)
+            if not await _ensure_logged_in(page, context, session_file, "Twitter/X", headless=has_session):
+                await browser.close()
+                return _session_expired("X")
+            await page.goto("https://x.com/home", wait_until="domcontentloaded")
+            await asyncio.sleep(3)
 
             # Cliquer sur le bouton "Poster" (compose)
             compose_btn = await _find_first(page, [
@@ -653,22 +790,19 @@ async def post_facebook_playwright(text: str, image_base64: Optional[str] = None
     session_file = str(SESSIONS_DIR / "facebook_session.json")
     has_session = os.path.exists(session_file)
 
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(**_launch_args(headless=has_session))
-        ctx_args: dict = {"user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"}
-        if has_session:
-            ctx_args["storage_state"] = session_file
-        context = await browser.new_context(**ctx_args)
-        page = await context.new_page()
+    async with _profile_lock("facebook"), async_playwright() as p:
+        context = browser = await _open_profile(p, "facebook", headless=has_session)
+        page = context.pages[0] if context.pages else await context.new_page()
 
         try:
             await page.goto("https://www.facebook.com", wait_until="domcontentloaded")
             await asyncio.sleep(4)
 
-            if "login" in page.url or not has_session:
-                await _ensure_logged_in(page, context, session_file, "Facebook", ["login"])
-                await page.goto("https://www.facebook.com", wait_until="domcontentloaded")
-                await asyncio.sleep(4)
+            if not await _ensure_logged_in(page, context, session_file, "Facebook", headless=has_session):
+                await browser.close()
+                return _session_expired("Facebook")
+            await page.goto("https://www.facebook.com", wait_until="domcontentloaded")
+            await asyncio.sleep(4)
 
             # Cliquer sur la boîte "Créer une publication"
             create_box = await _find_first(page, [
@@ -749,6 +883,25 @@ async def post_facebook_playwright(text: str, image_base64: Optional[str] = None
             return {"ok": False, "error": f"Erreur Facebook: {str(e)}"}
 
 # ── TikTok ────────────────────────────────────────────────────────────────────
+def _image_to_video(raw: bytes, seconds: int = 6) -> Optional[str]:
+    """Image fixe → MP4 H.264 de quelques secondes (None si ffmpeg absent ou échec)."""
+    if not HAS_VIDGEN:
+        return None
+    stem = COVERS_DIR / f"tiktok_{uuid.uuid4().hex}"
+    img_path, vid_path = stem.with_suffix(".img"), stem.with_suffix(".mp4")
+    img_path.write_bytes(raw)
+    try:
+        r = subprocess.run([
+            imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loop", "1", "-i", str(img_path),
+            "-t", str(seconds), "-r", "30", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(vid_path),
+        ], capture_output=True, timeout=120)
+        return str(vid_path) if r.returncode == 0 and vid_path.exists() else None
+    except Exception:
+        return None
+    finally:
+        img_path.unlink(missing_ok=True)
+
 async def post_tiktok_playwright(text: str, image_base64: Optional[str] = None) -> dict:
     """
     TikTok exige un fichier vidéo. Si image_base64 contient une vidéo (.webm/.mp4),
@@ -765,46 +918,33 @@ async def post_tiktok_playwright(text: str, image_base64: Optional[str] = None) 
     if image_base64:
         try:
             raw = base64.b64decode(image_base64.split(",")[-1])
-            ext = "webm" if image_base64.startswith("data:video/webm") else \
-                  "mp4"  if image_base64.startswith("data:video/mp4")  else "webm"
-            video_path = str(COVERS_DIR / f"tiktok_{uuid.uuid4().hex}.{ext}")
-            Path(video_path).write_bytes(raw)
-            tmp_created = True
-        except Exception:
+            if image_base64.startswith("data:image"):
+                video_path = _image_to_video(raw)  # TikTok n'accepte que des vidéos
+            else:
+                ext = "mp4" if image_base64.startswith("data:video/mp4") else "webm"
+                video_path = str(COVERS_DIR / f"tiktok_{uuid.uuid4().hex}.{ext}")
+                Path(video_path).write_bytes(raw)
+            tmp_created = video_path is not None
+        except Exception as e:
+            print(f"TikTok: préparation du média impossible: {type(e).__name__}")
             video_path = None
 
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(**_launch_args(headless=False))  # toujours visible (TikTok détecte headless)
-        ctx_args: dict = {
-            "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-            "viewport": {"width": 1280, "height": 800},
-        }
-        if has_session:
-            ctx_args["storage_state"] = session_file
-        context = await browser.new_context(**ctx_args)
-        # Masquer l'automatisation
-        await context.add_init_script("""
-            Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
-            window.chrome = {runtime: {}};
-        """)
-        page = await context.new_page()
+    async with _profile_lock("tiktok"), async_playwright() as p:
+        # Toujours visible (TikTok repère le mode invisible) ; profil persistant = session gardée.
+        context = browser = await _open_profile(p, "tiktok", headless=False)
+        page = context.pages[0] if context.pages else await context.new_page()
 
         try:
-            await page.goto("https://www.tiktok.com", wait_until="domcontentloaded")
-            await asyncio.sleep(4)
-
-            if "login" in page.url or not has_session:
-                await _ensure_logged_in(page, context, session_file, "TikTok", ["login"])
-                await asyncio.sleep(2)
-
-            # Aller sur la page d'upload
+            # La page d'upload renvoie vers /login si la session a expiré.
             await page.goto("https://www.tiktok.com/creator-center/upload?lang=fr",
                             wait_until="domcontentloaded")
             await asyncio.sleep(5)
 
-            # Si toujours redirigé vers login
-            if "login" in page.url:
-                await _ensure_logged_in(page, context, session_file, "TikTok", ["login"])
+            if not await _ensure_logged_in(page, context, session_file, "TikTok"):
+                await browser.close()
+                if tmp_created and video_path: Path(video_path).unlink(missing_ok=True)
+                return _session_expired("TikTok")
+            if "upload" not in page.url:
                 await page.goto("https://www.tiktok.com/creator-center/upload?lang=fr",
                                 wait_until="domcontentloaded")
                 await asyncio.sleep(5)
@@ -933,20 +1073,18 @@ def status():
 @app.post("/api/book/post")
 async def post_now(req: PostRequest):
     results = {}
-    creds = req.credentials
+    adopt_legacy_credentials(req.credentials)  # compat ancien client ; jamais utilisé directement
     text = req.text
     img = req.image_base64
     platforms = req.platforms
 
     for p in platforms:
         if p == "instagram":
-            if HAS_INSTA and creds.get("instagram", {}).get("username"):
-                c = creds["instagram"]
+            c = get_credential("instagram")
+            if HAS_INSTA and c.get("username") and c.get("password"):
                 results["instagram"] = post_instagram(text, c["username"], c["password"], img)
-            elif HAS_PLAYWRIGHT:
-                results["instagram"] = await post_tiktok_playwright(text, img)  # fallback
-            else:
-                results["instagram"] = {"ok": False, "error": "Non configuré"}
+            else:  # jamais publier ailleurs à la place d'Instagram
+                results["instagram"] = {"ok": False, "error": "Instagram non configuré (identifiants ou instagrapi manquants)"}
 
         elif p == "tiktok":
             if HAS_PLAYWRIGHT:
@@ -973,10 +1111,11 @@ def get_queue(status: str = "all"):
     q = load_queue()
     if status != "all":
         q = [i for i in q if i.get("status") == status]
-    return q
+    return [_public(i) for i in q]
 
 @app.post("/api/book/queue")
 def add_to_queue(item: QueueItem):
+    adopt_legacy_credentials(item.credentials)  # la file ne stocke plus d'identifiants
     q = load_queue()
     entry = {
         "id": str(uuid.uuid4()),
@@ -984,7 +1123,6 @@ def add_to_queue(item: QueueItem):
         "text": item.text,
         "platforms": item.platforms,
         "image_base64": item.image_base64,
-        "credentials": item.credentials,
         "scheduled_at": item.scheduled_at,
         "status": "pending",
         "created_at": datetime.now().isoformat(),
@@ -1003,22 +1141,44 @@ def delete_from_queue(item_id: str):
 
 @app.get("/api/book/history")
 def get_history():
-    return [i for i in load_queue() if i.get("status") == "done"]
+    return [_public(i) for i in load_queue() if i.get("status") == "done"]
+
+def _is_due(item: dict, now: datetime) -> bool:
+    """Sans date : publiable à la main. Date illisible : jamais publiée automatiquement."""
+    s = item.get("scheduled_at")
+    if not s:
+        return True
+    try:
+        return datetime.fromisoformat(s) <= now
+    except ValueError:
+        return False
 
 @app.post("/api/book/post-next")
-async def post_next_in_queue():
+async def post_next_in_queue(item_id: Optional[str] = None):
     q = load_queue()
-    pending = [i for i in q if i["status"] == "pending"]
-    if not pending:
-        return {"ok": False, "message": "File vide"}
-    item = pending[0]
+    if item_id:
+        item = next((i for i in q if i["id"] == item_id and i["status"] == "pending"), None)
+        if not item:
+            return {"ok": False, "message": "Post introuvable ou déjà traité"}
+    else:
+        # La file est rangée du plus récent au plus ancien (insert(0)) : on prend le plus ancien dont l'heure est venue.
+        now = datetime.now()
+        item = next((i for i in reversed(q) if i["status"] == "pending" and _is_due(i, now)), None)
+        if not item:
+            return {"ok": False, "message": "Rien à publier maintenant (file vide ou posts programmés plus tard)"}
+    # Statut transitoire : le minuteur ne relance pas une publication en cours (plus de double post).
+    item["status"] = "posting"
+    save_queue(q)
     req = PostRequest(
         text=item["text"],
         platforms=item["platforms"],
         image_base64=item.get("image_base64"),
-        credentials=item.get("credentials", {})
     )
-    result = await post_now(req)
+    try:
+        result = await post_now(req)
+    except Exception as e:
+        result = {"ok": False, "results": {}, "error": str(e)}
+    q = load_queue()  # relire : la file a pu changer pendant la publication
     for i2 in q:
         if i2["id"] == item["id"]:
             i2["status"] = "done" if result.get("ok") else "error"
@@ -1026,6 +1186,48 @@ async def post_next_in_queue():
             i2["results"] = result.get("results", {})
     save_queue(q)
     return result
+
+# ── Identifiants (trousseau OS) — aucun secret n'est jamais renvoyé ────────────
+@app.get("/api/credentials")
+def list_credentials():
+    platforms = {}
+    for p in CRED_FIELDS:
+        c = get_credential(p)
+        platforms[p] = {"connected": bool(c)}
+        if p == "instagram" and c.get("username"):
+            platforms[p]["account"] = c["username"]
+    for p in SESSION_PLATFORMS:
+        platforms[p] = {"connected": (SESSIONS_DIR / f"{p}_session.json").exists()}
+    return {"keyring": HAS_KEYRING, "platforms": platforms}
+
+@app.put("/api/credentials/{platform}")
+async def put_credential(platform: str, request: Request):
+    if not is_valid_platform(platform):
+        return JSONResponse({"ok": False, "error": "plateforme inconnue"}, status_code=400)
+    try:
+        data = await request.json()
+        clean = set_credential(platform, data)
+    except KeyringUnavailable as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=503)
+    except ValueError as e:  # inclut JSON invalide
+        return JSONResponse({"ok": False, "error": str(e) or "format invalide"}, status_code=400)
+    except Exception as e:
+        print(f"keyring écriture {platform}: {type(e).__name__}")
+        return JSONResponse({"ok": False, "error": "écriture dans le trousseau impossible"}, status_code=500)
+    out = {"ok": True, "connected": True}
+    if platform == "instagram":
+        out["account"] = clean["username"]
+    return out
+
+@app.delete("/api/credentials/{platform}")
+def remove_credential(platform: str):
+    if not is_valid_platform(platform):
+        return JSONResponse({"ok": False, "error": "plateforme inconnue"}, status_code=400)
+    try:
+        delete_credential(platform)
+    except KeyringUnavailable as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=503)
+    return {"ok": True}
 
 # ── Scheduler (vérifie la file toutes les minutes) ────────────────────────────
 def run_scheduler():
@@ -1035,12 +1237,12 @@ def run_scheduler():
         try:
             q = load_queue()
             now = datetime.now()
-            for item in q:
-                if item["status"] == "pending" and item.get("scheduled_at"):
-                    sched = datetime.fromisoformat(item["scheduled_at"])
-                    if now >= sched:
-                        requests.post("http://localhost:8001/api/book/post-next")
-                        break
+            # Plus ancien d'abord ; seuls les posts programmés partent tout seuls.
+            for item in reversed(q):
+                if item["status"] == "pending" and item.get("scheduled_at") and _is_due(item, now):
+                    requests.post("http://localhost:8001/api/book/post-next",
+                                  params={"item_id": item["id"]}, timeout=600)
+                    break
         except Exception as e:
             print(f"Scheduler error: {e}")
 
@@ -1051,22 +1253,34 @@ async def login_platform(platform: str):
     if not HAS_PLAYWRIGHT:
         return {"ok": False, "error": "playwright non installé"}
 
-    urls = {"tiktok": "https://www.tiktok.com/login", "twitter": "https://twitter.com/i/flow/login",
-            "facebook": "https://www.facebook.com/login", "instagram": "https://www.instagram.com/accounts/login/"}
+    # Pages qui redirigent ailleurs si on est déjà connecté (TikTok, X) ou affichent le formulaire sinon (Facebook).
+    urls = {"tiktok": "https://www.tiktok.com/login", "twitter": "https://x.com/i/flow/login",
+            "facebook": "https://www.facebook.com/", "instagram": "https://www.instagram.com/accounts/login/"}
+    if platform not in urls:
+        return JSONResponse({"ok": False, "error": "plateforme inconnue"}, status_code=400)
     session_file = str(SESSIONS_DIR / f"{platform}_session.json")
-    url = urls.get(platform, "https://" + platform + ".com")
+    if _profile_lock(platform).locked():  # un 2e clic attendrait 4 min 30 derrière le 1er
+        return {"ok": False, "message": "Une fenêtre de connexion (ou une publication) est déjà ouverte : termine-la d'abord."}
 
-    async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=False, args=["--start-maximized"])
-        context = await browser.new_context(viewport=None)
-        page = await context.new_page()
-        await page.goto(url)
-        print(f"\n✓ Fenêtre {platform} ouverte. Connecte-toi et appuie sur Entrée ici.")
-        input(f"[Entrée une fois connecté à {platform}]")
-        await context.storage_state(path=session_file)
-        await browser.close()
-        print(f"✓ Session {platform} sauvegardée dans {session_file}")
-    return {"ok": True, "message": f"Session {platform} sauvegardée"}
+    async with _profile_lock(platform), async_playwright() as pw:
+        context = await _open_profile(pw, platform, headless=False)
+        page = context.pages[0] if context.pages else await context.new_page()
+        try:
+            await page.goto(urls[platform], wait_until="domcontentloaded")
+            await asyncio.sleep(3)
+            print(f"{platform}: fenêtre ouverte — connexion détectée automatiquement (4 min 30 max).")
+            ok = await _is_logged_in(page) or await _wait_logged_in(page)
+            if ok:
+                await context.storage_state(path=session_file)  # marque « connecté » + copie des cookies
+        except Exception as e:
+            ok = False
+            print(f"{platform}: connexion interrompue ({type(e).__name__})")
+        finally:
+            try: await context.close()
+            except Exception: pass
+    if ok:
+        return {"ok": True, "message": f"Session {platform} sauvegardée"}
+    return {"ok": False, "message": "Connexion non détectée (fenêtre fermée ou délai de 4 min 30 dépassé) : réessaie."}
 
 # ── Générateur vidéo HD (imageio + Pillow) ────────────────────────────────────
 @app.get("/api/book/wan-status")
@@ -1128,8 +1342,11 @@ async def generate_video_hd(req: VideoGenRequest):
             bg_frames = _extract_bg_frames(wan_bytes, 300)
             print(f"✓ Wan2.1 : {len(bg_frames)} frames extraites")
 
-    # 2. Pexels (si pas de Wan2.1 ou échec)
-    if not bg_frames and req.pexels_key:
+    # 2. Pexels (si pas de Wan2.1 ou échec) — clé lue dans le trousseau
+    if req.pexels_key:
+        adopt_legacy_credentials({"pexels_key": req.pexels_key})  # compat ancien client
+    pexels_key = get_credential("pexels").get("api_key")
+    if not bg_frames and pexels_key:
         try:
             import requests as rq
             cat = (req.book_category or "").lower()
@@ -1138,7 +1355,7 @@ async def generate_video_hd(req: VideoGenRequest):
             orient = "portrait" if req.format == "portrait" else "landscape"
             pex = rq.get(
                 f"https://api.pexels.com/videos/search?query={query}&per_page=5&orientation={orient}",
-                headers={"Authorization": req.pexels_key}, timeout=10
+                headers={"Authorization": pexels_key}, timeout=10
             ).json()
             if pex.get("videos"):
                 files = pex["videos"][0]["video_files"]
@@ -1219,5 +1436,12 @@ if __name__ == "__main__":
     print("  📌 Ouvre http://localhost:3001 → Studio Social")
     print("═"*55 + "\n")
 
+    # Publication interrompue par un arrêt : on ne sait pas si elle est partie, on ne la relance pas.
+    _q = load_queue()
+    if any(i.get("status") == "posting" for i in _q):
+        for i in _q:
+            if i.get("status") == "posting":
+                i["status"], i["results"] = "error", {"_": {"ok": False, "error": "Interrompu par un arrêt du serveur : vérifie le réseau puis reprogramme"}}
+        save_queue(_q)
     threading.Thread(target=run_scheduler, daemon=True).start()
-    uvicorn.run(app, host="0.0.0.0", port=8001)
+    uvicorn.run(app, host="127.0.0.1", port=8001)

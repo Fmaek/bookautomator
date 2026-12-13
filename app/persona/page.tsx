@@ -1,6 +1,8 @@
 ﻿"use client";
 import { useState } from "react";
 import { Drama, Sparkles, Loader2, Copy, Image as ImageIcon } from "lucide-react";
+import { callWrite, errorMessage } from "@/lib/api";
+import RichText from "@/components/RichText";
 
 export default function PersonaPage() {
   const [niche, setNiche] = useState("");
@@ -8,6 +10,7 @@ export default function PersonaPage() {
   const [values, setValues] = useState("Authenticité, impact, transformation");
   const [realName, setRealName] = useState("");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [result, setResult] = useState("");
   const [previewImg, setPreviewImg] = useState("");
   const [generatingImg, setGeneratingImg] = useState(false);
@@ -17,31 +20,29 @@ export default function PersonaPage() {
   const generate = async () => {
     if (!niche) return;
     setLoading(true);
-    setResult(""); setPreviewImg("");
+    setResult(""); if (previewImg) URL.revokeObjectURL(previewImg); setPreviewImg("");
+    setError("");
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "persona_create", realName, niche, style, values }),
-      });
-      const data = await res.json();
+      const data = await callWrite<{ persona?: string }>({ action: "persona_create", realName, niche, style, values });
       setResult(data.persona || "");
-    } catch { }
+    } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };
 
   const generatePhoto = async () => {
-    const descMatch = result.match(/DESCRIPTION PHOTO[:\s]+([^\n]+(?:\n[^\n]+)*?)(?=\n\d+\.|$)/i);
-    const desc = descMatch?.[1]?.trim() || `Professional author headshot, ${style}, confident, neutral background`;
+    // Texte sous « 6. DESCRIPTION PHOTO (…) », même sur la ligne suivante ou séparé par une ligne vide, jusqu'à la rubrique numérotée suivante.
+    const descMatch = result.match(/DESCRIPTION PHOTO\s*(?:\([^)\n]*\))?\s*:?\s*([\s\S]*?)(?=\n\s*\d+\.\s|$)/i);
+    const desc = descMatch?.[1]?.trim().slice(0, 600) ||`Professional author headshot, ${style}, confident, neutral background`;
     setGeneratingImg(true);
-    const prompt = encodeURIComponent(`Portrait photo of an author, ${desc}, professional, high quality, realistic`);
-    const url = `https://image.pollinations.ai/prompt/${prompt}?width=400&height=400&model=flux&nologo=true&seed=${Date.now()}`;
-    const img = new window.Image();
-    img.onload = () => { setPreviewImg(url); setGeneratingImg(false); };
-    img.onerror = () => setGeneratingImg(false);
-    img.src = url;
-    setPreviewImg(url);
-    setTimeout(() => setGeneratingImg(false), 5000);
+    setError("");
+    try {
+      const res = await fetch(`/api/generate-cover?portrait=1&prompt=${encodeURIComponent(`Portrait photo of an author, ${desc}`)}`);
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `Erreur ${res.status}`);
+      const url = URL.createObjectURL(await res.blob());
+      if (previewImg) URL.revokeObjectURL(previewImg);
+      setPreviewImg(url);
+    } catch (e) { setError(errorMessage(e)); }
+    setGeneratingImg(false);
   };
 
   const ic = "w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white placeholder-white/30 text-sm focus:outline-none";
@@ -64,16 +65,16 @@ export default function PersonaPage() {
             <h2 className="text-white font-semibold">Créer le persona</h2>
 
             <div>
-              <label className="text-white/60 text-xs mb-1.5 block">Niche éditoriale *</label>
-              <input value={niche} onChange={e => setNiche(e.target.value)}
+              <label htmlFor="persona-niche" className="text-white/60 text-xs mb-1.5 block">Niche éditoriale *</label>
+              <input id="persona-niche" value={niche} onChange={e => setNiche(e.target.value)}
                 placeholder="Ex: Développement personnel, Finance, Parentalité, Santé..." className={ic} />
             </div>
 
             <div>
-              <label className="text-white/60 text-xs mb-1.5 block">Style d'écriture</label>
+              <label className="text-white/60 text-xs mb-1.5 block">Style d&apos;écriture</label>
               <div className="grid grid-cols-2 gap-2">
                 {STYLES.map(s => (
-                  <button key={s} onClick={() => setStyle(s)}
+                  <button key={s} onClick={() => setStyle(s)} aria-pressed={style === s}
                     className={`py-2 px-3 rounded-xl text-xs border transition-all text-left ${style === s ? "bg-indigo-500/20 border-indigo-500/40 text-indigo-300" : "border-white/[0.06] text-white/50 hover:border-white/10"}`}>
                     {s}
                   </button>
@@ -82,13 +83,13 @@ export default function PersonaPage() {
             </div>
 
             <div>
-              <label className="text-white/60 text-xs mb-1.5 block">Valeurs du persona</label>
-              <input value={values} onChange={e => setValues(e.target.value)} className={ic} />
+              <label htmlFor="persona-values" className="text-white/60 text-xs mb-1.5 block">Valeurs du persona</label>
+              <input id="persona-values" value={values} onChange={e => setValues(e.target.value)} className={ic} />
             </div>
 
             <div>
-              <label className="text-white/60 text-xs mb-1.5 block">Inspiration nom réel (optionnel)</label>
-              <input value={realName} onChange={e => setRealName(e.target.value)}
+              <label htmlFor="persona-realname" className="text-white/60 text-xs mb-1.5 block">Inspiration nom réel (optionnel)</label>
+              <input id="persona-realname" value={realName} onChange={e => setRealName(e.target.value)}
                 placeholder="Pour inspirer le nom de plume..." className={ic} />
             </div>
 
@@ -97,12 +98,14 @@ export default function PersonaPage() {
               {loading ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
               {loading ? "Création du persona..." : "Créer le persona"}
             </button>
+            {error && <p className="text-red-300 text-sm mt-2">{error}</p>}
           </div>
 
           {result && (
             <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-5 space-y-3">
               <h3 className="text-white font-semibold text-sm">Photo du persona</h3>
               {previewImg ? (
+                // eslint-disable-next-line @next/next/no-img-element -- aperçu local (data URL) : rien à optimiser
                 <img src={previewImg} alt="Persona" className="w-32 h-32 rounded-2xl object-cover border border-white/10" />
               ) : (
                 <div className="w-32 h-32 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center">
@@ -129,7 +132,7 @@ export default function PersonaPage() {
                 </button>
               </div>
               <div className="overflow-y-auto max-h-[70vh]">
-                <pre className="text-white/70 text-sm leading-relaxed whitespace-pre-wrap font-sans">{result}</pre>
+                <RichText text={result} />
               </div>
             </>
           ) : (

@@ -1,11 +1,15 @@
 ﻿"use client";
-import { useState, useEffect, useRef } from "react";
+import { useState, useRef } from "react";
 import {
   Library, BookOpen, Plus, Search, Edit3, Trash2, Send,
-  TrendingUp, Eye, Tag, Upload, X, FileText, Mic
+  TrendingUp, Eye, Tag, Upload, X, FileText, Mic, Download, RotateCcw, ShieldCheck, PenLine
 } from "lucide-react";
 import Link from "next/link";
-import { getBooks, deleteBook, saveBook, newBook, type Book } from "@/lib/books";
+import { getBooks, deleteBook, saveBook, saveAllBooks, newBook } from "@/lib/books";
+import { getSavedStyles, saveAllStyles } from "@/lib/styles";
+import { blobToDataUrl, deleteBookIllustrations, getBookIllustrations, getIllustration, saveIllustration } from "@/lib/illustrations";
+import { makeBackup, parseBackup, mergeById, type BackupIllustration } from "@/lib/backup";
+import { useBooks } from "@/lib/useBooks";
 
 const STATUS_STYLES: Record<string, string> = {
   "brouillon": "bg-yellow-500/20 text-yellow-300 border-yellow-500/30",
@@ -22,7 +26,7 @@ const TAG_COLORS = [
 ];
 
 export default function LibraryPage() {
-  const [books, setBooks] = useState<Book[]>([]);
+  const books = useBooks();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "brouillon" | "prêt" | "publié">("all");
   const [tagFilter, setTagFilter] = useState("");
@@ -32,8 +36,68 @@ export default function LibraryPage() {
   const [addingTagFor, setAddingTagFor] = useState<string | null>(null);
   const [newTag, setNewTag] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const backupRef = useRef<HTMLInputElement>(null);
+  const [backupMsg, setBackupMsg] = useState("");
 
-  useEffect(() => { setBooks(getBooks()); }, []);
+
+  /** Télécharge toute la bibliothèque (livres + styles) : la seule copie hors du navigateur. */
+  const exportLibrary = async () => {
+    setBackupMsg("Préparation de la sauvegarde (illustrations comprises)…");
+    try {
+      const allBooks = getBooks();
+      // Les illustrations vivent à part (stockage d'images du navigateur) : on les joint en data URL.
+      const illustrations: BackupIllustration[] = [];
+      for (const b of allBooks) {
+        const blobs = await getBookIllustrations(b.id, b.chapters.length).catch(() => []);
+        for (const [index, blob] of blobs.entries()) {
+          const dataUrl = blob ? await blobToDataUrl(blob) : null;
+          if (dataUrl) illustrations.push({ bookId: b.id, index, dataUrl });
+        }
+      }
+      const backup = makeBackup(allBooks, getSavedStyles(), new Date(), illustrations);
+      const url = URL.createObjectURL(new Blob([JSON.stringify(backup)], { type: "application/json" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `bookautomator-sauvegarde-${backup.exportedAt.slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000); // révoquer tout de suite peut annuler le téléchargement
+      setBackupMsg(`✓ Sauvegarde téléchargée (${backup.books.length} livre(s), ${backup.styles.length} style(s), ${illustrations.length} illustration(s)).`);
+    } catch (err) {
+      setBackupMsg(`Sauvegarde impossible : ${err instanceof Error ? err.message : "erreur inconnue"}`);
+    }
+  };
+
+  /** Écriture dans la bibliothèque : message lisible si le stockage est plein ou illisible. */
+  const tryWrite = (fn: () => void): boolean => {
+    try { fn(); return true; } catch (err) {
+      setBackupMsg(err instanceof Error ? err.message : "Enregistrement impossible.");
+      return false;
+    }
+  };
+
+  /** Restaure une sauvegarde en fusionnant : rien n'est perdu, la version la plus récente gagne. */
+  const restoreLibrary = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const backup = parseBackup(await file.text());
+      const books = mergeById(getBooks(), backup.books, b => b.updatedAt || "");
+      const styles = mergeById(getSavedStyles(), backup.styles, s => s.createdAt || "");
+      saveAllBooks(books.items);
+      saveAllStyles(styles.items);
+      // Illustrations : seulement là où il n'y en a pas déjà (une image existante n'est jamais écrasée).
+      let images = 0;
+      for (const ill of backup.illustrations ?? []) {
+        if (await getIllustration(ill.bookId, ill.index).catch(() => null)) continue;
+        const blob = await fetch(ill.dataUrl).then(r => r.blob()).catch(() => null);
+        if (blob && await saveIllustration(ill.bookId, ill.index, blob)) images++;
+      }
+      setBackupMsg(`✓ Restauré : ${books.added} livre(s) ajouté(s), ${books.updated} mis à jour, ${styles.added} style(s) ajouté(s), ${images} illustration(s).`);
+    } catch (err) {
+      setBackupMsg(err instanceof Error ? err.message : "Restauration impossible.");
+    }
+  };
 
   const allTags = [...new Set(books.flatMap(b => b.tags || []))];
 
@@ -46,8 +110,8 @@ export default function LibraryPage() {
 
   const handleDelete = (id: string) => {
     if (!confirm("Supprimer ce livre définitivement ?")) return;
-    deleteBook(id);
-    setBooks(getBooks());
+    if (!tryWrite(() => deleteBook(id))) return;
+    void deleteBookIllustrations(id); // non bloquant, IndexedDB
   };
 
   const addTag = (bookId: string) => {
@@ -55,8 +119,7 @@ export default function LibraryPage() {
     const book = books.find(b => b.id === bookId);
     if (!book) return;
     const tags = [...new Set([...(book.tags || []), newTag.trim()])];
-    saveBook({ ...book, tags });
-    setBooks(getBooks());
+    if (!tryWrite(() => saveBook({ ...book, tags }))) return;
     setNewTag("");
     setAddingTagFor(null);
   };
@@ -64,8 +127,7 @@ export default function LibraryPage() {
   const removeTag = (bookId: string, tag: string) => {
     const book = books.find(b => b.id === bookId);
     if (!book) return;
-    saveBook({ ...book, tags: (book.tags || []).filter(t => t !== tag) });
-    setBooks(getBooks());
+    tryWrite(() => saveBook({ ...book, tags: (book.tags || []).filter(t => t !== tag) }));
   };
 
   const handleFileImport = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -87,7 +149,9 @@ export default function LibraryPage() {
       if (t.startsWith("#") || (t.length < 80 && !t.includes("."))) {
         if (current) chapters.push(current);
         current = { title: t.replace(/^#+\s*/, ""), content: "" };
-      } else if (current) {
+      } else {
+        // Texte avant le premier titre : gardé dans un premier chapitre au lieu d'être perdu.
+        current ??= { title: importTitle.trim(), content: "" };
         current.content += (current.content ? "\n\n" : "") + t;
       }
     }
@@ -96,13 +160,12 @@ export default function LibraryPage() {
       chapters.push({ title: "Contenu importé", content: importText });
     }
     const book = newBook(importTitle, "Importé");
-    saveBook({
+    if (!tryWrite(() => saveBook({
       ...book,
       chapters,
       pages: Math.round(importText.split(" ").length / 250),
       status: "brouillon",
-    });
-    setBooks(getBooks());
+    }))) return; // le texte reste dans la fenêtre d'import
     setShowImport(false);
     setImportTitle("");
     setImportText("");
@@ -114,8 +177,18 @@ export default function LibraryPage() {
         <div>
           <h1 className="text-2xl md:text-3xl font-bold text-white mb-1">Ma Bibliothèque</h1>
           <p className="text-white/50">Tous tes livres — lis, modifie, publie</p>
+          {backupMsg && <p className={`text-xs mt-1 ${backupMsg.startsWith("✓") ? "text-emerald-400" : "text-red-300"}`}>{backupMsg}</p>}
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2 justify-end">
+          <button onClick={exportLibrary} title="Télécharger une copie de tous tes livres et styles"
+            className="flex items-center gap-2 px-4 py-2.5 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 rounded-xl text-sm transition-colors border border-emerald-500/30">
+            <Download size={14} /> Sauvegarder
+          </button>
+          <button onClick={() => backupRef.current?.click()} title="Restaurer une sauvegarde .json"
+            className="flex items-center gap-2 px-4 py-2.5 bg-white/5 hover:bg-white/10 text-white/60 hover:text-white rounded-xl text-sm transition-colors border border-white/10">
+            <RotateCcw size={14} /> Restaurer
+          </button>
+          <input ref={backupRef} type="file" accept="application/json,.json" className="sr-only" onChange={restoreLibrary} aria-label="Fichier de sauvegarde à restaurer" />
           <button onClick={() => setShowImport(true)}
             className="flex items-center gap-2 px-4 py-2.5 bg-white/5 hover:bg-white/10 text-white/60 hover:text-white rounded-xl text-sm transition-colors border border-white/10">
             <Upload size={14} /> Importer
@@ -132,7 +205,7 @@ export default function LibraryPage() {
           <div className="bg-[#1a1a2e] border border-white/10 rounded-2xl p-6 w-[500px] space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-white font-semibold">Importer un livre</h3>
-              <button onClick={() => setShowImport(false)}><X size={18} className="text-white/40" /></button>
+              <button onClick={() => setShowImport(false)} aria-label="Fermer"><X size={18} className="text-white/40" /></button>
             </div>
             <div>
               <label className="text-white/50 text-xs mb-1.5 block">Titre du livre</label>
@@ -215,19 +288,28 @@ export default function LibraryPage() {
       {filtered.length === 0 ? (
         <div className="text-center py-20">
           <Library size={40} className="text-white/20 mx-auto mb-4" />
-          <p className="text-white/30 text-lg">{books.length === 0 ? "Aucun livre encore créé" : "Aucun livre trouvé"}</p>
-          <Link href="/studio" className="inline-flex items-center gap-2 mt-4 px-4 py-2 bg-purple-500/20 text-purple-300 rounded-xl text-sm">
-            <Plus size={14} /> Créer ton premier livre
-          </Link>
+          {books.length === 0 ? (<>
+            <p className="text-white/30 text-lg">Aucun livre encore créé</p>
+            <Link href="/studio" className="inline-flex items-center gap-2 mt-4 px-4 py-2 bg-purple-500/20 text-purple-300 rounded-xl text-sm">
+              <Plus size={14} /> Créer ton premier livre
+            </Link>
+          </>) : (<>
+            <p className="text-white/30 text-lg">Aucun livre ne correspond à ta recherche</p>
+            <button onClick={() => { setSearch(""); setFilter("all"); setTagFilter(""); }}
+              className="inline-flex items-center gap-2 mt-4 px-4 py-2 bg-purple-500/20 text-purple-300 rounded-xl text-sm">
+              <X size={14} /> Effacer les filtres
+            </button>
+          </>)}
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4">
-          {filtered.map((book, bi) => (
+          {filtered.map(book => (
             <div key={book.id} className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-5 hover:border-white/10 transition-all">
               <div className="flex items-start gap-4">
                 <Link href={`/read/${book.id}`} className="shrink-0">
                   <div className={`w-14 h-20 rounded-lg flex items-center justify-center transition-all hover:scale-105 ${book.hasCover && book.coverDataUrl ? "overflow-hidden" : book.hasCover ? "bg-gradient-to-br from-purple-500 to-pink-500" : "bg-white/5 border border-dashed border-white/10"}`}>
                     {book.hasCover && book.coverDataUrl
+                      // eslint-disable-next-line @next/next/no-img-element -- couverture en data URL locale : rien à optimiser
                       ? <img src={book.coverDataUrl} alt="cover" className="w-full h-full object-cover" />
                       : <BookOpen size={20} className={book.hasCover ? "text-white" : "text-white/20"} />}
                   </div>
@@ -249,7 +331,7 @@ export default function LibraryPage() {
                         {(book.tags || []).map((tag, ti) => (
                           <span key={tag} className={`text-xs px-2 py-0.5 rounded-full border flex items-center gap-1 ${TAG_COLORS[ti % TAG_COLORS.length]}`}>
                             #{tag}
-                            <button onClick={() => removeTag(book.id, tag)} className="hover:text-red-400 transition-colors ml-0.5">
+                            <button onClick={() => removeTag(book.id, tag)} aria-label={`Retirer le tag ${tag}`} className="hover:text-red-400 transition-colors ml-0.5">
                               <X size={9} />
                             </button>
                           </span>
@@ -278,15 +360,24 @@ export default function LibraryPage() {
                       <Link href={`/podcast?bookId=${book.id}`} className="p-1.5 hover:bg-pink-500/20 rounded-lg transition-colors" title="Podcast Studio">
                         <Mic size={13} className="text-pink-400/70 hover:text-pink-400" />
                       </Link>
-                      <Link href="/studio" className="p-1.5 hover:bg-white/10 rounded-lg transition-colors" title="Modifier dans Studio">
+                      <Link href={`/read/${book.id}?edit=1`} className="p-1.5 hover:bg-white/10 rounded-lg transition-colors" title="Modifier l'œuvre (chapitres, titre, personnages…)" aria-label={`Modifier ${book.title}`}>
                         <Edit3 size={13} className="text-white/40" />
                       </Link>
+                      {book.chapters.some(c => !c.content.trim()) && (
+                        <Link href={`/studio?bookId=${book.id}`} className="p-1.5 hover:bg-purple-500/20 rounded-lg transition-colors"
+                          title={`Écrire les chapitres manquants (${book.chapters.filter(c => !c.content.trim()).length})`} aria-label={`Écrire les chapitres manquants de ${book.title}`}>
+                          <PenLine size={13} className="text-purple-300" />
+                        </Link>
+                      )}
+                      <Link href={`/studio?bookId=${book.id}&check=coherence`} className="p-1.5 hover:bg-white/10 rounded-lg transition-colors" title="Vérifier la cohérence et les doublons" aria-label={`Vérifier ${book.title}`}>
+                        <ShieldCheck size={13} className="text-white/40" />
+                      </Link>
                       {book.status !== "publié" && (
-                        <Link href="/publish" className="p-1.5 hover:bg-white/10 rounded-lg transition-colors" title="Publier">
+                        <Link href={`/publish?bookId=${book.id}`} className="p-1.5 hover:bg-white/10 rounded-lg transition-colors" title="Publier">
                           <Send size={13} className="text-white/40" />
                         </Link>
                       )}
-                      <button onClick={() => handleDelete(book.id)} className="p-1.5 hover:bg-red-500/10 rounded-lg transition-colors">
+                      <button onClick={() => handleDelete(book.id)} aria-label={`Supprimer ${book.title}`} className="p-1.5 hover:bg-red-500/10 rounded-lg transition-colors">
                         <Trash2 size={13} className="text-white/30 hover:text-red-400" />
                       </button>
                     </div>
@@ -294,7 +385,7 @@ export default function LibraryPage() {
                   <div className="flex items-center gap-3 mt-2">
                     <div className="flex-1">
                       <div className="flex justify-between text-xs text-white/30 mb-1">
-                        <span>Checklist</span><span>{book.checklistPct}%</span>
+                        <span>Contrôle qualité</span><span>{book.checklistPct ? `${book.checklistPct}%` : "non vérifié"}</span>
                       </div>
                       <div className="w-full bg-white/5 rounded-full h-1.5">
                         <div className={`h-1.5 rounded-full ${book.checklistPct >= 90 ? "bg-emerald-500" : book.checklistPct >= 60 ? "bg-yellow-500" : "bg-orange-500"}`}

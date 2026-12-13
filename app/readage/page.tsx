@@ -1,7 +1,8 @@
 ﻿"use client";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { BookMarked, Sparkles, Loader2, Copy, ArrowRight } from "lucide-react";
-import { getBooks, type Book } from "@/lib/books";
+import { callWrite, errorMessage } from "@/lib/api";
+import { useBooks } from "@/lib/useBooks";
 
 const LEVELS = [
   { id: "enfant",         label: "Enfant",       desc: "CE2-CM2 (8-11 ans)",        color: "text-green-400",  bg: "bg-green-500/15  border-green-500/25" },
@@ -11,16 +12,18 @@ const LEVELS = [
 ];
 
 export default function ReadAgePage() {
-  const [books, setBooks] = useState<Book[]>([]);
+  const books = useBooks();
   const [selectedId, setSelectedId] = useState("");
   const [chapterIdx, setChapterIdx] = useState(0);
   const [targetLevel, setTargetLevel] = useState("adulte_general");
   const [customText, setCustomText] = useState("");
   const [useCustom, setUseCustom] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [result, setResult] = useState("");
-
-  useEffect(() => { setBooks(getBooks()); }, []);
+  // Niveau du texte affiché : changer de bouton ensuite ne doit pas renommer un texte écrit pour un autre public.
+  const [resultLevelId, setResultLevelId] = useState("adulte_general");
+  const [copied, setCopied] = useState(false);
 
   const book = books.find(b => b.id === selectedId);
   const chapter = book?.chapters[chapterIdx];
@@ -30,24 +33,30 @@ export default function ReadAgePage() {
     if (!sourceText.trim()) return;
     setLoading(true);
     setResult("");
+    setError("");
     try {
-      const res = await fetch("/api/write", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "reading_age",
-          content: sourceText,
-          targetLevel,
-          bookTitle: book?.title || "ce texte",
-        }),
+      const data = await callWrite<{ result?: string }>({
+        action: "reading_age",
+        content: sourceText,
+        targetLevel,
+        bookTitle: book?.title || "ce texte",
       });
-      const data = await res.json();
       setResult(data.result || "");
-    } catch { }
+      setResultLevelId(targetLevel);
+    } catch (e) { setError(errorMessage(e)); }
     setLoading(false);
   };
 
   const level = LEVELS.find(l => l.id === targetLevel)!;
+  const resultLevel = LEVELS.find(l => l.id === resultLevelId)!;
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(result);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch { setError("Copie impossible : sélectionne le texte à la main."); }
+  };
 
   return (
     <div className="p-4 md:p-8 min-h-screen">
@@ -67,11 +76,11 @@ export default function ReadAgePage() {
             <h2 className="text-white font-semibold">Source du texte</h2>
 
             <div className="flex gap-2">
-              <button onClick={() => setUseCustom(false)}
+              <button onClick={() => { setUseCustom(false); setResult(""); }} aria-pressed={!useCustom}
                 className={`flex-1 py-2 rounded-xl text-sm border transition-all ${!useCustom ? "bg-white/10 border-white/20 text-white" : "border-white/5 text-white/40"}`}>
                 Depuis un livre
               </button>
-              <button onClick={() => setUseCustom(true)}
+              <button onClick={() => { setUseCustom(true); setResult(""); }} aria-pressed={useCustom}
                 className={`flex-1 py-2 rounded-xl text-sm border transition-all ${useCustom ? "bg-white/10 border-white/20 text-white" : "border-white/5 text-white/40"}`}>
                 Texte libre
               </button>
@@ -79,20 +88,21 @@ export default function ReadAgePage() {
 
             {!useCustom ? (
               <>
-                <select value={selectedId} onChange={e => { setSelectedId(e.target.value); setChapterIdx(0); }}
+                <select value={selectedId} onChange={e => { setSelectedId(e.target.value); setChapterIdx(0); setResult(""); }} aria-label="Livre"
                   className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:outline-none">
                   <option value="">Choisir un livre...</option>
                   {books.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}
                 </select>
                 {book && (
-                  <select value={chapterIdx} onChange={e => setChapterIdx(Number(e.target.value))}
+                  <select value={chapterIdx} onChange={e => { setChapterIdx(Number(e.target.value)); setResult(""); }} aria-label="Chapitre"
                     className="w-full bg-[#111] border border-white/10 rounded-xl px-4 py-3 text-white text-sm focus:outline-none">
                     {book.chapters.map((c, i) => <option key={i} value={i}>{i + 1}. {c.title}</option>)}
                   </select>
                 )}
+                {chapter && !chapter.content?.trim() && <p className="text-amber-300/80 text-xs">Ce chapitre n&apos;est pas encore écrit : rien à adapter.</p>}
               </>
             ) : (
-              <textarea value={customText} onChange={e => setCustomText(e.target.value)} rows={6}
+              <textarea value={customText} onChange={e => { setCustomText(e.target.value); setResult(""); }} rows={6} aria-label="Texte à adapter"
                 placeholder="Colle ton texte ici..."
                 className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white placeholder-white/30 text-sm focus:outline-none resize-none" />
             )}
@@ -101,7 +111,7 @@ export default function ReadAgePage() {
           <div className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-6 space-y-3">
             <h2 className="text-white font-semibold">Niveau cible</h2>
             {LEVELS.map(l => (
-              <button key={l.id} onClick={() => setTargetLevel(l.id)}
+              <button key={l.id} onClick={() => setTargetLevel(l.id)} aria-pressed={targetLevel === l.id}
                 className={`w-full flex items-center gap-3 p-3 rounded-xl border text-left transition-all ${targetLevel === l.id ? `${l.bg} border` : "border-white/[0.06] hover:border-white/10"}`}>
                 <div className={`w-2.5 h-2.5 rounded-full shrink-0 ${targetLevel === l.id ? l.color.replace("text-", "bg-") : "bg-white/20"}`} />
                 <div>
@@ -117,6 +127,7 @@ export default function ReadAgePage() {
             {loading ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
             {loading ? "Adaptation en cours..." : `Adapter pour niveau ${level.label}`}
           </button>
+          {error && <p className="text-red-300 text-sm mt-2">{error}</p>}
         </div>
 
         <div className="space-y-4">
@@ -132,16 +143,16 @@ export default function ReadAgePage() {
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-2">
                   <ArrowRight size={14} className="text-sky-400" />
-                  <h3 className="text-white font-semibold text-sm">Version {level.label}</h3>
-                  <span className={`text-xs px-2 py-0.5 rounded-full border ${level.bg} ${level.color}`}>{level.desc}</span>
+                  <h3 className="text-white font-semibold text-sm">Version {resultLevel.label}</h3>
+                  <span className={`text-xs px-2 py-0.5 rounded-full border ${resultLevel.bg} ${resultLevel.color}`}>{resultLevel.desc}</span>
                 </div>
-                <button onClick={() => navigator.clipboard.writeText(result)}
+                <button onClick={copy}
                   className="flex items-center gap-1.5 px-3 py-1.5 bg-white/5 hover:bg-white/10 text-white/50 rounded-lg text-xs">
-                  <Copy size={11} /> Copier
+                  <Copy size={11} /> {copied ? "Copié" : "Copier"}
                 </button>
               </div>
               <div className="overflow-y-auto max-h-[55vh]">
-                <p className="text-white/75 text-sm leading-relaxed">{result}</p>
+                <p className="text-white/75 text-sm leading-relaxed whitespace-pre-wrap">{result}</p>
               </div>
             </div>
           ) : !loading && (
